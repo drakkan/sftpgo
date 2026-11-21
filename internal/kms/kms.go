@@ -253,6 +253,10 @@ func (s *Secret) IsPlain() bool {
 	s.RLock()
 	defer s.RUnlock()
 
+	return s.isPlain()
+}
+
+func (s *Secret) isPlain() bool {
 	return s.provider.GetStatus() == sdkkms.SecretStatusPlain
 }
 
@@ -263,7 +267,7 @@ func (s *Secret) IsNotPlainAndNotEmpty() bool {
 	s.RLock()
 	defer s.RUnlock()
 
-	return !s.IsPlain() && !s.IsEmpty()
+	return !s.isPlain() && !s.isEmpty()
 }
 
 // IsRedacted returns true if the secret is redacted
@@ -343,6 +347,10 @@ func (s *Secret) IsEmpty() bool {
 	s.RLock()
 	defer s.RUnlock()
 
+	return s.isEmpty()
+}
+
+func (s *Secret) isEmpty() bool {
 	if s.provider.GetStatus() != "" {
 		return false
 	}
@@ -363,7 +371,7 @@ func (s *Secret) IsValid() bool {
 	s.RLock()
 	defer s.RUnlock()
 
-	if !s.IsValidInput() {
+	if !s.isValidInput() {
 		return false
 	}
 	switch s.provider.GetStatus() {
@@ -385,6 +393,10 @@ func (s *Secret) IsValidInput() bool {
 	s.RLock()
 	defer s.RUnlock()
 
+	return s.isValidInput()
+}
+
+func (s *Secret) isValidInput() bool {
 	if !isSecretStatusValid(s.provider.GetStatus()) {
 		return false
 	}
