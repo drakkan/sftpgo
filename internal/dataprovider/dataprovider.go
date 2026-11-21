@@ -112,6 +112,7 @@ const (
 	operationDelete           = "delete"
 	sqlPrefixValidChars       = "abcdefghijklmnopqrstuvwxyz_0123456789"
 	maxHookResponseSize       = 1048576 // 1MB
+	maxPasswordLength         = 255
 	passwordPrompt            = "Password: "
 )
 
@@ -3471,7 +3472,22 @@ func hashPlainPassword(plainPwd string) (string, error) {
 	return pwd, nil
 }
 
+// validatePasswordLength returns an error if the password, in plain text or
+// hashed, is longer than maxPasswordLength
+func validatePasswordLength(password string) error {
+	if len(password) > maxPasswordLength {
+		return util.NewI18nError(
+			util.NewValidationError(fmt.Sprintf("the password cannot be longer than %d characters", maxPasswordLength)),
+			util.I18nErrorPasswordTooLong,
+		)
+	}
+	return nil
+}
+
 func createUserPasswordHash(user *User) error {
+	if err := validatePasswordLength(user.Password); err != nil {
+		return err
+	}
 	if user.Password != "" && !user.IsPasswordHashed() {
 		for _, g := range user.Groups {
 			if g.Type == sdk.GroupTypePrimary {

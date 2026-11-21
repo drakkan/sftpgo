@@ -43,6 +43,7 @@ import (
 )
 
 const (
+	maxSecretLength   = 255
 	dirMimeType       = "inode/directory"
 	s3fsName          = "S3Fs"
 	gcsfsName         = "GCSFs"
@@ -120,6 +121,12 @@ func SetSecretMinEntropy(val float64) {
 }
 
 func validateSecretEntropy(secret string) error {
+	if len(secret) > maxSecretLength {
+		return util.NewI18nError(
+			util.NewValidationError(fmt.Sprintf("the encryption secret cannot be longer than %d characters", maxSecretLength)),
+			util.I18nErrorSecretTooLong,
+		)
+	}
 	if secretMinEntropy <= 0 {
 		return nil
 	}

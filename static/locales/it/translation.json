@@ -186,6 +186,8 @@
         "ip_forbidden": "Accesso non permesso da questo indirizzo IP",
         "email_invalid": "L'indirizzo e-mail non è valido",
         "err_password_complexity": "La password fornita non soddisfa i requisiti di complessità",
+        "err_password_too_long": "La password non può superare i 255 caratteri",
+        "err_secret_too_long": "Il segreto di cifratura non può superare i 255 caratteri",
         "no_oidc_feature": "Questa funzionalità non è disponibile se hai effettuato l'accesso con OpenID",
         "connection_forbidden": "Non ti è consentito connetterti",
         "no_permissions": "Non ti è consentito cambiare nulla",

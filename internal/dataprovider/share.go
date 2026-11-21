@@ -150,6 +150,9 @@ func (s *Share) HasRedactedPassword() bool {
 }
 
 func (s *Share) hashPassword() error {
+	if err := validatePasswordLength(s.Password); err != nil {
+		return err
+	}
 	if s.Password != "" && !util.IsStringPrefixInSlice(s.Password, internalHashPwdPrefixes) {
 		user, err := GetUserWithGroupSettings(s.Username, "")
 		if err != nil {

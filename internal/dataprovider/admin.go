@@ -272,6 +272,9 @@ func (a *Admin) CountUnusedRecoveryCodes() int {
 }
 
 func (a *Admin) hashPassword() error {
+	if err := validatePasswordLength(a.Password); err != nil {
+		return err
+	}
 	if a.Password != "" && !util.IsStringPrefixInSlice(a.Password, internalHashPwdPrefixes) {
 		if config.PasswordValidation.Admins.MinEntropy > 0 {
 			if err := passwordvalidator.Validate(a.Password, config.PasswordValidation.Admins.MinEntropy); err != nil {

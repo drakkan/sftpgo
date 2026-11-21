@@ -186,6 +186,8 @@
         "ip_forbidden": "Anmeldung von dieser IP-Adresse nicht erlaubt!",
         "email_invalid": "Die E-Mail-Adresse ist ungültig!",
         "err_password_complexity": "Das angegebene Passwort entspricht nicht den Passwort-Anforderungen!",
+        "err_password_too_long": "Das Passwort darf nicht länger als 255 Zeichen sein",
+        "err_secret_too_long": "Das Verschlüsselungsgeheimnis darf nicht länger als 255 Zeichen sein",
         "no_oidc_feature": "Diese Funktion ist nicht verfügbar, wenn Sie mit OpenID angemeldet sind!",
         "connection_forbidden": "Sie sind nicht berechtigt, sich zu verbinden!",
         "no_permissions": "Sie sind nicht berechtigt, Änderungen durchzuführen!",

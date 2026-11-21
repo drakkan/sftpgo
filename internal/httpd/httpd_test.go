@@ -4959,6 +4959,69 @@ func TestPasswordValidations(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestPasswordMaxLength(t *testing.T) {
+	longPwd := strings.Repeat("a", 256)
+	tooLong := "cannot be longer than 255 characters"
+
+	u := getTestUser()
+	u.Password = longPwd
+	_, resp, err := httpdtest.AddUser(u, http.StatusBadRequest)
+	assert.NoError(t, err, string(resp))
+	assert.Contains(t, string(resp), tooLong)
+
+	a := getTestAdmin()
+	a.Username = altAdminUsername
+	a.Password = longPwd
+	_, resp, err = httpdtest.AddAdmin(a, http.StatusBadRequest)
+	assert.NoError(t, err, string(resp))
+	assert.Contains(t, string(resp), tooLong)
+
+	u.Username += "_crypt"
+	u.Password = defaultPassword
+	u.FsConfig.Provider = sdk.CryptedFilesystemProvider
+	u.FsConfig.CryptConfig.Passphrase = kms.NewPlainSecret(longPwd)
+	_, resp, err = httpdtest.AddUser(u, http.StatusBadRequest)
+	assert.NoError(t, err, string(resp))
+	assert.Contains(t, string(resp), "the encryption secret "+tooLong)
+
+	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
+	assert.NoError(t, err)
+	token, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	pwd := map[string]string{
+		"current_password": defaultPassword,
+		"new_password":     longPwd,
+	}
+	asJSON, err := json.Marshal(pwd)
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPut, userPwdPath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, token)
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), tooLong)
+
+	share := dataprovider.Share{
+		Name:     "share",
+		Scope:    dataprovider.ShareScopeRead,
+		Paths:    []string{"/"},
+		Password: longPwd,
+	}
+	asJSON, err = json.Marshal(share)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, userSharesPath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), tooLong)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestAdminPasswordHashing(t *testing.T) {
 	if config.GetProviderConf().Driver == dataprovider.MemoryDataProviderName {
 		t.Skip("this test is not supported with the memory provider")
