@@ -50,6 +50,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/GehirnInc/crypt"
 	"github.com/GehirnInc/crypt/apr1_crypt"
@@ -4154,12 +4156,35 @@ func getKeyboardInteractiveAnswers(client ssh.KeyboardInteractiveChallenge, resp
 	return answers, err
 }
 
+func isValidKeyboardInteractiveAnswer(answer string) bool {
+	if !utf8.ValidString(answer) {
+		return false
+	}
+	for _, r := range answer {
+		if r == '\t' {
+			continue
+		}
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return false
+		}
+	}
+	return true
+}
+
 func handleProgramInteractiveQuestions(client ssh.KeyboardInteractiveChallenge, response *plugin.KeyboardAuthResponse,
 	user *User, stdin io.WriteCloser, ip, protocol string,
 ) error {
 	answers, err := getKeyboardInteractiveAnswers(client, response, user, ip, protocol)
 	if err != nil {
 		return err
+	}
+	// each answer is written as a line
+	for _, answer := range answers {
+		if !isValidKeyboardInteractiveAnswer(answer) {
+			err = errors.New("keyboard interactive answers cannot contain control characters or invalid UTF-8")
+			providerLog(logger.LevelInfo, "keyboard interactive auth error: %v", err)
+			return err
+		}
 	}
 	for _, answer := range answers {
 		if runtime.GOOS == "windows" {
