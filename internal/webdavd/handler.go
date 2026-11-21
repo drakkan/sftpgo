@@ -22,6 +22,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/drakkan/webdav"
@@ -37,7 +38,9 @@ import (
 type Connection struct {
 	*common.BaseConnection
 	request *http.Request
-	rc      *http.ResponseController
+	// rcMu protects rc: a request handler removes the connection before returning
+	rcMu sync.Mutex
+	rc   *http.ResponseController
 }
 
 func newConnection(conn *common.BaseConnection, w http.ResponseWriter, r *http.Request) *Connection {
@@ -99,9 +102,11 @@ func (c *Connection) GetRemoteAddress() string {
 
 // Disconnect closes the active transfer
 func (c *Connection) Disconnect() error {
+	c.rcMu.Lock()
 	if c.rc != nil {
 		responseControllerDeadlines(c.rc, time.Now().Add(5*time.Second), time.Now().Add(5*time.Second))
 	}
+	c.rcMu.Unlock()
 	return c.SignalTransfersAbort()
 }
 
@@ -111,6 +116,15 @@ func (c *Connection) GetCommand() string {
 		return strings.ToUpper(c.request.Method)
 	}
 	return ""
+}
+
+// CloseFS releases the response controller, that cannot be used once the
+// request handler returns, and closes the filesystem
+func (c *Connection) CloseFS() error {
+	c.rcMu.Lock()
+	c.rc = nil
+	c.rcMu.Unlock()
+	return c.BaseConnection.CloseFS()
 }
 
 // Mkdir creates a directory using the connection filesystem

@@ -5084,3 +5084,36 @@ func TestRenameCopyFieldsOrder(t *testing.T) {
 		assert.Equal(t, expected.idx, idx, key)
 	}
 }
+
+func TestDisconnectAfterHandlerReturned(t *testing.T) {
+	var conn *Connection
+	handled := make(chan struct{})
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handled)
+		conn = newConnection(common.NewBaseConnection(xid.New().String(), common.ProtocolHTTP, "", "", dataprovider.User{
+			BaseUser: sdk.BaseUser{
+				Username: "test_rc_user",
+			},
+		}), w, r)
+		if err := common.Connections.Add(conn); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		defer common.Connections.Remove(conn.GetID())
+		w.WriteHeader(http.StatusOK)
+	}))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+
+	resp, err := ts.Client().Get(ts.URL)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, 2, resp.ProtoMajor)
+	_ = resp.Body.Close()
+	<-handled
+	// the response controller of a returned HTTP/2 handler cannot be used
+	assert.NotPanics(t, func() {
+		_ = conn.Disconnect()
+	})
+}
