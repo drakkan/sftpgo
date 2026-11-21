@@ -1130,6 +1130,11 @@ func (c *BaseConnection) renameInternal(virtualSourcePath, virtualTargetPath str
 				fsSourcePath, fsTargetPath)
 			return c.GetOpUnsupportedError()
 		}
+		if srcInfo.IsDir() {
+			c.Log(logger.LevelWarn, "attempted to rename the directory %q overwriting the existing file %q",
+				fsSourcePath, fsTargetPath)
+			return c.GetOpUnsupportedError()
+		}
 		// we are overwriting an existing file/symlink
 		if dstInfo.Mode().IsRegular() {
 			initialSize = dstInfo.Size()

@@ -2383,3 +2383,22 @@ func TestCopySkipsNonRegularOntoExisting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []byte("existing"), data)
 }
+
+func TestRenameDirectoryOntoFile(t *testing.T) {
+	root := filepath.Join(os.TempDir(), "renamedironfile")
+	require.NoError(t, os.RemoveAll(root))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "adir"), os.ModePerm))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "afile"), []byte("f"), 0o600))
+	defer os.RemoveAll(root)
+
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			HomeDir:     root,
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+	})
+	err := conn.Rename("/adir", "/afile")
+	assert.ErrorIs(t, err, conn.GetOpUnsupportedError())
+	assert.DirExists(t, filepath.Join(root, "adir"))
+	assert.FileExists(t, filepath.Join(root, "afile"))
+}
