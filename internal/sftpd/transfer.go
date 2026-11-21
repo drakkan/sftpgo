@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/pkg/sftp"
+
 	"github.com/drakkan/sftpgo/v2/internal/common"
 	"github.com/drakkan/sftpgo/v2/internal/vfs"
 )
@@ -83,7 +85,11 @@ func newTransfer(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, p
 			}
 		}
 	}
-	if baseTransfer.File == nil && errForRead != nil && pipeReader == nil {
+	if reader == nil {
+		// nothing to read from, for example a pipe writer
+		if errForRead == nil {
+			errForRead = sftp.ErrSSHFxOpUnsupported
+		}
 		reader = &failingReader{
 			innerReader: nil,
 			errRead:     errForRead,

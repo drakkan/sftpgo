@@ -1650,6 +1650,29 @@ func TestTransferFailingReader(t *testing.T) {
 	err = tr.Close()
 	assert.NoError(t, err)
 
+	tr = newTransfer(baseTransfer, nil, nil, nil)
+	_, err = tr.ReadAt(buf, 0)
+	assert.ErrorIs(t, err, sftp.ErrSSHFxOpUnsupported)
+
+	err = tr.Close()
+	assert.NoError(t, err)
+	// a pipe writer, used with write buffering, cannot be read
+	r, w, err := pipeat.Pipe()
+	assert.NoError(t, err)
+	pipeWriter := vfs.NewPipeWriter(w)
+	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, fsPath, fsPath, filepath.Base(fsPath),
+		common.TransferUpload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
+	tr = newTransfer(baseTransfer, pipeWriter, nil, nil)
+	_, err = tr.ReadAt(buf, 0)
+	assert.ErrorIs(t, err, sftp.ErrSSHFxOpUnsupported)
+	err = r.Close()
+	assert.NoError(t, err)
+	go func() {
+		pipeWriter.Done(nil)
+	}()
+	err = tr.Close()
+	assert.NoError(t, err)
+
 	err = os.Remove(fsPath)
 	assert.NoError(t, err)
 	assert.Len(t, connection.GetTransfers(), 0)
