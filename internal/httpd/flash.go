@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/drakkan/sftpgo/v2/internal/util"
@@ -26,6 +27,8 @@ import (
 const (
 	flashCookieName = "message"
 )
+
+var flashMessageKeyRegex = regexp.MustCompile(`^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)*$`)
 
 func newFlashMessage(errorStrig, i18nMessage string) flashMessage {
 	return flashMessage{
@@ -89,6 +92,9 @@ func getFlashMessage(w http.ResponseWriter, r *http.Request) flashMessage {
 	}
 	err = json.Unmarshal(value, &msg)
 	if err != nil {
+		return flashMessage{}
+	}
+	if msg.I18nMessage != "" && !flashMessageKeyRegex.MatchString(msg.I18nMessage) {
 		return flashMessage{}
 	}
 	return msg

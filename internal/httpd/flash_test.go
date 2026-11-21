@@ -49,4 +49,16 @@ func TestFlashMessages(t *testing.T) {
 	req.Header.Set("Cookie", fmt.Sprintf("%v=%v", flashCookieName, "YQ=="))
 	msg = getFlashMessage(rr, req)
 	assert.Empty(t, msg)
+	for _, key := range []string{"[html]general.title", "[onclick]alert(1);[class]a", "general.title;x", "a b", "a..b"} {
+		value, err = json.Marshal(flashMessage{I18nMessage: key})
+		assert.NoError(t, err)
+		req.Header.Set("Cookie", fmt.Sprintf("%v=%v", flashCookieName, base64.URLEncoding.EncodeToString(value)))
+		msg = getFlashMessage(rr, req)
+		assert.Empty(t, msg, key)
+	}
+	value, err = json.Marshal(flashMessage{ErrorString: "error"})
+	assert.NoError(t, err)
+	req.Header.Set("Cookie", fmt.Sprintf("%v=%v", flashCookieName, base64.URLEncoding.EncodeToString(value)))
+	msg = getFlashMessage(rr, req)
+	assert.Equal(t, "error", msg.ErrorString)
 }
