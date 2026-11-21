@@ -741,10 +741,10 @@ func (s *httpdServer) handleWebAdminSetupPost(w http.ResponseWriter, r *http.Req
 	}
 	admin := dataprovider.Admin{
 		Username:    username,
-		Password:    password,
 		Status:      1,
 		Permissions: []string{dataprovider.PermAdminAny},
 	}
+	admin.SetPlainPassword(password)
 	err = dataprovider.AddAdmin(&admin, username, ipAddr, "")
 	if err != nil {
 		s.renderAdminSetupPage(w, r, username, util.NewI18nError(err, util.I18nError500Message))

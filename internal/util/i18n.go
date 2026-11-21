@@ -137,6 +137,7 @@ const (
 	I18nErrorFolderQuotaFileInvalid    = "user.folder_quota_file_invalid"
 	I18nErrorFolderQuotaInvalid        = "user.folder_quota_invalid"
 	I18nErrorPasswordComplexity        = "general.err_password_complexity"
+	I18nErrorPasswordHash              = "general.err_password_hash"
 	I18nErrorPasswordTooLong           = "general.err_password_too_long"
 	I18nErrorSecretTooLong             = "general.err_secret_too_long"
 	I18nErrorIPFiltersInvalid          = "user.ip_filters_invalid"

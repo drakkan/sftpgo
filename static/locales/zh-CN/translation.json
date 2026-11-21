@@ -186,6 +186,7 @@
         "ip_forbidden": "此 IP 地址不允许登录",
         "email_invalid": "邮件地址无效",
         "err_password_complexity": "提供的密码不符合复杂性要求",
+        "err_password_hash": "只有拥有所有权限的管理员才能设置密码哈希",
         "err_password_too_long": "密码不能超过 255 个字符",
         "err_secret_too_long": "加密密钥不能超过 255 个字符",
         "no_oidc_feature": "如果您使用 OpenID 登录，此功能不可用",

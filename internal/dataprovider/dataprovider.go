@@ -2199,13 +2199,17 @@ func AddUser(user *User, executor, ipAddress, role string) error {
 
 // UpdateUserPassword updates the user password
 func UpdateUserPassword(username, plainPwd, executor, ipAddress, role string) error {
+	if plainPwd == "" {
+		return util.NewI18nError(util.NewValidationError("please set a password"), util.I18nErrorPasswordRequired)
+	}
 	user, err := provider.userExists(username, role)
 	if err != nil {
 		return err
 	}
 	userCopy := user.getACopy()
 	userCopy.Password = plainPwd
-	if err := createUserPasswordHash(&userCopy); err != nil {
+	// the password is chosen by the account owner: it is always plain text
+	if err := hashUserPassword(&userCopy); err != nil {
 		return err
 	}
 	user.LastPasswordChange = userCopy.LastPasswordChange
@@ -3472,8 +3476,6 @@ func hashPlainPassword(plainPwd string) (string, error) {
 	return pwd, nil
 }
 
-// validatePasswordLength returns an error if the password, in plain text or
-// hashed, is longer than maxPasswordLength
 func validatePasswordLength(password string) error {
 	if len(password) > maxPasswordLength {
 		return util.NewI18nError(
@@ -3484,36 +3486,48 @@ func validatePasswordLength(password string) error {
 	return nil
 }
 
+// createUserPasswordHash hashes the user password, a password that is already
+// hashed is stored as is
 func createUserPasswordHash(user *User) error {
 	if err := validatePasswordLength(user.Password); err != nil {
 		return err
 	}
 	if user.Password != "" && !user.IsPasswordHashed() {
-		for _, g := range user.Groups {
-			if g.Type == sdk.GroupTypePrimary {
-				group, err := GroupExists(g.Name)
-				if err != nil {
-					return errors.New("unable to load group password policies")
-				}
-				if minEntropy := group.UserSettings.Filters.PasswordStrength; minEntropy > 0 {
-					if err := passwordvalidator.Validate(user.Password, float64(minEntropy)); err != nil {
-						return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
-					}
-				}
-			}
-		}
-		if minEntropy := user.getMinPasswordEntropy(); minEntropy > 0 {
-			if err := passwordvalidator.Validate(user.Password, minEntropy); err != nil {
-				return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
-			}
-		}
-		hashedPwd, err := hashPlainPassword(user.Password)
-		if err != nil {
-			return err
-		}
-		user.Password = hashedPwd
-		user.LastPasswordChange = util.GetTimeAsMsSinceEpoch(time.Now())
+		return hashUserPassword(user)
 	}
+	return nil
+}
+
+// hashUserPassword checks the plain text user password against the password
+// policies and replaces it with its hash, even if it looks like a hash
+func hashUserPassword(user *User) error {
+	if err := validatePasswordLength(user.Password); err != nil {
+		return err
+	}
+	for _, g := range user.Groups {
+		if g.Type == sdk.GroupTypePrimary {
+			group, err := GroupExists(g.Name)
+			if err != nil {
+				return errors.New("unable to load group password policies")
+			}
+			if minEntropy := group.UserSettings.Filters.PasswordStrength; minEntropy > 0 {
+				if err := passwordvalidator.Validate(user.Password, float64(minEntropy)); err != nil {
+					return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
+				}
+			}
+		}
+	}
+	if minEntropy := user.getMinPasswordEntropy(); minEntropy > 0 {
+		if err := passwordvalidator.Validate(user.Password, minEntropy); err != nil {
+			return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
+		}
+	}
+	hashedPwd, err := hashPlainPassword(user.Password)
+	if err != nil {
+		return err
+	}
+	user.Password = hashedPwd
+	user.LastPasswordChange = util.GetTimeAsMsSinceEpoch(time.Now())
 	return nil
 }
 

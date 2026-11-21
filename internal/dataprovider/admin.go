@@ -258,6 +258,9 @@ type Admin struct {
 	// Role name. If set the admin can only administer users with the same role.
 	// Role admins cannot be super administrators
 	Role string `json:"role,omitempty"`
+	// plainPassword is true if the password is chosen by the admin itself and so
+	// it is plain text
+	plainPassword bool
 }
 
 // CountUnusedRecoveryCodes returns the number of unused recovery codes
@@ -271,30 +274,39 @@ func (a *Admin) CountUnusedRecoveryCodes() int {
 	return unused
 }
 
+// SetPlainPassword sets a password chosen by the admin itself: it is always
+// treated as plain text and hashed
+func (a *Admin) SetPlainPassword(password string) {
+	a.Password = password
+	a.plainPassword = true
+}
+
 func (a *Admin) hashPassword() error {
 	if err := validatePasswordLength(a.Password); err != nil {
 		return err
 	}
-	if a.Password != "" && !util.IsStringPrefixInSlice(a.Password, internalHashPwdPrefixes) {
-		if config.PasswordValidation.Admins.MinEntropy > 0 {
-			if err := passwordvalidator.Validate(a.Password, config.PasswordValidation.Admins.MinEntropy); err != nil {
-				return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
-			}
-		}
-		if config.PasswordHashing.Algo == HashingAlgoBcrypt {
-			pwd, err := bcrypt.GenerateFromPassword([]byte(a.Password), config.PasswordHashing.BcryptOptions.Cost)
-			if err != nil {
-				return err
-			}
-			a.Password = string(pwd)
-		} else {
-			pwd, err := argon2id.CreateHash(a.Password, argon2Params)
-			if err != nil {
-				return err
-			}
-			a.Password = pwd
+	if a.Password == "" || (!a.plainPassword && util.IsStringPrefixInSlice(a.Password, internalHashPwdPrefixes)) {
+		return nil
+	}
+	if config.PasswordValidation.Admins.MinEntropy > 0 {
+		if err := passwordvalidator.Validate(a.Password, config.PasswordValidation.Admins.MinEntropy); err != nil {
+			return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
 		}
 	}
+	if config.PasswordHashing.Algo == HashingAlgoBcrypt {
+		pwd, err := bcrypt.GenerateFromPassword([]byte(a.Password), config.PasswordHashing.BcryptOptions.Cost)
+		if err != nil {
+			return err
+		}
+		a.Password = string(pwd)
+	} else {
+		pwd, err := argon2id.CreateHash(a.Password, argon2Params)
+		if err != nil {
+			return err
+		}
+		a.Password = pwd
+	}
+	a.plainPassword = false
 	return nil
 }
 

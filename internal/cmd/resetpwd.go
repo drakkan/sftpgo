@@ -108,7 +108,7 @@ Please take a look at the usage below to customize the options.`,
 				logger.ErrorToConsole("Passwords do not match")
 				os.Exit(1)
 			}
-			admin.Password = string(pwd)
+			admin.SetPlainPassword(string(pwd))
 			admin.Filters.TOTPConfig.Enabled = false
 			if err := dataprovider.UpdateAdmin(&admin, dataprovider.ActionExecutorSystem, "", ""); err != nil {
 				logger.ErrorToConsole("Unable to update password: %v", err)

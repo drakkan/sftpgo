@@ -104,6 +104,10 @@ func addUser(w http.ResponseWriter, r *http.Request) {
 		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
 		return
 	}
+	if err := checkPasswordHashImport(claims, user.IsPasswordHashed()); err != nil {
+		sendAPIResponse(w, r, err, "", getRespStatus(err))
+		return
+	}
 	if claims.Role != "" {
 		user.Role = claims.Role
 	}
@@ -178,6 +182,10 @@ func updateUser(w http.ResponseWriter, r *http.Request) {
 	err = render.DecodeJSON(r.Body, &updatedUser)
 	if err != nil {
 		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+		return
+	}
+	if err := checkPasswordHashImport(claims, updatedUser.Password != user.Password && updatedUser.IsPasswordHashed()); err != nil {
+		sendAPIResponse(w, r, err, "", getRespStatus(err))
 		return
 	}
 	updatedUser.ID = user.ID

@@ -5022,6 +5022,156 @@ func TestPasswordMaxLength(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestPasswordHashImport(t *testing.T) {
+	hashed, err := bcrypt.GenerateFromPassword([]byte(defaultPassword), bcrypt.MinCost)
+	assert.NoError(t, err)
+	pwdHash := string(hashed)
+	hashErr := "only administrators with all permissions can set a password hash"
+
+	a := getTestAdmin()
+	a.Username = altAdminUsername
+	a.Password = altAdminPassword
+	a.Permissions = []string{dataprovider.PermAdminAddUsers, dataprovider.PermAdminChangeUsers,
+		dataprovider.PermAdminViewUsers}
+	admin, _, err := httpdtest.AddAdmin(a, http.StatusCreated)
+	assert.NoError(t, err)
+	altToken, err := getJWTAPITokenFromTestServer(altAdminUsername, altAdminPassword)
+	assert.NoError(t, err)
+	// an admin without the "*" permission cannot set a user password hash
+	u := getTestUser()
+	u.Password = pwdHash
+	req, err := http.NewRequest(http.MethodPost, userPath, bytes.NewBuffer(getUserAsJSON(t, u)))
+	assert.NoError(t, err)
+	setBearerForReq(req, altToken)
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), hashErr)
+
+	u.Password = defaultPassword
+	req, err = http.NewRequest(http.MethodPost, userPath, bytes.NewBuffer(getUserAsJSON(t, u)))
+	assert.NoError(t, err)
+	setBearerForReq(req, altToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusCreated, rr)
+
+	u.Password = pwdHash
+	req, err = http.NewRequest(http.MethodPut, path.Join(userPath, u.Username), bytes.NewBuffer(getUserAsJSON(t, u)))
+	assert.NoError(t, err)
+	setBearerForReq(req, altToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), hashErr)
+	// an update that keeps the stored hash is allowed
+	u.Password = ""
+	req, err = http.NewRequest(http.MethodPut, path.Join(userPath, u.Username), bytes.NewBuffer(getUserAsJSON(t, u)))
+	assert.NoError(t, err)
+	setBearerForReq(req, altToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	// an admin with the "*" permission can import a hash
+	u.Password = pwdHash
+	_, _, err = httpdtest.UpdateUser(u, http.StatusOK, "")
+	assert.NoError(t, err)
+	user, err := dataprovider.UserExists(u.Username, "")
+	assert.NoError(t, err)
+	assert.Equal(t, pwdHash, user.Password)
+	// a password chosen by its owner is always hashed, even if it looks like a hash
+	userToken, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	pwd := map[string]string{
+		"current_password": defaultPassword,
+		"new_password":     pwdHash,
+	}
+	asJSON, err := json.Marshal(pwd)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPut, userPwdPath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, userToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	user, err = dataprovider.UserExists(u.Username, "")
+	assert.NoError(t, err)
+	assert.NotEqual(t, pwdHash, user.Password)
+	_, err = getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.Error(t, err)
+	userToken, err = getJWTAPIUserTokenFromTestServer(defaultUsername, pwdHash)
+	assert.NoError(t, err)
+
+	share := dataprovider.Share{
+		Name:     "share",
+		Scope:    dataprovider.ShareScopeRead,
+		Paths:    []string{"/"},
+		Password: pwdHash,
+	}
+	asJSON, err = json.Marshal(share)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, userSharesPath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, userToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusCreated, rr)
+	shareID := rr.Header().Get("X-Object-ID")
+	assert.NotEmpty(t, shareID)
+	share, err = dataprovider.ShareExists(shareID, defaultUsername)
+	assert.NoError(t, err)
+	assert.NotEqual(t, pwdHash, share.Password)
+	match, err := share.CheckCredentials(pwdHash)
+	assert.NoError(t, err)
+	assert.True(t, match)
+	// updating with the redacted password keeps the stored hash
+	storedHash := share.Password
+	share.Password = redactedSecret
+	asJSON, err = json.Marshal(share)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPut, path.Join(userSharesPath, shareID), bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, userToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	share, err = dataprovider.ShareExists(shareID, defaultUsername)
+	assert.NoError(t, err)
+	assert.Equal(t, storedHash, share.Password)
+	share.Password = pwdHash
+	asJSON, err = json.Marshal(share)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPut, path.Join(userSharesPath, shareID), bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, userToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	share, err = dataprovider.ShareExists(shareID, defaultUsername)
+	assert.NoError(t, err)
+	assert.NotEqual(t, storedHash, share.Password)
+	assert.NotEqual(t, pwdHash, share.Password)
+	match, err = share.CheckCredentials(pwdHash)
+	assert.NoError(t, err)
+	assert.True(t, match)
+
+	pwd = map[string]string{
+		"current_password": altAdminPassword,
+		"new_password":     pwdHash,
+	}
+	asJSON, err = json.Marshal(pwd)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPut, adminPwdPath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, altToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	admin, err = dataprovider.AdminExists(altAdminUsername)
+	assert.NoError(t, err)
+	assert.NotEqual(t, pwdHash, admin.Password)
+	_, err = getJWTAPITokenFromTestServer(altAdminUsername, pwdHash)
+	assert.NoError(t, err)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveAdmin(admin, http.StatusOK)
+	assert.NoError(t, err)
+}
+
 func TestAdminPasswordHashing(t *testing.T) {
 	if config.GetProviderConf().Driver == dataprovider.MemoryDataProviderName {
 		t.Skip("this test is not supported with the memory provider")

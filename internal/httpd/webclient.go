@@ -1514,6 +1514,7 @@ func (s *httpdServer) handleClientAddSharePost(w http.ResponseWriter, r *http.Re
 	share.ShareID = util.GenerateUniqueID()
 	share.LastUseAt = 0
 	share.Username = claims.Username
+	share.SetPlainPassword(share.Password)
 	if share.Password == "" {
 		if slices.Contains(claims.Permissions, sdk.WebClientShareNoPasswordDisabled) {
 			s.renderAddUpdateSharePage(w, r, share,
@@ -1582,6 +1583,8 @@ func (s *httpdServer) handleClientUpdateSharePost(w http.ResponseWriter, r *http
 	updatedShare.Username = claims.Username
 	if updatedShare.Password == redactedSecret {
 		updatedShare.Password = share.Password
+	} else {
+		updatedShare.SetPlainPassword(updatedShare.Password)
 	}
 	if updatedShare.Password == "" {
 		if slices.Contains(claims.Permissions, sdk.WebClientShareNoPasswordDisabled) {

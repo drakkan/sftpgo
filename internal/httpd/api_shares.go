@@ -107,6 +107,7 @@ func addShare(w http.ResponseWriter, r *http.Request) {
 	if share.Name == "" {
 		share.Name = share.ShareID
 	}
+	share.SetPlainPassword(share.Password)
 	if share.Password == "" {
 		if slices.Contains(claims.Permissions, sdk.WebClientShareNoPasswordDisabled) {
 			sendAPIResponse(w, r, nil, "You are not authorized to share files/folders without a password",
@@ -154,6 +155,8 @@ func updateShare(w http.ResponseWriter, r *http.Request) {
 	updatedShare.Username = claims.Username
 	if updatedShare.Password == redactedSecret {
 		updatedShare.Password = share.Password
+	} else {
+		updatedShare.SetPlainPassword(updatedShare.Password)
 	}
 	if updatedShare.Password == "" {
 		if slices.Contains(claims.Permissions, sdk.WebClientShareNoPasswordDisabled) {

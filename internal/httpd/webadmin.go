@@ -3411,6 +3411,10 @@ func (s *httpdServer) handleWebTemplateUserPost(w http.ResponseWriter, r *http.R
 	userTmplFields := getUsersForTemplate(r)
 	for _, tmpl := range userTmplFields {
 		u := getUserFromTemplate(templateUser, tmpl)
+		if err := checkPasswordHashImport(claims, u.IsPasswordHashed()); err != nil {
+			s.renderMessagePage(w, r, util.I18nTemplateUserTitle, http.StatusBadRequest, err, "")
+			return
+		}
 		if err := dataprovider.ValidateUser(&u); err != nil {
 			s.renderMessagePage(w, r, util.I18nTemplateUserTitle, http.StatusBadRequest, err, "")
 			return
@@ -3497,6 +3501,10 @@ func (s *httpdServer) handleWebAddUserPost(w http.ResponseWriter, r *http.Reques
 		PublicKeys:       user.PublicKeys,
 		RequirePwdChange: user.Filters.RequirePasswordChange,
 	})
+	if err := checkPasswordHashImport(claims, user.IsPasswordHashed()); err != nil {
+		s.renderUserPage(w, r, &user, userPageModeAdd, err, nil)
+		return
+	}
 	if claims.Role != "" {
 		user.Role = claims.Role
 	}
@@ -3555,6 +3563,10 @@ func (s *httpdServer) handleWebUpdateUserPost(w http.ResponseWriter, r *http.Req
 		PublicKeys:       updatedUser.PublicKeys,
 		RequirePwdChange: updatedUser.Filters.RequirePasswordChange,
 	})
+	if err := checkPasswordHashImport(claims, updatedUser.Password != user.Password && updatedUser.IsPasswordHashed()); err != nil {
+		s.renderUserPage(w, r, &updatedUser, userPageModeUpdate, err, nil)
+		return
+	}
 	if claims.Role != "" {
 		updatedUser.Role = claims.Role
 	}

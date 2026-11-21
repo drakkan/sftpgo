@@ -935,7 +935,7 @@ func handleResetPassword(r *http.Request, code, newPassword, confirmPassword str
 		if err != nil {
 			return &admin, &user, util.NewValidationError("unable to associate the confirmation code with an existing admin")
 		}
-		admin.Password = newPassword
+		admin.SetPlainPassword(newPassword)
 		admin.Filters.RequirePasswordChange = false
 		err = dataprovider.UpdateAdmin(&admin, dataprovider.ActionExecutorSelf, ipAddr, admin.Role)
 		if err != nil {
@@ -987,6 +987,16 @@ func getProtocolFromRequest(r *http.Request) string {
 		return common.ProtocolOIDC
 	}
 	return common.ProtocolHTTP
+}
+
+func checkPasswordHashImport(claims *jwt.Claims, isHashed bool) error {
+	if isHashed && !claims.HasPerm(dataprovider.PermAdminAny) {
+		return util.NewI18nError(
+			util.NewValidationError("only administrators with all permissions can set a password hash"),
+			util.I18nErrorPasswordHash,
+		)
+	}
+	return nil
 }
 
 func hideConfidentialData(claims *jwt.Claims, r *http.Request) bool {

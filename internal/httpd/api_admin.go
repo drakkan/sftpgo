@@ -337,7 +337,7 @@ func doChangeAdminPassword(r *http.Request, currentPassword, newPassword, confir
 		return util.NewI18nError(util.NewValidationError("current password does not match"), util.I18nErrorChangePwdCurrentNoMatch)
 	}
 
-	admin.Password = newPassword
+	admin.SetPlainPassword(newPassword)
 	admin.Filters.RequirePasswordChange = false
 
 	return dataprovider.UpdateAdmin(&admin, dataprovider.ActionExecutorSelf, util.GetIPFromRemoteAddress(r.RemoteAddr), claims.Role)

@@ -186,6 +186,7 @@
         "ip_forbidden": "Inicio de sesión no permitido desde esta dirección IP",
         "email_invalid": "La dirección de correo electrónico no es válida",
         "err_password_complexity": "La contraseña proporcionada no cumple con los requisitos de complejidad",
+        "err_password_hash": "Solo los administradores con todos los permisos pueden establecer el hash de una contraseña",
         "err_password_too_long": "La contraseña no puede tener más de 255 caracteres",
         "err_secret_too_long": "El secreto de cifrado no puede tener más de 255 caracteres",
         "no_oidc_feature": "Esta característica no está disponible si has iniciado sesión con OpenID",

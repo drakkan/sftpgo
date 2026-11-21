@@ -76,6 +76,9 @@ type Share struct {
 	// otherwise we fail to restore existing shares and we have to insert
 	// all the previous values with no modifications
 	IsRestore bool `json:"-"`
+	// plainPassword is true if the password is chosen by the share owner and so
+	// it is plain text, even if it looks like a hash
+	plainPassword bool
 }
 
 // IsExpired returns true if the share is expired
@@ -149,34 +152,43 @@ func (s *Share) HasRedactedPassword() bool {
 	return s.Password == redactedPassword
 }
 
+// SetPlainPassword sets a password chosen by the share owner: it is always
+// treated as plain text and hashed, even if it looks like a hash
+func (s *Share) SetPlainPassword(password string) {
+	s.Password = password
+	s.plainPassword = true
+}
+
 func (s *Share) hashPassword() error {
 	if err := validatePasswordLength(s.Password); err != nil {
 		return err
 	}
-	if s.Password != "" && !util.IsStringPrefixInSlice(s.Password, internalHashPwdPrefixes) {
-		user, err := GetUserWithGroupSettings(s.Username, "")
-		if err != nil {
-			return util.NewGenericError(fmt.Sprintf("unable to validate user: %v", err))
-		}
-		if minEntropy := user.getMinPasswordEntropy(); minEntropy > 0 {
-			if err := passwordvalidator.Validate(s.Password, minEntropy); err != nil {
-				return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
-			}
-		}
-		if config.PasswordHashing.Algo == HashingAlgoBcrypt {
-			hashed, err := bcrypt.GenerateFromPassword([]byte(s.Password), config.PasswordHashing.BcryptOptions.Cost)
-			if err != nil {
-				return err
-			}
-			s.Password = string(hashed)
-		} else {
-			hashed, err := argon2id.CreateHash(s.Password, argon2Params)
-			if err != nil {
-				return err
-			}
-			s.Password = hashed
+	if s.Password == "" || (!s.plainPassword && util.IsStringPrefixInSlice(s.Password, internalHashPwdPrefixes)) {
+		return nil
+	}
+	user, err := GetUserWithGroupSettings(s.Username, "")
+	if err != nil {
+		return util.NewGenericError(fmt.Sprintf("unable to validate user: %v", err))
+	}
+	if minEntropy := user.getMinPasswordEntropy(); minEntropy > 0 {
+		if err := passwordvalidator.Validate(s.Password, minEntropy); err != nil {
+			return util.NewI18nError(util.NewValidationError(err.Error()), util.I18nErrorPasswordComplexity)
 		}
 	}
+	if config.PasswordHashing.Algo == HashingAlgoBcrypt {
+		hashed, err := bcrypt.GenerateFromPassword([]byte(s.Password), config.PasswordHashing.BcryptOptions.Cost)
+		if err != nil {
+			return err
+		}
+		s.Password = string(hashed)
+	} else {
+		hashed, err := argon2id.CreateHash(s.Password, argon2Params)
+		if err != nil {
+			return err
+		}
+		s.Password = hashed
+	}
+	s.plainPassword = false
 	return nil
 }
 
