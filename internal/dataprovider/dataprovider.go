@@ -4253,9 +4253,8 @@ func executeKeyboardInteractiveProgram(user *User, authHook string, client ssh.K
 	stdin.Close()
 	once.Do(func() { terminateInteractiveAuthProgram(cmd, true) })
 	go func() {
-		_, err := cmd.Process.Wait()
-		if err != nil {
-			providerLog(logger.LevelWarn, "error waiting for %q process to exit: %v", authHook, err)
+		if err := cmd.Wait(); err != nil {
+			providerLog(logger.LevelDebug, "keyboard interactive program %q exited with error: %v", authHook, err)
 		}
 	}()
 
