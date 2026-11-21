@@ -463,17 +463,22 @@ func (u *User) GetSubDirPermissions() []sdk.DirectoryPermissions {
 }
 
 func (u *User) setAnonymousSettings() {
-	for k := range u.Permissions {
-		u.Permissions[k] = []string{PermListItems, PermDownload}
+	if u.Permissions != nil {
+		permissions := make(map[string][]string, len(u.Permissions))
+		for k := range u.Permissions {
+			permissions[k] = []string{PermListItems, PermDownload}
+		}
+		u.Permissions = permissions
 	}
-	u.Filters.DeniedProtocols = append(u.Filters.DeniedProtocols, protocolSSH, protocolHTTP)
-	u.Filters.DeniedProtocols = util.RemoveDuplicates(u.Filters.DeniedProtocols, false)
+	u.Filters.DeniedProtocols = util.RemoveDuplicates(slices.Concat(u.Filters.DeniedProtocols,
+		[]string{protocolSSH, protocolHTTP}), false)
+	deniedLoginMethods := slices.Clone(u.Filters.DeniedLoginMethods)
 	for _, method := range ValidLoginMethods {
 		if method != LoginMethodPassword {
-			u.Filters.DeniedLoginMethods = append(u.Filters.DeniedLoginMethods, method)
+			deniedLoginMethods = append(deniedLoginMethods, method)
 		}
 	}
-	u.Filters.DeniedLoginMethods = util.RemoveDuplicates(u.Filters.DeniedLoginMethods, false)
+	u.Filters.DeniedLoginMethods = util.RemoveDuplicates(deniedLoginMethods, false)
 }
 
 // RenderAsJSON implements the renderer interface used within plugins
