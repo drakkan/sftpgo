@@ -1847,7 +1847,20 @@ func replacePlaceholders(field string, replacements map[string]string) string {
 	return field
 }
 
-func getFolderFromTemplate(folder vfs.BaseVirtualFolder, name string) vfs.BaseVirtualFolder {
+func checkTemplateNameLength(name string) error {
+	if len(name) > util.MaxNameLength {
+		return util.NewI18nError(
+			util.NewValidationError(fmt.Sprintf("the name cannot be longer than %d characters", util.MaxNameLength)),
+			util.I18nErrorInvalidInput,
+		)
+	}
+	return nil
+}
+
+func getFolderFromTemplate(folder vfs.BaseVirtualFolder, name string) (vfs.BaseVirtualFolder, error) {
+	if err := checkTemplateNameLength(name); err != nil {
+		return folder, err
+	}
 	folder.Name = name
 	replacements := make(map[string]string)
 	replacements["%name%"] = folder.Name
@@ -1869,7 +1882,7 @@ func getFolderFromTemplate(folder vfs.BaseVirtualFolder, name string) vfs.BaseVi
 		folder.FsConfig.HTTPConfig = getHTTPFsFromTemplate(folder.FsConfig.HTTPConfig, replacements)
 	}
 
-	return folder
+	return folder, nil
 }
 
 func getCryptFsFromTemplate(fsConfig vfs.CryptFsConfig, replacements map[string]string) vfs.CryptFsConfig {
@@ -1926,7 +1939,10 @@ func getHTTPFsFromTemplate(fsConfig vfs.HTTPFsConfig, replacements map[string]st
 	return fsConfig
 }
 
-func getUserFromTemplate(user dataprovider.User, template userTemplateFields) dataprovider.User {
+func getUserFromTemplate(user dataprovider.User, template userTemplateFields) (dataprovider.User, error) {
+	if err := checkTemplateNameLength(template.Username); err != nil {
+		return user, err
+	}
 	user.Username = template.Username
 	user.Password = template.Password
 	user.PublicKeys = template.PublicKeys
@@ -1935,6 +1951,9 @@ func getUserFromTemplate(user dataprovider.User, template userTemplateFields) da
 	replacements["%username%"] = user.Username
 	if user.Password != "" && !user.IsPasswordHashed() {
 		user.Password = replacePlaceholders(user.Password, replacements)
+		if err := dataprovider.ValidatePasswordLength(user.Password); err != nil {
+			return user, err
+		}
 		replacements["%password%"] = user.Password
 	}
 
@@ -1966,7 +1985,7 @@ func getUserFromTemplate(user dataprovider.User, template userTemplateFields) da
 		user.FsConfig.HTTPConfig = getHTTPFsFromTemplate(user.FsConfig.HTTPConfig, replacements)
 	}
 
-	return user
+	return user, nil
 }
 
 func getTransferLimits(r *http.Request) (int64, int64, int64, error) {
@@ -3321,19 +3340,8 @@ func (s *httpdServer) handleWebTemplateFolderPost(w http.ResponseWriter, r *http
 	}
 	templateFolder.FsConfig = fsConfig
 
-	var dump dataprovider.BackupData
-
 	foldersFields := getFoldersForTemplate(r)
-	for _, tmpl := range foldersFields {
-		f := getFolderFromTemplate(templateFolder, tmpl)
-		if err := dataprovider.ValidateFolder(&f); err != nil {
-			s.renderMessagePage(w, r, util.I18nTemplateFolderTitle, http.StatusBadRequest, err, "")
-			return
-		}
-		dump.Folders = append(dump.Folders, f)
-	}
-
-	if len(dump.Folders) == 0 {
+	if len(foldersFields) == 0 {
 		s.renderMessagePage(w, r, util.I18nTemplateFolderTitle, http.StatusBadRequest,
 			util.NewI18nError(
 				errors.New("no valid folder defined, unable to complete the requested action"),
@@ -3341,9 +3349,20 @@ func (s *httpdServer) handleWebTemplateFolderPost(w http.ResponseWriter, r *http
 			), "")
 		return
 	}
-	if err = RestoreFolders(dump.Folders, "", 1, 0, claims.Username, ipAddr, claims.Role); err != nil {
-		s.renderMessagePage(w, r, util.I18nTemplateFolderTitle, getRespStatus(err), err, "")
-		return
+	for _, tmpl := range foldersFields {
+		f, err := getFolderFromTemplate(templateFolder, tmpl)
+		if err != nil {
+			s.renderMessagePage(w, r, util.I18nTemplateFolderTitle, http.StatusBadRequest, err, "")
+			return
+		}
+		if err := dataprovider.ValidateFolder(&f); err != nil {
+			s.renderMessagePage(w, r, util.I18nTemplateFolderTitle, http.StatusBadRequest, err, "")
+			return
+		}
+		if err := RestoreFolders([]vfs.BaseVirtualFolder{f}, "", 1, 0, claims.Username, ipAddr, claims.Role); err != nil {
+			s.renderMessagePage(w, r, util.I18nTemplateFolderTitle, getRespStatus(err), err, "")
+			return
+		}
 	}
 	http.Redirect(w, r, webFoldersPath, http.StatusSeeOther)
 }
@@ -3406,11 +3425,21 @@ func (s *httpdServer) handleWebTemplateUserPost(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	var dump dataprovider.BackupData
-
 	userTmplFields := getUsersForTemplate(r)
+	if len(userTmplFields) == 0 {
+		s.renderMessagePage(w, r, util.I18nTemplateUserTitle,
+			http.StatusBadRequest, util.NewI18nError(
+				errors.New("no valid user defined, unable to complete the requested action"),
+				util.I18nErrorUserTemplate,
+			), "")
+		return
+	}
 	for _, tmpl := range userTmplFields {
-		u := getUserFromTemplate(templateUser, tmpl)
+		u, err := getUserFromTemplate(templateUser, tmpl)
+		if err != nil {
+			s.renderMessagePage(w, r, util.I18nTemplateUserTitle, http.StatusBadRequest, err, "")
+			return
+		}
 		if err := checkPasswordHashImport(claims, u.IsPasswordHashed()); err != nil {
 			s.renderMessagePage(w, r, util.I18nTemplateUserTitle, http.StatusBadRequest, err, "")
 			return
@@ -3422,20 +3451,10 @@ func (s *httpdServer) handleWebTemplateUserPost(w http.ResponseWriter, r *http.R
 		if claims.Role != "" {
 			u.Role = claims.Role
 		}
-		dump.Users = append(dump.Users, u)
-	}
-
-	if len(dump.Users) == 0 {
-		s.renderMessagePage(w, r, util.I18nTemplateUserTitle,
-			http.StatusBadRequest, util.NewI18nError(
-				errors.New("no valid user defined, unable to complete the requested action"),
-				util.I18nErrorUserTemplate,
-			), "")
-		return
-	}
-	if err = RestoreUsers(dump.Users, "", 1, 0, claims.Username, ipAddr, claims.Role); err != nil {
-		s.renderMessagePage(w, r, util.I18nTemplateUserTitle, getRespStatus(err), err, "")
-		return
+		if err := RestoreUsers([]dataprovider.User{u}, "", 1, 0, claims.Username, ipAddr, claims.Role); err != nil {
+			s.renderMessagePage(w, r, util.I18nTemplateUserTitle, getRespStatus(err), err, "")
+			return
+		}
 	}
 	http.Redirect(w, r, webUsersPath, http.StatusSeeOther)
 }
@@ -3495,12 +3514,16 @@ func (s *httpdServer) handleWebAddUserPost(w http.ResponseWriter, r *http.Reques
 		s.renderForbiddenPage(w, r, util.NewI18nError(err, util.I18nErrorInvalidCSRF))
 		return
 	}
-	user = getUserFromTemplate(user, userTemplateFields{
+	user, err = getUserFromTemplate(user, userTemplateFields{
 		Username:         user.Username,
 		Password:         user.Password,
 		PublicKeys:       user.PublicKeys,
 		RequirePwdChange: user.Filters.RequirePasswordChange,
 	})
+	if err != nil {
+		s.renderUserPage(w, r, &user, userPageModeAdd, err, nil)
+		return
+	}
 	if err := checkPasswordHashImport(claims, user.IsPasswordHashed()); err != nil {
 		s.renderUserPage(w, r, &user, userPageModeAdd, err, nil)
 		return
@@ -3557,12 +3580,16 @@ func (s *httpdServer) handleWebUpdateUserPost(w http.ResponseWriter, r *http.Req
 	}
 	updateEncryptedSecrets(&updatedUser.FsConfig, &user.FsConfig)
 
-	updatedUser = getUserFromTemplate(updatedUser, userTemplateFields{
+	updatedUser, err = getUserFromTemplate(updatedUser, userTemplateFields{
 		Username:         updatedUser.Username,
 		Password:         updatedUser.Password,
 		PublicKeys:       updatedUser.PublicKeys,
 		RequirePwdChange: updatedUser.Filters.RequirePasswordChange,
 	})
+	if err != nil {
+		s.renderUserPage(w, r, &updatedUser, userPageModeUpdate, err, nil)
+		return
+	}
 	if err := checkPasswordHashImport(claims, updatedUser.Password != user.Password && updatedUser.IsPasswordHashed()); err != nil {
 		s.renderUserPage(w, r, &updatedUser, userPageModeUpdate, err, nil)
 		return
@@ -3637,7 +3664,11 @@ func (s *httpdServer) handleWebAddFolderPost(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	folder.FsConfig = fsConfig
-	folder = getFolderFromTemplate(folder, folder.Name)
+	folder, err = getFolderFromTemplate(folder, folder.Name)
+	if err != nil {
+		s.renderFolderPage(w, r, folder, folderPageModeAdd, err)
+		return
+	}
 
 	err = dataprovider.AddFolder(&folder, claims.Username, ipAddr, claims.Role)
 	if err == nil {
@@ -3704,7 +3735,11 @@ func (s *httpdServer) handleWebUpdateFolderPost(w http.ResponseWriter, r *http.R
 	updatedFolder.FsConfig.SetEmptySecretsIfNil()
 	updateEncryptedSecrets(&updatedFolder.FsConfig, &folder.FsConfig)
 
-	updatedFolder = getFolderFromTemplate(updatedFolder, updatedFolder.Name)
+	updatedFolder, err = getFolderFromTemplate(updatedFolder, updatedFolder.Name)
+	if err != nil {
+		s.renderFolderPage(w, r, updatedFolder, folderPageModeUpdate, err)
+		return
+	}
 
 	err = dataprovider.UpdateFolder(&updatedFolder, folder.Users, folder.Groups, claims.Username, ipAddr, claims.Role)
 	if err != nil {

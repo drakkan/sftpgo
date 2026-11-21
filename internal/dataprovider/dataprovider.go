@@ -3478,7 +3478,8 @@ func hashPlainPassword(plainPwd string) (string, error) {
 	return pwd, nil
 }
 
-func validatePasswordLength(password string) error {
+// ValidatePasswordLength returns an error if the plain text password is too long
+func ValidatePasswordLength(password string) error {
 	if len(password) > maxPasswordLength {
 		return util.NewI18nError(
 			util.NewValidationError(fmt.Sprintf("the password cannot be longer than %d characters", maxPasswordLength)),
@@ -3500,7 +3501,7 @@ func createUserPasswordHash(user *User) error {
 // hashUserPassword checks the plain text user password against the password
 // policies and replaces it with its hash, even if it looks like a hash
 func hashUserPassword(user *User) error {
-	if err := validatePasswordLength(user.Password); err != nil {
+	if err := ValidatePasswordLength(user.Password); err != nil {
 		return err
 	}
 	for _, g := range user.Groups {

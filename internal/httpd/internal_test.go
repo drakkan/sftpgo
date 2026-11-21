@@ -2464,25 +2464,29 @@ func TestGetFolderFromTemplate(t *testing.T) {
 		Description: "Folder %name% desc",
 	}
 	folderName := "folderTemplate"
-	folderTemplate := getFolderFromTemplate(folder, folderName)
+	folderTemplate, err := getFolderFromTemplate(folder, folderName)
+	require.NoError(t, err)
 	require.Equal(t, folderName, folderTemplate.Name)
 	require.Equal(t, fmt.Sprintf("Folder%v", folderName), folderTemplate.MappedPath)
 	require.Equal(t, fmt.Sprintf("Folder %v desc", folderName), folderTemplate.Description)
 
 	folder.FsConfig.Provider = sdk.CryptedFilesystemProvider
 	folder.FsConfig.CryptConfig.Passphrase = kms.NewPlainSecret("%name%")
-	folderTemplate = getFolderFromTemplate(folder, folderName)
+	folderTemplate, err = getFolderFromTemplate(folder, folderName)
+	require.NoError(t, err)
 	require.Equal(t, folderName, folderTemplate.FsConfig.CryptConfig.Passphrase.GetPayload())
 
 	folder.FsConfig.Provider = sdk.GCSFilesystemProvider
 	folder.FsConfig.GCSConfig.KeyPrefix = "prefix%name%/"
-	folderTemplate = getFolderFromTemplate(folder, folderName)
+	folderTemplate, err = getFolderFromTemplate(folder, folderName)
+	require.NoError(t, err)
 	require.Equal(t, fmt.Sprintf("prefix%v/", folderName), folderTemplate.FsConfig.GCSConfig.KeyPrefix)
 
 	folder.FsConfig.Provider = sdk.AzureBlobFilesystemProvider
 	folder.FsConfig.AzBlobConfig.KeyPrefix = "a%name%"
 	folder.FsConfig.AzBlobConfig.AccountKey = kms.NewPlainSecret("pwd%name%")
-	folderTemplate = getFolderFromTemplate(folder, folderName)
+	folderTemplate, err = getFolderFromTemplate(folder, folderName)
+	require.NoError(t, err)
 	require.Equal(t, "a"+folderName, folderTemplate.FsConfig.AzBlobConfig.KeyPrefix)
 	require.Equal(t, "pwd"+folderName, folderTemplate.FsConfig.AzBlobConfig.AccountKey.GetPayload())
 
@@ -2490,10 +2494,14 @@ func TestGetFolderFromTemplate(t *testing.T) {
 	folder.FsConfig.SFTPConfig.Prefix = "%name%"
 	folder.FsConfig.SFTPConfig.Username = "sftp_%name%"
 	folder.FsConfig.SFTPConfig.Password = kms.NewPlainSecret("sftp%name%")
-	folderTemplate = getFolderFromTemplate(folder, folderName)
+	folderTemplate, err = getFolderFromTemplate(folder, folderName)
+	require.NoError(t, err)
 	require.Equal(t, folderName, folderTemplate.FsConfig.SFTPConfig.Prefix)
 	require.Equal(t, "sftp_"+folderName, folderTemplate.FsConfig.SFTPConfig.Username)
 	require.Equal(t, "sftp"+folderName, folderTemplate.FsConfig.SFTPConfig.Password.GetPayload())
+	// the name is checked before replacing the placeholders
+	_, err = getFolderFromTemplate(folder, strings.Repeat("a", util.MaxNameLength+1))
+	require.Error(t, err)
 }
 
 func TestGetUserFromTemplate(t *testing.T) {
@@ -2515,24 +2523,28 @@ func TestGetUserFromTemplate(t *testing.T) {
 		Password: password,
 	}
 
-	userTemplate := getUserFromTemplate(user, templateFields)
+	userTemplate, err := getUserFromTemplate(user, templateFields)
+	require.NoError(t, err)
 	require.Len(t, userTemplate.VirtualFolders, 1)
 	require.Equal(t, "Folder"+username, userTemplate.VirtualFolders[0].Name)
 
 	user.FsConfig.Provider = sdk.CryptedFilesystemProvider
 	user.FsConfig.CryptConfig.Passphrase = kms.NewPlainSecret("%password%")
-	userTemplate = getUserFromTemplate(user, templateFields)
+	userTemplate, err = getUserFromTemplate(user, templateFields)
+	require.NoError(t, err)
 	require.Equal(t, password, userTemplate.FsConfig.CryptConfig.Passphrase.GetPayload())
 
 	user.FsConfig.Provider = sdk.GCSFilesystemProvider
 	user.FsConfig.GCSConfig.KeyPrefix = "%username%%password%"
-	userTemplate = getUserFromTemplate(user, templateFields)
+	userTemplate, err = getUserFromTemplate(user, templateFields)
+	require.NoError(t, err)
 	require.Equal(t, username+password, userTemplate.FsConfig.GCSConfig.KeyPrefix)
 
 	user.FsConfig.Provider = sdk.AzureBlobFilesystemProvider
 	user.FsConfig.AzBlobConfig.KeyPrefix = "a%username%"
 	user.FsConfig.AzBlobConfig.AccountKey = kms.NewPlainSecret("pwd%password%%username%")
-	userTemplate = getUserFromTemplate(user, templateFields)
+	userTemplate, err = getUserFromTemplate(user, templateFields)
+	require.NoError(t, err)
 	require.Equal(t, "a"+username, userTemplate.FsConfig.AzBlobConfig.KeyPrefix)
 	require.Equal(t, "pwd"+password+username, userTemplate.FsConfig.AzBlobConfig.AccountKey.GetPayload())
 
@@ -2540,10 +2552,27 @@ func TestGetUserFromTemplate(t *testing.T) {
 	user.FsConfig.SFTPConfig.Prefix = "%username%"
 	user.FsConfig.SFTPConfig.Username = "sftp_%username%"
 	user.FsConfig.SFTPConfig.Password = kms.NewPlainSecret("sftp%password%")
-	userTemplate = getUserFromTemplate(user, templateFields)
+	userTemplate, err = getUserFromTemplate(user, templateFields)
+	require.NoError(t, err)
 	require.Equal(t, username, userTemplate.FsConfig.SFTPConfig.Prefix)
 	require.Equal(t, "sftp_"+username, userTemplate.FsConfig.SFTPConfig.Username)
 	require.Equal(t, "sftp"+password, userTemplate.FsConfig.SFTPConfig.Password.GetPayload())
+	// the username and the expanded password are checked before replacing them in the other fields
+	_, err = getUserFromTemplate(user, userTemplateFields{
+		Username: strings.Repeat("u", util.MaxNameLength+1),
+		Password: password,
+	})
+	require.Error(t, err)
+	_, err = getUserFromTemplate(user, userTemplateFields{
+		Username: strings.Repeat("u", util.MaxNameLength),
+		Password: "%username%%username%",
+	})
+	require.Error(t, err)
+	_, err = getUserFromTemplate(user, userTemplateFields{
+		Username: username,
+		Password: "%username%%username%",
+	})
+	require.NoError(t, err)
 }
 
 func TestJWTTokenCleanup(t *testing.T) {

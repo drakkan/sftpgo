@@ -163,7 +163,7 @@ func (s *Share) hashPassword() error {
 	if s.Password == "" || (!s.plainPassword && util.IsStringPrefixInSlice(s.Password, internalHashPwdPrefixes)) {
 		return nil
 	}
-	if err := validatePasswordLength(s.Password); err != nil {
+	if err := ValidatePasswordLength(s.Password); err != nil {
 		return err
 	}
 	user, err := GetUserWithGroupSettings(s.Username, "")

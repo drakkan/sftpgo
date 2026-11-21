@@ -62,6 +62,8 @@ const (
 	logSender    = "util"
 	osWindows    = "windows"
 	pubKeySuffix = ".pub"
+	// MaxNameLength is the maximum length for names such as usernames and folder names
+	MaxNameLength = 255
 )
 
 var (
@@ -227,7 +229,7 @@ func IsNameValid(name string) bool {
 	if name == "" {
 		return false
 	}
-	if len(name) > 255 {
+	if len(name) > MaxNameLength {
 		return false
 	}
 	for _, r := range name {

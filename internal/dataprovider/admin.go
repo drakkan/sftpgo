@@ -285,7 +285,7 @@ func (a *Admin) hashPassword() error {
 	if a.Password == "" || (!a.plainPassword && util.IsStringPrefixInSlice(a.Password, internalHashPwdPrefixes)) {
 		return nil
 	}
-	if err := validatePasswordLength(a.Password); err != nil {
+	if err := ValidatePasswordLength(a.Password); err != nil {
 		return err
 	}
 	if config.PasswordValidation.Admins.MinEntropy > 0 {
