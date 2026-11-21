@@ -384,3 +384,27 @@ func (l *LeveledLogger) Warn(msg string, keysAndValues ...any) {
 func (l *LeveledLogger) Panic(msg string, keysAndValues ...any) {
 	l.Error(msg, keysAndValues...)
 }
+
+// CronLogger adapts LeveledLogger to the logger interface expected by the cron
+// library, which passes the error as the first argument.
+type CronLogger struct {
+	LeveledLogger
+	RuleName string
+}
+
+func (l *CronLogger) withRule(keysAndValues []any) []any {
+	if l.RuleName == "" {
+		return keysAndValues
+	}
+	return append(keysAndValues, "rule", l.RuleName)
+}
+
+// Info logs at info level adding the rule name, if any
+func (l *CronLogger) Info(msg string, keysAndValues ...any) {
+	l.LeveledLogger.Info(msg, l.withRule(keysAndValues)...)
+}
+
+// Error logs at error level adding the rule name, if any
+func (l *CronLogger) Error(err error, msg string, keysAndValues ...any) {
+	l.LeveledLogger.Error(msg, append(l.withRule(keysAndValues), "error", err)...)
+}

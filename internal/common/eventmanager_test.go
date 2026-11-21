@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2658,4 +2659,24 @@ func TestCompressSourceIsArchive(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(homeDir, "report.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, content, data)
+}
+
+func TestEventSchedulerRecover(t *testing.T) {
+	startEventScheduler()
+	var ran atomic.Bool
+	id, err := eventScheduler.AddFunc("@every 1s", func() {
+		ran.Store(true)
+		panic("scheduled job panic")
+	})
+	require.NoError(t, err)
+	assert.Eventually(t, ran.Load, 3*time.Second, 50*time.Millisecond)
+	eventScheduler.Remove(id)
+	// the process keeps running and the scheduler keeps working
+	ran.Store(false)
+	id, err = eventScheduler.AddFunc("@every 1s", func() {
+		ran.Store(true)
+	})
+	require.NoError(t, err)
+	assert.Eventually(t, ran.Load, 3*time.Second, 50*time.Millisecond)
+	eventScheduler.Remove(id)
 }

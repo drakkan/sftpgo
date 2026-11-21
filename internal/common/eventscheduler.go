@@ -40,6 +40,9 @@ func startEventScheduler() {
 
 	options := []cron.Option{
 		cron.WithLogger(cron.DiscardLogger),
+		cron.WithChain(cron.Recover(&logger.CronLogger{
+			LeveledLogger: logger.LeveledLogger{Sender: "eventscheduler"},
+		})),
 	}
 	if !dataprovider.UseLocalTime() {
 		eventManagerLog(logger.LevelDebug, "use UTC time for the scheduler")
