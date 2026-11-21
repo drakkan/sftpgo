@@ -3491,9 +3491,6 @@ func validatePasswordLength(password string) error {
 // createUserPasswordHash hashes the user password, a password that is already
 // hashed is stored as is
 func createUserPasswordHash(user *User) error {
-	if err := validatePasswordLength(user.Password); err != nil {
-		return err
-	}
 	if user.Password != "" && !user.IsPasswordHashed() {
 		return hashUserPassword(user)
 	}

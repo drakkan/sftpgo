@@ -282,11 +282,11 @@ func (a *Admin) SetPlainPassword(password string) {
 }
 
 func (a *Admin) hashPassword() error {
-	if err := validatePasswordLength(a.Password); err != nil {
-		return err
-	}
 	if a.Password == "" || (!a.plainPassword && util.IsStringPrefixInSlice(a.Password, internalHashPwdPrefixes)) {
 		return nil
+	}
+	if err := validatePasswordLength(a.Password); err != nil {
+		return err
 	}
 	if config.PasswordValidation.Admins.MinEntropy > 0 {
 		if err := passwordvalidator.Validate(a.Password, config.PasswordValidation.Admins.MinEntropy); err != nil {
