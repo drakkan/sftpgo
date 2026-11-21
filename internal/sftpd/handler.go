@@ -565,6 +565,8 @@ func (c *Connection) getStatVFSFromQuotaResult(fs vfs.Fs, name string, quotaResu
 	} else if err != vfs.ErrStorageSizeUnavailable {
 		return nil, err
 	}
+	quotaResult.UsedSize = max(quotaResult.UsedSize, 0)
+	quotaResult.UsedFiles = max(quotaResult.UsedFiles, 0)
 	// if we are unable to get quota size or quota files we add some arbitrary values
 	if quotaResult.QuotaSize == 0 {
 		quotaResult.QuotaSize = quotaResult.UsedSize + 8*1024*1024*1024*1024 // 8TB
@@ -574,13 +576,13 @@ func (c *Connection) getStatVFSFromQuotaResult(fs vfs.Fs, name string, quotaResu
 	}
 
 	bsize := uint64(4096)
-	for bsize > uint64(quotaResult.QuotaSize) {
+	for bsize > 1 && bsize > uint64(quotaResult.QuotaSize) {
 		bsize /= 4
 	}
 	blocks := uint64(quotaResult.QuotaSize) / bsize
-	bfree := uint64(quotaResult.QuotaSize-quotaResult.UsedSize) / bsize
+	bfree := uint64(max(quotaResult.QuotaSize-quotaResult.UsedSize, 0)) / bsize
 	files := uint64(quotaResult.QuotaFiles)
-	ffree := uint64(quotaResult.QuotaFiles - quotaResult.UsedFiles)
+	ffree := uint64(max(quotaResult.QuotaFiles-quotaResult.UsedFiles, 0))
 	if !quotaResult.HasSpace {
 		bfree = 0
 		ffree = 0

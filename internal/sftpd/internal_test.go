@@ -2575,3 +2575,35 @@ func TestTransferAbortSignal(t *testing.T) {
 	err = os.Remove(testfile)
 	assert.NoError(t, err)
 }
+
+type noDiskSizeFs struct {
+	vfs.Fs
+}
+
+func (fs *noDiskSizeFs) GetAvailableDiskSize(_ string) (*sftp.StatVFS, error) {
+	return nil, vfs.ErrStorageSizeUnavailable
+}
+
+func TestStatVFSNegativeUsedQuota(t *testing.T) {
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "testuser",
+			HomeDir:  os.TempDir(),
+		},
+	}
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection("", common.ProtocolSFTP, "", "", user),
+	}
+	fs := &noDiskSizeFs{Fs: vfs.NewOsFs("", os.TempDir(), "", nil)}
+	for _, quotaResult := range []vfs.QuotaCheckResult{
+		{HasSpace: true, UsedSize: -8 * 1024 * 1024 * 1024 * 1024, UsedFiles: -1000000},
+		{HasSpace: true, QuotaSize: 1000, UsedSize: -1000, QuotaFiles: 10, UsedFiles: -10},
+		{HasSpace: true, QuotaSize: 1000, UsedSize: 2000, QuotaFiles: 10, UsedFiles: 20},
+	} {
+		stat, err := connection.getStatVFSFromQuotaResult(fs, "/", quotaResult)
+		require.NoError(t, err)
+		assert.Greater(t, stat.Bsize, uint64(0))
+		assert.LessOrEqual(t, stat.Bfree, stat.Blocks)
+		assert.LessOrEqual(t, stat.Ffree, stat.Files)
+	}
+}
