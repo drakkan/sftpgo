@@ -1423,10 +1423,19 @@ func (s *httpdServer) handleClientEditFile(w http.ResponseWriter, r *http.Reques
 	defer reader.Close()
 
 	var b bytes.Buffer
-	_, err = io.Copy(&b, reader)
+	_, err = io.Copy(&b, io.LimitReader(reader, httpdMaxEditFileSize+1))
 	if err != nil {
 		s.renderClientMessagePage(w, r, util.I18nErrorEditorTitle, getRespStatus(err),
 			util.NewI18nError(err, util.I18nError500Message), "")
+		return
+	}
+	// the file can grow after the size check
+	if int64(b.Len()) > httpdMaxEditFileSize {
+		s.renderClientMessagePage(w, r, util.I18nErrorEditorTitle, http.StatusBadRequest,
+			util.NewI18nError(
+				util.NewValidationError(fmt.Sprintf("The file %q exceeds the maximum allowed size", name)),
+				util.I18nErrorEditSize,
+			), "")
 		return
 	}
 
