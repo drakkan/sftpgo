@@ -49,6 +49,7 @@ type BaseTransfer struct {
 	ftpMode         string
 	start           time.Time
 	MaxWriteSize    int64
+	hasWriteLimit   bool
 	MinWriteOffset  int64
 	InitialSize     int64
 	truncatedSize   int64
@@ -84,6 +85,7 @@ func NewBaseTransfer(file vfs.File, conn *BaseConnection, cancelFn func(), fsPat
 		isNewFile:       isNewFile,
 		requestPath:     requestPath,
 		MaxWriteSize:    maxWriteSize,
+		hasWriteLimit:   maxWriteSize > 0,
 		truncatedSize:   truncatedSize,
 		transferQuota:   transferQuota,
 		Fs:              fs,
@@ -168,7 +170,7 @@ func (t *BaseTransfer) GetTruncatedSize() int64 {
 
 // HasSizeLimit returns true if there is an upload or download size limit
 func (t *BaseTransfer) HasSizeLimit() bool {
-	if t.MaxWriteSize > 0 {
+	if t.hasWriteLimit {
 		return true
 	}
 	if t.transferQuota.HasSizeLimits() {
@@ -255,7 +257,7 @@ func (t *BaseTransfer) CheckWrite() error {
 	if t.abortTransfer.Load() {
 		return t.GetAbortError()
 	}
-	if t.MaxWriteSize > 0 && t.BytesReceived.Load() > t.MaxWriteSize {
+	if t.hasWriteLimit && t.BytesReceived.Load() > t.MaxWriteSize {
 		return t.Connection.GetQuotaExceededError()
 	}
 	if t.transferQuota.AllowedULSize == 0 && t.transferQuota.AllowedTotalSize == 0 {
@@ -276,7 +278,33 @@ func (t *BaseTransfer) CheckWrite() error {
 // CheckWriteOffset returns an error if writing size bytes at the specified offset
 // would exceed the allowed write size
 func (t *BaseTransfer) CheckWriteOffset(off, size int64) error {
-	if t.MaxWriteSize > 0 && off > t.InitialSize-t.truncatedSize+t.MaxWriteSize-size {
+	if t.hasWriteLimit && off > t.InitialSize-t.truncatedSize+t.MaxWriteSize-size {
+		return t.Connection.GetQuotaExceededError()
+	}
+	return nil
+}
+
+func (t *BaseTransfer) checkTruncate(size int64) error {
+	if !t.hasWriteLimit {
+		return nil
+	}
+	if size > t.InitialSize-t.truncatedSize+t.MaxWriteSize {
+		return t.Connection.GetQuotaExceededError()
+	}
+	// the transferred bytes are charged to the data transfer quota and the
+	// remaining allowed sizes must be greater than zero
+	ulSize := t.BytesReceived.Load()
+	dlSize := t.BytesSent.Load()
+	if t.transferQuota.AllowedTotalSize > 0 {
+		if ulSize+dlSize >= t.transferQuota.AllowedTotalSize {
+			return t.Connection.GetQuotaExceededError()
+		}
+		return nil
+	}
+	if t.transferQuota.AllowedULSize > 0 && ulSize >= t.transferQuota.AllowedULSize {
+		return t.Connection.GetQuotaExceededError()
+	}
+	if t.transferQuota.AllowedDLSize > 0 && dlSize >= t.transferQuota.AllowedDLSize {
 		return t.Connection.GetQuotaExceededError()
 	}
 	return nil
@@ -288,21 +316,37 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 	if fsPath == t.GetFsPath() {
 		if t.File != nil {
 			initialSize := t.InitialSize
+			if err := t.checkTruncate(size); err != nil {
+				t.Connection.Log(logger.LevelInfo, "denying truncate of %q to size %d, max write size %d initial size %d: %v",
+					fsPath, size, t.MaxWriteSize, initialSize, err)
+				return initialSize, err
+			}
 			err := t.File.Truncate(size)
 			if err == nil {
 				t.Lock()
 				t.InitialSize = size
-				if t.MaxWriteSize > 0 {
+				if t.hasWriteLimit {
 					sizeDiff := initialSize - size
 					t.MaxWriteSize += sizeDiff
-					metric.TransferCompleted(t.BytesSent.Load(), t.BytesReceived.Load(),
-						t.transferType, t.ErrTransfer, vfs.IsSFTPFs(t.Fs))
+					ulSize := t.BytesReceived.Load()
+					dlSize := t.BytesSent.Load()
+					metric.TransferCompleted(dlSize, ulSize, t.transferType, t.ErrTransfer, vfs.IsSFTPFs(t.Fs))
 					if t.transferQuota.HasSizeLimits() {
 						go func(ulSize, dlSize int64, user dataprovider.User) {
 							_ = dataprovider.UpdateUserTransferQuota(&user, ulSize, dlSize, false)
-						}(t.BytesReceived.Load(), t.BytesSent.Load(), t.Connection.User)
+						}(ulSize, dlSize, t.Connection.User)
+						if t.transferQuota.AllowedULSize > 0 {
+							t.transferQuota.AllowedULSize -= ulSize
+						}
+						if t.transferQuota.AllowedDLSize > 0 {
+							t.transferQuota.AllowedDLSize -= dlSize
+						}
+						if t.transferQuota.AllowedTotalSize > 0 {
+							t.transferQuota.AllowedTotalSize -= ulSize + dlSize
+						}
 					}
 					t.BytesReceived.Store(0)
+					t.BytesSent.Store(0)
 				}
 				t.Unlock()
 			}

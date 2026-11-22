@@ -1453,6 +1453,122 @@ func TestTruncateQuotaLimits(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestTruncateGrowLimits(t *testing.T) {
+	u := getTestUser()
+	u.QuotaSize = 100
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	conn, client, err := getSftpClient(user)
+	if assert.NoError(t, err) {
+		defer conn.Close()
+		defer client.Close()
+		// open handle
+		f, err := client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE)
+		if assert.NoError(t, err) {
+			err = f.Truncate(101)
+			assert.Error(t, err)
+			err = f.Truncate(100)
+			assert.NoError(t, err)
+			_, err = f.WriteAt([]byte("a"), 100)
+			assert.Error(t, err)
+			_, err = f.WriteAt([]byte("a"), 0)
+			assert.Error(t, err)
+			_ = f.Close()
+		}
+		// by path
+		_ = client.Remove(testFileName)
+		err = writeSFTPFile(testFileName, 10, client)
+		assert.NoError(t, err)
+		err = client.Truncate(testFileName, 101)
+		assert.Error(t, err)
+		err = client.Truncate(testFileName, 100)
+		assert.NoError(t, err)
+		info, err := client.Stat(testFileName)
+		if assert.NoError(t, err) {
+			assert.Equal(t, int64(100), info.Size())
+		}
+		err = client.Truncate(testFileName, 101)
+		assert.Error(t, err)
+		err = client.Truncate(testFileName, 5)
+		assert.NoError(t, err)
+		err = client.Remove(testFileName)
+		assert.NoError(t, err)
+	}
+	// the data transfer limit is not reset by a truncate
+	user.QuotaSize = 10 * 1024 * 1024
+	user.UploadDataTransfer = 1
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	conn, client, err = getSftpClient(user)
+	if assert.NoError(t, err) {
+		defer conn.Close()
+		defer client.Close()
+		f, err := client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE)
+		if assert.NoError(t, err) {
+			data := make([]byte, 600*1024)
+			_, err = f.WriteAt(data, 0)
+			assert.NoError(t, err)
+			err = f.Truncate(int64(len(data)))
+			assert.NoError(t, err)
+			_, err = f.WriteAt(data, int64(len(data)))
+			assert.Error(t, err)
+			_ = f.Close()
+		}
+	}
+	// the downloaded bytes are not reset by a truncate and are not counted twice
+	user.UploadDataTransfer = 0
+	user.DownloadDataTransfer = 1
+	user.UsedUploadDataTransfer = 0
+	user.UsedDownloadDataTransfer = 0
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	_, err = httpdtest.UpdateTransferQuotaUsage(user, "", http.StatusOK)
+	assert.NoError(t, err)
+	conn, client, err = getSftpClient(user)
+	if assert.NoError(t, err) {
+		defer conn.Close()
+		defer client.Close()
+		fileSize := int64(1200 * 1024)
+		err = writeSFTPFile(testFileName, fileSize, client)
+		assert.NoError(t, err)
+		f, err := client.OpenFile(testFileName, os.O_RDWR)
+		if assert.NoError(t, err) {
+			buf := make([]byte, 100*1024)
+			_, err = f.ReadAt(buf, 0)
+			assert.NoError(t, err)
+			err = f.Truncate(fileSize)
+			assert.NoError(t, err)
+			err = f.Close()
+			assert.NoError(t, err)
+		}
+		assert.Eventually(t, func() bool {
+			u, _, err := httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && u.UsedDownloadDataTransfer == 100*1024
+		}, 2*time.Second, 50*time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
+		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(100*1024), user.UsedDownloadDataTransfer)
+
+		f, err = client.OpenFile(testFileName, os.O_RDWR)
+		if assert.NoError(t, err) {
+			buf := make([]byte, 600*1024)
+			_, err = f.ReadAt(buf, 0)
+			assert.NoError(t, err)
+			err = f.Truncate(fileSize)
+			assert.NoError(t, err)
+			_, err = f.ReadAt(buf, int64(len(buf)))
+			assert.Error(t, err)
+			_ = f.Close()
+		}
+	}
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestVirtualFoldersQuotaRenameOverwrite(t *testing.T) {
 	testFileSize := int64(131072)
 	testFileSize1 := int64(65537)
