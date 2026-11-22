@@ -1849,7 +1849,7 @@ func (s *httpdServer) setupWebAdminRoutes() {
 				router.With(s.checkPerms(dataprovider.PermAdminQuotaScans), s.verifyCSRFHeader).
 					Post(webQuotaScanPath+"/{username}", startUserQuotaScan)
 				router.With(s.checkPerms(dataprovider.PermAdminAny)).Get(webMaintenancePath, s.handleWebMaintenance)
-				router.With(s.checkPerms(dataprovider.PermAdminAny)).Get(webBackupPath, dumpData)
+				router.With(s.checkPerms(dataprovider.PermAdminAny)).Post(webBackupPath, s.handleWebBackup)
 				router.With(s.checkPerms(dataprovider.PermAdminAny)).Post(webRestorePath, s.handleWebRestore)
 				router.With(s.checkPerms(dataprovider.PermAdminAddUsers, dataprovider.PermAdminChangeUsers), s.refreshCookie).
 					Get(webTemplateUser, s.handleWebTemplateUserGet)

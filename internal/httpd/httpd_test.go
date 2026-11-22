@@ -154,6 +154,7 @@ const (
 	webAdminsPath                  = "/web/admin/managers"
 	webAdminPath                   = "/web/admin/manager"
 	webMaintenancePath             = "/web/admin/maintenance"
+	webBackupPath                  = "/web/admin/backup"
 	webRestorePath                 = "/web/admin/restore"
 	webChangeAdminPwdPath          = "/web/admin/changepwd"
 	webAdminProfilePath            = "/web/admin/profile"
@@ -23796,6 +23797,39 @@ func TestWebMaintenanceMock(t *testing.T) {
 	rr := executeRequest(req)
 	checkResponseCode(t, http.StatusOK, rr)
 	csrfToken, err := getCSRFTokenFromInternalPageMock(webMaintenancePath, token)
+	assert.NoError(t, err)
+	req, _ = http.NewRequest(http.MethodGet, webBackupPath+"?output-data=1", nil)
+	setJWTCookieForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusMethodNotAllowed, rr)
+	backupForm := make(url.Values)
+	backupForm.Set("output-data", "1")
+	req, _ = http.NewRequest(http.MethodPost, webBackupPath, bytes.NewBufferString(backupForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	setJWTCookieForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusForbidden, rr)
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidCSRF)
+	backupForm.Set(csrfFormToken, csrfToken)
+	req, _ = http.NewRequest(http.MethodPost, webBackupPath, bytes.NewBufferString(backupForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	setJWTCookieForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	var backup dataprovider.BackupData
+	err = json.Unmarshal(rr.Body.Bytes(), &backup)
+	assert.NoError(t, err)
+	assert.NotEmpty(t, backup.Admins)
+	backupFile := filepath.Join(backupsPath, "web_backup.json")
+	backupForm.Del("output-data")
+	backupForm.Set("output-file", filepath.Base(backupFile))
+	req, _ = http.NewRequest(http.MethodPost, webBackupPath, bytes.NewBufferString(backupForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	setJWTCookieForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	assert.FileExists(t, backupFile)
+	err = os.Remove(backupFile)
 	assert.NoError(t, err)
 	form := make(url.Values)
 	form.Set("mode", "a")

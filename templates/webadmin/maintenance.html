@@ -75,11 +75,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         <h3 data-i18n="maintenance.backup" class="card-title section-title">Backup</h3>
     </div>
     <div class="card-body">
-        <div>
-            <a href="{{.BackupPath}}?output-data=1" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-block">
+        <form action="{{.BackupPath}}" method="POST" target="_blank" rel="noopener noreferrer">
+            <input type="hidden" name="_form_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="output-data" value="1">
+            <button type="submit" class="btn btn-primary btn-block">
                 <span data-i18n="maintenance.backup_do">Backup your data</span>
-            </a>
-        </div>
+            </button>
+        </form>
     </div>
 </div>
 

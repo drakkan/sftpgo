@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -51,19 +52,23 @@ func validateBackupFile(outputFile string) (string, error) {
 
 func dumpData(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	dumpDataWithParams(w, r, r.URL.Query())
+}
+
+func dumpDataWithParams(w http.ResponseWriter, r *http.Request, params url.Values) {
 	var outputFile, outputData, indent string
 	var scopes []string
-	if _, ok := r.URL.Query()["output-file"]; ok {
-		outputFile = strings.TrimSpace(r.URL.Query().Get("output-file"))
+	if _, ok := params["output-file"]; ok {
+		outputFile = strings.TrimSpace(params.Get("output-file"))
 	}
-	if _, ok := r.URL.Query()["output-data"]; ok {
-		outputData = strings.TrimSpace(r.URL.Query().Get("output-data"))
+	if _, ok := params["output-data"]; ok {
+		outputData = strings.TrimSpace(params.Get("output-data"))
 	}
-	if _, ok := r.URL.Query()["indent"]; ok {
-		indent = strings.TrimSpace(r.URL.Query().Get("indent"))
+	if _, ok := params["indent"]; ok {
+		indent = strings.TrimSpace(params.Get("indent"))
 	}
-	if _, ok := r.URL.Query()["scopes"]; ok {
-		scopes = getCommaSeparatedQueryParam(r, "scopes")
+	if _, ok := params["scopes"]; ok {
+		scopes = getCommaSeparatedValues(params.Get("scopes"))
 	}
 
 	if outputData != "1" {

@@ -3030,6 +3030,19 @@ func (s *httpdServer) handleWebMaintenance(w http.ResponseWriter, r *http.Reques
 	s.renderMaintenancePage(w, r, nil)
 }
 
+func (s *httpdServer) handleWebBackup(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	if err := r.ParseForm(); err != nil {
+		s.renderBadRequestPage(w, r, util.NewI18nError(err, util.I18nErrorInvalidForm))
+		return
+	}
+	if err := verifyCSRFToken(r, s.csrfTokenAuth); err != nil {
+		s.renderForbiddenPage(w, r, util.NewI18nError(err, util.I18nErrorInvalidCSRF))
+		return
+	}
+	dumpDataWithParams(w, r, r.Form)
+}
+
 func (s *httpdServer) handleWebRestore(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxRestoreSize)
 	claims, err := jwt.FromContext(r.Context())
