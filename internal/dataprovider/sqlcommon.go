@@ -3267,6 +3267,9 @@ func getAPIKeyWithRelatedFields(ctx context.Context, apiKey APIKey, dbHandle sql
 	if len(apiKeys) > 0 {
 		apiKey = apiKeys[0]
 	}
+	if (apiKey.userID > 0 && apiKey.User == "") || (apiKey.adminID > 0 && apiKey.Admin == "") {
+		return apiKey, util.NewRecordNotFoundError(fmt.Sprintf("the owner of API key %q does not exist", apiKey.KeyID))
+	}
 	return apiKey, nil
 }
 
