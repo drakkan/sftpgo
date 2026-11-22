@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1608,6 +1609,45 @@ func TestPostConnectHook(t *testing.T) {
 	}
 
 	Config.PostConnectHook = ""
+}
+
+func TestOpenNonRegularFile(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	dir := t.TempDir()
+	fifoPath := filepath.Join(dir, "fifo")
+	require.NoError(t, exec.Command("mkfifo", fifoPath).Run())
+	// a writer keeps the FIFO open without writing, so reading would block
+	r, err := os.OpenFile(fifoPath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	w, err := os.OpenFile(fifoPath, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	defer w.Close()
+	require.NoError(t, r.Close())
+	testFile := filepath.Join(dir, "file.txt")
+	require.NoError(t, os.WriteFile(testFile, []byte("some text"), 0644))
+
+	osFs := vfs.NewOsFs("id", dir, "", nil)
+	cryptFs, err := vfs.NewCryptFs("id", dir, "", vfs.CryptFsConfig{Passphrase: kms.NewPlainSecret("secret")})
+	require.NoError(t, err)
+	for _, fs := range []vfs.Fs{osFs, cryptFs} {
+		for _, name := range []string{fifoPath, dir} {
+			_, _, _, err = fs.Open(name, 0)
+			assert.True(t, fs.IsNotSupported(err), "%s open %q: %v", fs.Name(), name, err)
+			_, err = fs.GetMimeType(name)
+			assert.True(t, fs.IsNotSupported(err), "%s mime type %q: %v", fs.Name(), name, err)
+		}
+	}
+	f, _, _, err := osFs.Open(testFile, 0)
+	if assert.NoError(t, err) {
+		assert.NoError(t, f.Close())
+	}
+	mimeType, err := osFs.GetMimeType(testFile)
+	assert.NoError(t, err)
+	assert.Equal(t, "text/plain; charset=utf-8", mimeType)
+	assert.NoError(t, osFs.Close())
+	assert.NoError(t, cryptFs.Close())
 }
 
 func TestCryptoConvertFileInfo(t *testing.T) {

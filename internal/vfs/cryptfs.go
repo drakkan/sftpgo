@@ -305,7 +305,7 @@ func (fs *CryptFs) getFileAndEncryptionKey(name string) (*os.File, [32]byte, err
 	if err != nil {
 		return nil, key, err
 	}
-	f, err := root.OpenFile(rel, withNonBlock(os.O_RDONLY), 0)
+	f, err := openFileForRead(root, rel)
 	if err != nil {
 		return nil, key, err
 	}

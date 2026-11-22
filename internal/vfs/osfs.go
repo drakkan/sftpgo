@@ -275,13 +275,30 @@ func (fs *OsFs) Lstat(name string) (os.FileInfo, error) {
 	return root.Lstat(rel)
 }
 
+func openFileForRead(root *os.Root, name string) (*os.File, error) {
+	f, err := root.OpenFile(name, withNonBlock(os.O_RDONLY), 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("%q is not a regular file: %w", name, ErrVfsUnsupported)
+	}
+	return f, nil
+}
+
 // Open opens the named file for reading
 func (fs *OsFs) Open(name string, offset int64) (File, PipeReader, func(), error) {
 	root, rel, err := fs.toRootRelative(name)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	f, err := root.OpenFile(rel, withNonBlock(os.O_RDONLY), 0)
+	f, err := openFileForRead(root, rel)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -756,7 +773,7 @@ func (fs *OsFs) GetMimeType(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f, err := root.OpenFile(rel, withNonBlock(os.O_RDONLY), 0)
+	f, err := openFileForRead(root, rel)
 	if err != nil {
 		return "", err
 	}
