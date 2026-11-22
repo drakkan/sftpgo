@@ -962,6 +962,9 @@ func TestSCPParseUploadMessage(t *testing.T) {
 	_, _, err = scpCommand.parseUploadMessage(fs, "D0755 invalidsize testdir")
 	assert.Error(t, err, "parsing upload message with invalid size must fail")
 
+	_, _, err = scpCommand.parseUploadMessage(fs, "C0644 -1 testfile")
+	assert.ErrorContains(t, err, "invalid size")
+
 	_, _, err = scpCommand.parseUploadMessage(fs, "D0755 0 ")
 	assert.Error(t, err, "parsing upload message with invalid name must fail")
 
@@ -1451,6 +1454,99 @@ func TestSCPDownloadFileData(t *testing.T) {
 
 	err = os.Remove(testfile)
 	assert.NoError(t, err)
+}
+
+type scpTestChannel struct {
+	MockChannel
+	in  *bytes.Buffer
+	out bytes.Buffer
+}
+
+func (c *scpTestChannel) Read(data []byte) (int, error) {
+	return c.in.Read(data)
+}
+
+func (c *scpTestChannel) Write(data []byte) (int, error) {
+	return c.out.Write(data)
+}
+
+func TestSCPDownloadSizeAndName(t *testing.T) {
+	assert.Equal(t, "T1183832947 0 1183832947 0\n", getSCPTimeMessage(time.Unix(1183832947, 500)))
+	assert.Equal(t, "T0 0 0 0\n", getSCPTimeMessage(time.Unix(-86400, 0)))
+	assert.Equal(t, "T0 0 0 0\n", getSCPTimeMessage(time.Date(1500, 1, 1, 0, 0, 0, 0, time.UTC)))
+	assert.Equal(t, "file.txt", encodeSCPName("file.txt"))
+	assert.Equal(t, `a\^JE\^J`, encodeSCPName("a\nE\n"))
+
+	testDir := t.TempDir()
+	testFile := filepath.Join(testDir, "testfile")
+	err := os.WriteFile(testFile, []byte("test"), os.ModePerm)
+	assert.NoError(t, err)
+	stat, err := os.Stat(testFile)
+	assert.NoError(t, err)
+	dirStat, err := os.Stat(testDir)
+	assert.NoError(t, err)
+
+	fs := vfs.NewOsFs("", testDir, "", nil)
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection("", common.ProtocolSCP, "", "", dataprovider.User{
+			BaseUser: sdk.BaseUser{HomeDir: testDir}}),
+	}
+	scpCommand := scpCommand{
+		sshCommand: sshCommand{
+			command:    "scp",
+			connection: connection,
+			args:       []string{"-r", "-f", "/"},
+		},
+	}
+	newTestTransfer := func() *transfer {
+		file, err := os.Open(testFile)
+		require.NoError(t, err)
+		baseTransfer := common.NewBaseTransfer(file, connection.BaseConnection, nil, file.Name(), file.Name(),
+			"/testfile", common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
+		return newTransfer(baseTransfer, nil, nil, nil)
+	}
+	mode := getFileModeAsString(stat.Mode(), false)
+	// the file grows after the stat, only the announced size is sent
+	err = os.WriteFile(testFile, []byte("test\x00E\nC0644 0 extra\n"), os.ModePerm)
+	assert.NoError(t, err)
+	channel := &scpTestChannel{in: bytes.NewBuffer([]byte{0, 0})}
+	connection.channel = channel
+	transfer := newTestTransfer()
+	err = scpCommand.sendDownloadFileData(fs, filepath.Join(testDir, "a\nE\nb"), stat, transfer)
+	assert.NoError(t, err)
+	assert.NoError(t, transfer.Close())
+	assert.Equal(t, fmt.Sprintf("C%s 4 a\\^JE\\^Jb\ntest\x00", mode), channel.out.String())
+	// the file shrinks after the stat
+	err = os.WriteFile(testFile, []byte("te"), os.ModePerm)
+	assert.NoError(t, err)
+	channel = &scpTestChannel{in: bytes.NewBuffer([]byte{0, 0})}
+	connection.channel = channel
+	transfer = newTestTransfer()
+	err = scpCommand.sendDownloadFileData(fs, testFile, stat, transfer)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	transfer.TransferError(err)
+	assert.Error(t, transfer.Close())
+	assert.True(t, strings.HasPrefix(channel.out.String(), fmt.Sprintf("C%s 4 testfile\nte\x02", mode)),
+		channel.out.String())
+	// empty file
+	err = os.WriteFile(testFile, nil, os.ModePerm)
+	assert.NoError(t, err)
+	emptyStat, err := os.Stat(testFile)
+	assert.NoError(t, err)
+	channel = &scpTestChannel{in: bytes.NewBuffer([]byte{0, 0})}
+	connection.channel = channel
+	transfer = newTestTransfer()
+	err = scpCommand.sendDownloadFileData(fs, testFile, emptyStat, transfer)
+	assert.NoError(t, err)
+	assert.NoError(t, transfer.Close())
+	assert.Equal(t, fmt.Sprintf("C%s 0 testfile\n\x00", mode), channel.out.String())
+	// directory name
+	channel = &scpTestChannel{in: bytes.NewBuffer([]byte{0})}
+	connection.channel = channel
+	err = scpCommand.sendDownloadProtocolMessages("/d\nE\nE\nD0700 0 .ssh", dirStat)
+	assert.NoError(t, err)
+	assert.Equal(t, fmt.Sprintf("D%s 0 d\\^JE\\^JE\\^JD0700 0 .ssh\n", getFileModeAsString(dirStat.Mode(), true)),
+		channel.out.String())
 }
 
 func TestSCPUploadFiledata(t *testing.T) {
