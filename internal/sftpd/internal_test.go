@@ -214,6 +214,44 @@ func TestUploadResumeInvalidOffset(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestUploadWriteOffsetExceedsLimit(t *testing.T) {
+	testfile := filepath.Join(os.TempDir(), "testfile_offset")
+	file, err := os.Create(testfile)
+	require.NoError(t, err)
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "testuser",
+			HomeDir:  os.TempDir(),
+		},
+	}
+	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
+	conn := common.NewBaseConnection("", common.ProtocolSFTP, "", "", user)
+	baseTransfer := common.NewBaseTransfer(file, conn, nil, testfile, testfile, "/testfile_offset",
+		common.TransferUpload, 0, 0, 10, 0, true, fs, dataprovider.TransferQuota{})
+	transfer := newTransfer(baseTransfer, nil, nil, nil)
+	n, err := transfer.WriteAt([]byte("test"), 6)
+	assert.NoError(t, err)
+	assert.Equal(t, 4, n)
+	// a few bytes at a far offset must not grow the file beyond the allowed size
+	n, err = transfer.WriteAt([]byte("test"), 1<<30)
+	if assert.Error(t, err) {
+		assert.ErrorIs(t, err, sftp.ErrSSHFxFailure)
+	}
+	assert.Equal(t, 0, n)
+	assert.True(t, conn.IsQuotaExceededError(transfer.ErrTransfer))
+	fi, err := file.Stat()
+	if assert.NoError(t, err) {
+		assert.Equal(t, int64(10), fi.Size())
+	}
+	err = transfer.Close()
+	if assert.Error(t, err) {
+		assert.ErrorIs(t, err, sftp.ErrSSHFxFailure)
+	}
+	// the quota error removed the partial upload
+	assert.NoFileExists(t, testfile)
+	assert.Len(t, conn.GetTransfers(), 0)
+}
+
 func TestReadWriteErrors(t *testing.T) {
 	testfile := "testfile"
 	file, err := os.Create(testfile)

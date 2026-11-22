@@ -445,6 +445,42 @@ func TestTransferQuota(t *testing.T) {
 	assert.Equal(t, int32(0), Connections.GetTotalTransfers())
 }
 
+func TestCheckWriteOffset(t *testing.T) {
+	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", dataprovider.User{})
+	// no size limit
+	transfer := NewBaseTransfer(nil, conn, nil, "file.txt", "file.txt", "/file.txt", TransferUpload,
+		0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
+	assert.NoError(t, transfer.CheckWriteOffset(1<<40, 1))
+	conn.RemoveTransfer(transfer)
+	// new file, 100 bytes allowed
+	transfer = NewBaseTransfer(nil, conn, nil, "file.txt", "file.txt", "/file.txt", TransferUpload,
+		0, 0, 100, 0, true, fs, dataprovider.TransferQuota{})
+	assert.NoError(t, transfer.CheckWriteOffset(0, 100))
+	assert.NoError(t, transfer.CheckWriteOffset(90, 10))
+	assert.NoError(t, transfer.CheckWriteOffset(100, 0))
+	assert.True(t, conn.IsQuotaExceededError(transfer.CheckWriteOffset(0, 101)))
+	assert.True(t, conn.IsQuotaExceededError(transfer.CheckWriteOffset(91, 10)))
+	assert.True(t, conn.IsQuotaExceededError(transfer.CheckWriteOffset(101, 0)))
+	assert.True(t, conn.IsQuotaExceededError(transfer.CheckWriteOffset(1<<40, 1)))
+	conn.RemoveTransfer(transfer)
+	// resume of a 1000 bytes file, the file can grow of 100 bytes
+	transfer = NewBaseTransfer(nil, conn, nil, "file.txt", "file.txt", "/file.txt", TransferUpload,
+		1000, 1000, 100, 0, false, fs, dataprovider.TransferQuota{})
+	assert.NoError(t, transfer.CheckWriteOffset(1000, 100))
+	assert.True(t, conn.IsQuotaExceededError(transfer.CheckWriteOffset(1000, 101)))
+	assert.True(t, conn.IsQuotaExceededError(transfer.CheckWriteOffset(1101, 0)))
+	conn.RemoveTransfer(transfer)
+	// overwrite of a 1000 bytes file without truncate support, the limit
+	// includes the size of the replaced file
+	transfer = NewBaseTransfer(nil, conn, nil, "file.txt", "file.txt", "/file.txt", TransferUpload,
+		0, 1000, 1100, 1000, false, fs, dataprovider.TransferQuota{})
+	assert.NoError(t, transfer.CheckWriteOffset(1000, 100))
+	assert.True(t, conn.IsQuotaExceededError(transfer.CheckWriteOffset(1000, 101)))
+	conn.RemoveTransfer(transfer)
+	assert.Len(t, conn.GetTransfers(), 0)
+}
+
 func TestUploadAtomicRenameError(t *testing.T) {
 	homeDir := filepath.Join(os.TempDir(), "home")
 	require.NoError(t, os.MkdirAll(homeDir, os.ModePerm))

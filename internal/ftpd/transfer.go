@@ -30,6 +30,7 @@ type transfer struct {
 	reader         io.ReadCloser
 	isFinished     bool
 	expectedOffset int64
+	seekOffset     int64
 }
 
 func newTransfer(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, pipeReader vfs.PipeReader,
@@ -75,6 +76,10 @@ func (t *transfer) Read(p []byte) (n int, err error) {
 // Write writes the uploaded contents.
 func (t *transfer) Write(p []byte) (n int, err error) {
 	t.Connection.UpdateLastActivity()
+	if err := t.CheckWriteOffset(t.seekOffset+t.BytesReceived.Load(), int64(len(p))); err != nil {
+		t.TransferError(err)
+		return 0, t.ConvertError(err)
+	}
 
 	n, err = t.writer.Write(p)
 	t.BytesReceived.Add(int64(n))
@@ -98,10 +103,13 @@ func (t *transfer) Seek(offset int64, whence int) (int64, error) {
 		ret, err := t.File.Seek(offset, whence)
 		if err != nil {
 			t.TransferError(err)
+		} else {
+			t.seekOffset = ret
 		}
 		return ret, err
 	}
 	if (t.reader != nil || t.writer != nil) && t.expectedOffset == offset && whence == io.SeekStart {
+		t.seekOffset = offset
 		return offset, nil
 	}
 	t.TransferError(errors.New("seek is unsupported for this transfer"))

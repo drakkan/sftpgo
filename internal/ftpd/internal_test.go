@@ -957,6 +957,62 @@ func TestTransferErrors(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestUploadSeekExceedsLimit(t *testing.T) {
+	testfile := filepath.Join(os.TempDir(), "testfile_seek")
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "user",
+			HomeDir:  filepath.Clean(os.TempDir()),
+		},
+	}
+	user.Permissions = make(map[string][]string)
+	user.Permissions["/"] = []string{dataprovider.PermAny}
+	mockCC := &mockFTPClientContext{}
+	connID := fmt.Sprintf("%v", mockCC.ID())
+	fs := newMockOsFs(nil, nil, false, connID, user.GetHomeDir())
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", user),
+	}
+	newUpload := func() *transfer {
+		file, err := os.Create(testfile)
+		require.NoError(t, err)
+		baseTransfer := common.NewBaseTransfer(file, connection.BaseConnection, nil, testfile, testfile,
+			"/testfile_seek", common.TransferUpload, 0, 0, 10, 0, true, fs, dataprovider.TransferQuota{})
+		return newTransfer(baseTransfer, nil, nil, 0)
+	}
+	// the data written after the restart offset counts
+	tr := newUpload()
+	pos, err := tr.Seek(5, 0)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(5), pos)
+	n, err := tr.Write([]byte("12345"))
+	assert.NoError(t, err)
+	assert.Equal(t, 5, n)
+	_, err = tr.Write([]byte("6"))
+	assert.Error(t, err)
+	assert.True(t, connection.IsQuotaExceededError(tr.ErrTransfer), "unexpected error: %v", tr.ErrTransfer)
+	info, err := os.Stat(testfile)
+	if assert.NoError(t, err) {
+		assert.Equal(t, int64(10), info.Size())
+	}
+	assert.Error(t, tr.Close())
+	assert.NoFileExists(t, testfile)
+	// a restart offset beyond the allowed size
+	tr = newUpload()
+	_, err = tr.Seek(1<<30, 0)
+	assert.NoError(t, err)
+	_, err = tr.Write([]byte("1"))
+	assert.Error(t, err)
+	assert.True(t, connection.IsQuotaExceededError(tr.ErrTransfer), "unexpected error: %v", tr.ErrTransfer)
+	info, err = os.Stat(testfile)
+	if assert.NoError(t, err) {
+		assert.Equal(t, int64(0), info.Size())
+	}
+	assert.Error(t, tr.Close())
+	assert.NoFileExists(t, testfile)
+	assert.Len(t, connection.GetTransfers(), 0)
+}
+
 func TestVerifyTLSConnection(t *testing.T) {
 	oldCertMgr := certMgr.Load()
 

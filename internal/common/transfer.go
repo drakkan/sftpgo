@@ -273,6 +273,15 @@ func (t *BaseTransfer) CheckWrite() error {
 	return nil
 }
 
+// CheckWriteOffset returns an error if writing size bytes at the specified offset
+// would exceed the allowed write size
+func (t *BaseTransfer) CheckWriteOffset(off, size int64) error {
+	if t.MaxWriteSize > 0 && off > t.InitialSize-t.truncatedSize+t.MaxWriteSize-size {
+		return t.Connection.GetQuotaExceededError()
+	}
+	return nil
+}
+
 // Truncate changes the size of the opened file.
 // Supported for local fs only
 func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
