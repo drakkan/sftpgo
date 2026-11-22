@@ -34,6 +34,7 @@ import (
 	"github.com/sftpgo/sdk"
 
 	"github.com/drakkan/sftpgo/v2/internal/logger"
+	"github.com/drakkan/sftpgo/v2/internal/util"
 )
 
 const (
@@ -669,6 +670,8 @@ func (fs *OsFs) relativeToRoot(root, name string) string {
 	return path.Join(virtualPath, rel)
 }
 
+const maxWalkPathLength = 4096
+
 // Walk walks the file tree rooted at root, calling walkFn for each file or
 // directory in the tree, including root. The traversal is confined by the os.Root
 // and the walked path passed to walkFn is rebuilt as an absolute fsPath so callers
@@ -679,6 +682,9 @@ func (fs *OsFs) Walk(root string, walkFn filepath.WalkFunc) error {
 		return err
 	}
 	return iofs.WalkDir(osRoot.FS(), filepath.ToSlash(rel), func(p string, d iofs.DirEntry, err error) error {
+		if len(p) > maxWalkPathLength {
+			return util.ErrRecursionTooDeep
+		}
 		absPath := filepath.Join(fs.rootDir, filepath.FromSlash(p))
 		var info os.FileInfo
 		if err == nil {
