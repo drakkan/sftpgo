@@ -17759,28 +17759,29 @@ func TestBrowsableSharePartialDownloadPrefixOverlap(t *testing.T) {
 	objectID := rr.Header().Get("X-Object-ID")
 	assert.NotEmpty(t, objectID)
 
-	defer func() {
-		rcv := recover()
-		assert.Equal(t, http.ErrAbortHandler, rcv)
-
-		s, err := dataprovider.ShareExists(objectID, user.Username)
+	for _, name := range []string{"../share2/secret.txt", `..\share2\secret.txt`, "share2/secret.txt"} {
+		asJSON, err = json.Marshal([]string{name})
 		assert.NoError(t, err)
-		assert.Equal(t, 0, s.UsedTokens)
-
-		_, err = httpdtest.RemoveUser(user, http.StatusOK)
+		form := make(url.Values)
+		form.Set("files", string(asJSON))
+		req, err = http.NewRequest(http.MethodPost, path.Join(webClientPubSharesPath, objectID, "partial?path=%2F"),
+			bytes.NewBufferString(form.Encode()))
 		assert.NoError(t, err)
-		err = os.RemoveAll(user.GetHomeDir())
-		assert.NoError(t, err)
-	}()
+		req.RemoteAddr = defaultRemoteAddr
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr = executeRequest(req)
+		checkResponseCode(t, http.StatusBadRequest, rr)
+		assert.NotContains(t, rr.Body.String(), string(secretContents))
+	}
 
-	form := make(url.Values)
-	form.Set("files", `["../share2/secret.txt"]`)
-	req, err = http.NewRequest(http.MethodPost, path.Join(webClientPubSharesPath, objectID, "partial?path=%2F"),
-		bytes.NewBufferString(form.Encode()))
+	s, err := dataprovider.ShareExists(objectID, user.Username)
 	assert.NoError(t, err)
-	req.RemoteAddr = defaultRemoteAddr
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	executeRequest(req)
+	assert.Equal(t, 0, s.UsedTokens)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
 }
 
 func TestUserAPIShareErrors(t *testing.T) {
@@ -18731,6 +18732,15 @@ func TestWebGetFiles(t *testing.T) {
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusBadRequest, rr)
 
+	for _, files := range [][]string{{"/../" + testFileName}, {testDir + "/./" + testFileName}, {`\` + testFileName}} {
+		asJSON, err = json.Marshal(files)
+		assert.NoError(t, err)
+		req, _ = http.NewRequest(http.MethodPost, userStreamZipPath, bytes.NewBuffer(asJSON))
+		setBearerForReq(req, webAPIToken)
+		rr = executeRequest(req)
+		checkResponseCode(t, http.StatusBadRequest, rr)
+	}
+
 	form = make(url.Values)
 	form.Set(csrfFormToken, csrfToken)
 	form.Set("files", fmt.Sprintf(`["%v"]`, testDir))
@@ -18741,6 +18751,21 @@ func TestWebGetFiles(t *testing.T) {
 	setJWTCookieForReq(req, webToken)
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusOK, rr)
+
+	for _, name := range []string{"..", path.Join(testDir, testFileName), `\` + testFileName} {
+		asJSON, err = json.Marshal([]string{name})
+		assert.NoError(t, err)
+		form = make(url.Values)
+		form.Set(csrfFormToken, csrfToken)
+		form.Set("files", string(asJSON))
+		req, _ = http.NewRequest(http.MethodPost, webClientDownloadZipPath+"?path="+url.QueryEscape("/"),
+			bytes.NewBuffer([]byte(form.Encode())))
+		req.RemoteAddr = defaultRemoteAddr
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		setJWTCookieForReq(req, webToken)
+		rr = executeRequest(req)
+		checkResponseCode(t, http.StatusBadRequest, rr)
+	}
 
 	form = make(url.Values)
 	form.Set(csrfFormToken, csrfToken)

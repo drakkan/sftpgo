@@ -16,6 +16,7 @@ package httpd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -409,6 +410,63 @@ func getCompressedFileName(username string, files []string) string {
 	return fmt.Sprintf("%s-download.zip", username)
 }
 
+func checkZipFileNames(files []string) error {
+	for _, name := range files {
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+			return util.NewI18nError(util.NewValidationError("invalid file name"), util.I18nErrorPathInvalid)
+		}
+	}
+	return nil
+}
+
+func checkZipFilePaths(files []string) error {
+	for _, p := range files {
+		if strings.Contains(p, `\`) {
+			return util.NewValidationError("invalid file path")
+		}
+		for elem := range strings.SplitSeq(p, "/") {
+			if elem == "." || elem == ".." {
+				return util.NewValidationError("invalid file path")
+			}
+		}
+	}
+	return nil
+}
+
+func compareZipPaths(a, b string) int {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			if a[i] == '/' {
+				return -1
+			}
+			if b[i] == '/' {
+				return 1
+			}
+			return cmp.Compare(a[i], b[i])
+		}
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+func getZipPaths(files []string) []string {
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		paths = append(paths, util.CleanPath(file))
+	}
+	slices.SortFunc(paths, compareZipPaths)
+	result := paths[:0]
+	for _, p := range paths {
+		if len(result) > 0 {
+			last := result[len(result)-1]
+			if p == last || last == "/" || (strings.HasPrefix(p, last) && p[len(last)] == '/') {
+				continue
+			}
+		}
+		result = append(result, p)
+	}
+	return result
+}
+
 func renderCompressedFiles(w http.ResponseWriter, conn *Connection, baseDir string, files []string,
 	share *dataprovider.Share,
 ) {
@@ -420,8 +478,8 @@ func renderCompressedFiles(w http.ResponseWriter, conn *Connection, baseDir stri
 
 	wr := zip.NewWriter(w)
 
-	for _, file := range files {
-		fullPath := util.CleanPath(path.Join(baseDir, file))
+	for _, p := range getZipPaths(files) {
+		fullPath := util.CleanPath(path.Join(baseDir, p))
 		if err := addZipEntry(wr, conn, fullPath, baseDir, nil, 0); err != nil {
 			if share != nil {
 				_ = dataprovider.UpdateShareLastUse(share, -1)

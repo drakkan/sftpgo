@@ -455,13 +455,15 @@ func getUserFilesAsZipStream(w http.ResponseWriter, r *http.Request) {
 		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
 		return
 	}
+	if err := checkZipFilePaths(filesList); err != nil {
+		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+		return
+	}
 
 	baseDir := "/"
 	for idx := range filesList {
 		filesList[idx] = util.CleanPath(filesList[idx])
 	}
-
-	filesList = util.RemoveDuplicates(filesList, false)
 
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"",
 		getCompressedFileName(connection.GetUsername(), filesList)))

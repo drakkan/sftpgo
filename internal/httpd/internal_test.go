@@ -5122,3 +5122,39 @@ func TestGetDirMappingLongPath(t *testing.T) {
 	assert.Len(t, getDirMapping("/a/b/c", webClientFilesPath), 3)
 	assert.Empty(t, getDirMapping(strings.Repeat("/a", util.MaxPathLength/2+1), webClientFilesPath))
 }
+
+func TestCheckZipFiles(t *testing.T) {
+	for _, name := range []string{"a", "a b", ".a", "a..", "..a", "a.txt"} {
+		assert.NoError(t, checkZipFileNames([]string{name}), name)
+		assert.NoError(t, checkZipFilePaths([]string{name}), name)
+	}
+	for _, name := range []string{"", ".", "..", "/", "a/b", "a/", "/a", `a\b`, `\`} {
+		assert.Error(t, checkZipFileNames([]string{"a", name}), name)
+	}
+	for _, p := range []string{"", "/", "/a/b", "a/b/", "//a//b", "/a/.b/c.."} {
+		assert.NoError(t, checkZipFilePaths([]string{p}), p)
+	}
+	for _, p := range []string{".", "..", "/a/../b", "./a", "a/.", "/a/..", `a\b`, `\..`} {
+		assert.Error(t, checkZipFilePaths([]string{"/a", p}), p)
+	}
+	assert.NoError(t, checkZipFileNames(nil))
+	assert.NoError(t, checkZipFilePaths(nil))
+}
+
+func TestGetZipPaths(t *testing.T) {
+	for _, test := range []struct {
+		files    []string
+		expected []string
+	}{
+		{[]string{"", "", ".", "/", "x/.."}, []string{"/"}},
+		{[]string{"a", "a/b", "a/b/c", "b", "./b", "b/", "/b", "c\\d", "c/d"}, []string{"/a", "/b", "/c/d"}},
+		{[]string{"a/b/c", "a/b", "a"}, []string{"/a"}},
+		{[]string{"ab", "a", "a.txt", "a/../ab/c"}, []string{"/a", "/a.txt", "/ab"}},
+		{[]string{"a b", "a/b", "a", "a-b/c", "a-b"}, []string{"/a", "/a b", "/a-b"}},
+		{[]string{"a/b", ""}, []string{"/"}},
+		{[]string{"../a", "a/../../b"}, []string{"/a", "/b"}},
+		{nil, []string{}},
+	} {
+		assert.Equal(t, test.expected, getZipPaths(test.files), test.files)
+	}
+}

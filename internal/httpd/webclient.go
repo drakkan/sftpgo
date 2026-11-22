@@ -904,7 +904,7 @@ func (s *httpdServer) renderClientChangePasswordPage(w http.ResponseWriter, r *h
 }
 
 func (s *httpdServer) handleWebClientDownloadZip(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxMultipartMem)
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
 	claims, err := jwt.FromContext(r.Context())
 	if err != nil || claims.Username == "" {
 		s.renderClientForbiddenPage(w, r, util.NewI18nError(errInvalidTokenClaims, util.I18nErrorInvalidToken))
@@ -950,6 +950,10 @@ func (s *httpdServer) handleWebClientDownloadZip(w http.ResponseWriter, r *http.
 		s.renderClientBadRequestPage(w, r, err)
 		return
 	}
+	if err := checkZipFileNames(filesList); err != nil {
+		s.renderClientBadRequestPage(w, r, err)
+		return
+	}
 
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"",
 		getCompressedFileName(connection.GetUsername(), filesList)))
@@ -957,7 +961,7 @@ func (s *httpdServer) handleWebClientDownloadZip(w http.ResponseWriter, r *http.
 }
 
 func (s *httpdServer) handleClientSharePartialDownload(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxMultipartMem)
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
 	if err := r.ParseForm(); err != nil {
 		s.renderClientBadRequestPage(w, r, util.NewI18nError(err, util.I18nErrorInvalidForm))
 		return
@@ -996,6 +1000,10 @@ func (s *httpdServer) handleClientSharePartialDownload(w http.ResponseWriter, r 
 	var filesList []string
 	err = json.Unmarshal(util.StringToBytes(files), &filesList)
 	if err != nil {
+		s.renderClientBadRequestPage(w, r, err)
+		return
+	}
+	if err := checkZipFileNames(filesList); err != nil {
 		s.renderClientBadRequestPage(w, r, err)
 		return
 	}
