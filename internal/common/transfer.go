@@ -454,7 +454,8 @@ func (t *BaseTransfer) Close() error {
 		_ = dataprovider.UpdateUserTransferQuota(&t.Connection.User, t.BytesReceived.Load(),
 			t.BytesSent.Load(), false)
 	}
-	if (t.File != nil || vfs.IsLocalOsFs(t.Fs)) && t.Connection.IsQuotaExceededError(t.ErrTransfer) {
+	if t.transferType == TransferUpload && (t.File != nil || vfs.IsLocalOsFs(t.Fs)) &&
+		t.Connection.IsQuotaExceededError(t.ErrTransfer) {
 		// if quota is exceeded we try to remove the partial file for uploads to local filesystem
 		err = t.Fs.Remove(t.effectiveFsPath, false)
 		if err == nil {

@@ -516,6 +516,21 @@ func TestInitialization(t *testing.T) {
 	certMgr.Store(oldMgr)
 }
 
+func TestConnectionID(t *testing.T) {
+	c := &Configuration{}
+	binding := Binding{
+		Port: 2121,
+	}
+	cc := &mockFTPClientContext{}
+	server1 := NewServer(c, configDir, binding, 0)
+	server2 := NewServer(c, configDir, binding, 0)
+	connID := server1.getConnectionID(cc)
+	assert.Equal(t, connID, server1.getConnectionID(cc))
+	assert.NotEqual(t, connID, server2.getConnectionID(cc))
+	assert.Equal(t, fmt.Sprintf("%s_%d", server1.idPrefix, cc.ID()), connID)
+	assert.NotEmpty(t, server1.idPrefix)
+}
+
 func TestServerGetSettings(t *testing.T) {
 	oldConfig := common.Config
 	oldMgr := certMgr.Load()

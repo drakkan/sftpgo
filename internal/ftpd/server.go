@@ -25,6 +25,7 @@ import (
 	"slices"
 
 	ftpserver "github.com/fclairamb/ftpserverlib"
+	"github.com/rs/xid"
 	"github.com/sftpgo/sdk/plugin/notifier"
 
 	"github.com/drakkan/sftpgo/v2/internal/common"
@@ -53,6 +54,7 @@ type Server struct {
 	statusBanner string
 	binding      Binding
 	tlsConfig    *tls.Config
+	idPrefix     string
 }
 
 // NewServer returns a new FTP server driver
@@ -65,6 +67,7 @@ func NewServer(config *Configuration, configDir string, binding Binding, id int)
 		statusBanner: fmt.Sprintf("%s FTP Server", vers),
 		binding:      binding,
 		ID:           id,
+		idPrefix:     xid.New().String(),
 	}
 	if config.BannerFile != "" {
 		bannerFilePath := config.BannerFile
@@ -81,6 +84,10 @@ func NewServer(config *Configuration, configDir string, binding Binding, id int)
 	}
 	server.buildTLSConfig()
 	return server
+}
+
+func (s *Server) getConnectionID(cc ftpserver.ClientContext) string {
+	return fmt.Sprintf("%s_%d", s.idPrefix, cc.ID())
 }
 
 // GetSettings returns FTP server settings
@@ -166,7 +173,7 @@ func (s *Server) ClientConnected(cc ftpserver.ClientContext) (string, error) {
 	if err := common.Config.ExecutePostConnectHook(ipAddr, common.ProtocolFTP); err != nil {
 		return "Access denied", err
 	}
-	connID := fmt.Sprintf("%v_%v", s.ID, cc.ID())
+	connID := s.getConnectionID(cc)
 	user := dataprovider.User{}
 	connection := &Connection{
 		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, cc.LocalAddr().String(),
@@ -179,7 +186,7 @@ func (s *Server) ClientConnected(cc ftpserver.ClientContext) (string, error) {
 
 // ClientDisconnected is called when the user disconnects, even if he never authenticated
 func (s *Server) ClientDisconnected(cc ftpserver.ClientContext) {
-	connID := fmt.Sprintf("%v_%v_%v", common.ProtocolFTP, s.ID, cc.ID())
+	connID := common.ProtocolFTP + "_" + s.getConnectionID(cc)
 	common.Connections.Remove(connID)
 	common.Connections.RemoveClientConnection(util.GetIPFromRemoteAddress(cc.RemoteAddr().String()))
 }
@@ -235,7 +242,7 @@ func (s *Server) PreAuthUser(cc ftpserver.ClientContext, username string) error 
 		}
 		return nil
 	}
-	logger.Error(logSender, fmt.Sprintf("%v_%v_%v", common.ProtocolFTP, s.ID, cc.ID()),
+	logger.Error(logSender, common.ProtocolFTP + "_" + s.getConnectionID(cc),
 		"unable to get user on pre auth: %v", err)
 	return common.ErrInternalFailure
 }
@@ -381,7 +388,7 @@ func (s *Server) verifyTLSConnection(state tls.ConnectionState) error {
 }
 
 func (s *Server) validateUser(user dataprovider.User, cc ftpserver.ClientContext, loginMethod string) (*Connection, error) {
-	connectionID := fmt.Sprintf("%v_%v_%v", common.ProtocolFTP, s.ID, cc.ID())
+	connectionID := common.ProtocolFTP + "_" + s.getConnectionID(cc)
 	if !filepath.IsAbs(user.HomeDir) {
 		logger.Warn(logSender, connectionID, "user %q has an invalid home dir: %q. Home dir must be an absolute path, login not allowed",
 			user.Username, user.HomeDir)
@@ -433,7 +440,7 @@ func (s *Server) validateUser(user dataprovider.User, cc ftpserver.ClientContext
 		return nil, common.ErrInternalFailure
 	}
 	connection := &Connection{
-		BaseConnection: common.NewBaseConnection(fmt.Sprintf("%v_%v", s.ID, cc.ID()), common.ProtocolFTP,
+		BaseConnection: common.NewBaseConnection(s.getConnectionID(cc), common.ProtocolFTP,
 			cc.LocalAddr().String(), remoteAddr, user),
 		clientContext: cc,
 	}
