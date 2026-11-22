@@ -1682,7 +1682,8 @@ func TestSCPUploadFiledata(t *testing.T) {
 
 	transfer.Connection.AddTransfer(transfer)
 	err = scpCommand.getUploadFileData(2, transfer)
-	assert.ErrorContains(t, err, os.ErrClosed.Error())
+	assert.Error(t, err)
+	assert.NotErrorIs(t, err, os.ErrClosed)
 	transfer.Connection.RemoveTransfer(transfer)
 
 	err = os.Remove(testfile)
@@ -2683,6 +2684,15 @@ func TestTransferAbortSignal(t *testing.T) {
 		assert.ErrorIs(t, err, sftp.ErrSSHFxFailure)
 	}
 	assert.ErrorIs(t, transfer.ErrTransfer, common.ErrQuotaExceeded)
+	n, err = transfer.WriteAt([]byte("test"), 8)
+	assert.Equal(t, 0, n)
+	if assert.Error(t, err) {
+		assert.ErrorIs(t, err, sftp.ErrSSHFxFailure)
+	}
+	info, err := file.Stat()
+	if assert.NoError(t, err) {
+		assert.Equal(t, int64(8), info.Size())
+	}
 	_, err = transfer.ReadAt(make([]byte, 4), 0)
 	assert.Error(t, err)
 	err = transfer.Close()

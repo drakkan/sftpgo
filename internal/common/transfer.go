@@ -56,6 +56,7 @@ type BaseTransfer struct {
 	isNewFile       bool
 	transferType    int
 	abortTransfer   atomic.Bool
+	transferFailed  atomic.Bool
 	aTime           time.Time
 	mTime           time.Time
 	transferQuota   dataprovider.TransferQuota
@@ -366,15 +367,30 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 	return 0, errTransferMismatch
 }
 
+// GetTransferError returns the error recorded using TransferError, if any
+func (t *BaseTransfer) GetTransferError() error {
+	if !t.transferFailed.Load() {
+		return nil
+	}
+	t.Lock()
+	defer t.Unlock()
+
+	return t.ErrTransfer
+}
+
 // TransferError is called if there is an unexpected error.
 // For example network or client issues
 func (t *BaseTransfer) TransferError(err error) {
 	t.Lock()
 	defer t.Unlock()
 	if t.ErrTransfer != nil {
+		if t.Connection.IsQuotaExceededError(err) && !t.Connection.IsQuotaExceededError(t.ErrTransfer) {
+			t.ErrTransfer = err
+		}
 		return
 	}
 	t.ErrTransfer = err
+	t.transferFailed.Store(true)
 	if t.cancelFn != nil {
 		t.cancelFn()
 	}

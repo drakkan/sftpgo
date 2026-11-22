@@ -1569,6 +1569,51 @@ func TestTruncateGrowLimits(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestUploadAfterFailedWrite(t *testing.T) {
+	u := getTestUser()
+	u.UploadDataTransfer = 1
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	conn, client, err := getSftpClient(user)
+	if assert.NoError(t, err) {
+		defer conn.Close()
+		defer client.Close()
+		f, err := client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE)
+		if assert.NoError(t, err) {
+			// the first error is not a quota error
+			_, err = f.WriteAt([]byte("a"), math.MaxInt64)
+			assert.Error(t, err)
+			// the transfer failed, no more data is accepted
+			_, err = f.WriteAt(make([]byte, 1536*1024), 0)
+			assert.Error(t, err)
+			_ = f.Close()
+		}
+		info, err := client.Stat(testFileName)
+		if err == nil {
+			assert.Equal(t, int64(0), info.Size())
+		}
+		// a client that ignores the errors cannot store more data than allowed
+		_ = client.Remove(testFileName)
+		f, err = client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE)
+		if assert.NoError(t, err) {
+			data := make([]byte, 256*1024)
+			for i := range 8 {
+				_, _ = f.WriteAt(data, int64(i*len(data)))
+			}
+			info, err := os.Stat(filepath.Join(user.GetHomeDir(), testFileName))
+			if assert.NoError(t, err) {
+				assert.Less(t, info.Size(), int64(1024*1024+len(data)))
+			}
+			_ = f.Close()
+		}
+	}
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestVirtualFoldersQuotaRenameOverwrite(t *testing.T) {
 	testFileSize := int64(131072)
 	testFileSize1 := int64(65537)

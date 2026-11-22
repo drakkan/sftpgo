@@ -244,10 +244,12 @@ func TestTransferErrors(t *testing.T) {
 	transfer.SetCancelFn(cancelFn)
 	errFake := errors.New("err fake")
 	transfer.BytesReceived.Store(9)
+	assert.NoError(t, transfer.GetTransferError())
 	transfer.TransferError(ErrQuotaExceeded)
 	assert.True(t, isCancelled)
 	transfer.TransferError(errFake)
 	assert.Error(t, transfer.ErrTransfer, ErrQuotaExceeded.Error())
+	assert.ErrorIs(t, transfer.GetTransferError(), ErrQuotaExceeded)
 	// the file is closed from the embedding struct before to call close
 	err = file.Close()
 	assert.NoError(t, err)
@@ -269,6 +271,11 @@ func TestTransferErrors(t *testing.T) {
 	transfer.BytesReceived.Store(9)
 	transfer.TransferError(errFake)
 	assert.Error(t, transfer.ErrTransfer, errFake.Error())
+	// a quota error replaces a previous error
+	transfer.TransferError(ErrQuotaExceeded)
+	assert.ErrorIs(t, transfer.GetTransferError(), ErrQuotaExceeded)
+	transfer.TransferError(errFake)
+	assert.ErrorIs(t, transfer.GetTransferError(), ErrQuotaExceeded)
 	// the file is closed from the embedding struct before to call close
 	err = file.Close()
 	assert.NoError(t, err)
