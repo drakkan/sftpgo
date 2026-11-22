@@ -226,6 +226,13 @@ func (f *webDavFile) Read(p []byte) (n int, err error) {
 		}
 		file, r, cancelFn, e := f.Fs.Open(f.GetFsPath(), 0)
 		f.Lock()
+		if f.isFinished {
+			f.Unlock()
+			if e == nil {
+				releaseReader(file, r, cancelFn)
+			}
+			return 0, common.ErrTransferClosed
+		}
 		if e == nil {
 			if file != nil {
 				f.File = file
@@ -237,7 +244,7 @@ func (f *webDavFile) Read(p []byte) (n int, err error) {
 			f.SetCancelFn(cancelFn)
 		}
 		f.ErrTransfer = e
-		f.startOffset = 0
+		f.startOffset = -f.BytesSent.Load()
 		f.Unlock()
 		if e != nil {
 			return 0, f.Connection.GetFsError(f.Fs, e)
@@ -292,15 +299,6 @@ func (f *webDavFile) updateStatInfo() error {
 	return nil
 }
 
-func (f *webDavFile) updateTransferQuotaOnSeek() {
-	transferQuota := f.GetTransferQuota()
-	if transferQuota.HasSizeLimits() {
-		go func(ulSize, dlSize int64, user dataprovider.User) {
-			_ = dataprovider.UpdateUserTransferQuota(&user, ulSize, dlSize, false)
-		}(f.BytesReceived.Load(), f.BytesSent.Load(), f.Connection.User)
-	}
-}
-
 func (f *webDavFile) checkFile() error {
 	if f.File == nil && vfs.FsOpenReturnsFile(f.Fs) {
 		file, _, _, err := f.Fs.Open(f.GetFsPath(), 0)
@@ -351,16 +349,7 @@ func (f *webDavFile) Seek(offset int64, whence int) (int64, error) {
 			}
 		}
 
-		// close the reader and create a new one at startByte
-		if f.reader != nil {
-			f.reader.Close()
-			f.reader = nil
-		}
 		startByte := int64(0)
-		f.BytesReceived.Store(0)
-		f.BytesSent.Store(0)
-		f.updateTransferQuotaOnSeek()
-
 		switch whence {
 		case io.SeekStart:
 			startByte = offset
@@ -374,11 +363,29 @@ func (f *webDavFile) Seek(offset int64, whence int) (int64, error) {
 			startByte = f.info.Size() - offset
 		}
 
+		f.Lock()
+		if f.isFinished {
+			f.Unlock()
+			return 0, common.ErrTransferClosed
+		}
+		reader := f.reader
+		f.reader = nil
+		f.Unlock()
+		if reader != nil {
+			reader.Close()
+		}
+
 		_, r, cancelFn, err := f.Fs.Open(f.GetFsPath(), startByte)
 
 		f.Lock()
+		if f.isFinished {
+			f.Unlock()
+			releaseReader(nil, r, cancelFn)
+			return 0, common.ErrTransferClosed
+		}
 		if err == nil {
-			f.startOffset = startByte
+			// BytesSent counts the whole transfer, the read position is startOffset + BytesSent
+			f.startOffset = startByte - f.BytesSent.Load()
 			f.reader = r
 		}
 		f.ErrTransfer = err
@@ -408,6 +415,18 @@ func (f *webDavFile) Close() error {
 		f.uploadFinalized.Store(true)
 	}
 	return f.Connection.GetFsError(f.Fs, err)
+}
+
+func releaseReader(file vfs.File, r vfs.PipeReader, cancelFn func()) {
+	if cancelFn != nil {
+		cancelFn()
+	}
+	if file != nil {
+		file.Close()
+	}
+	if r != nil {
+		r.Close()
+	}
 }
 
 func (f *webDavFile) closeIO() error {
