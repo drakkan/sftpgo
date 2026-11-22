@@ -94,6 +94,11 @@ func TestMFAConfig(t *testing.T) {
 	match, err = ValidateTOTPPasscode(configName1, passcode, key.Secret())
 	assert.ErrorIs(t, err, errPasscodeUsed)
 	assert.False(t, match)
+	for _, p := range []string{passcode + " ", " " + passcode, passcode + "\u00a0", "\t" + passcode + "\n"} {
+		match, err = ValidateTOTPPasscode(configName1, p, key.Secret())
+		assert.ErrorIs(t, err, errPasscodeUsed)
+		assert.False(t, match)
+	}
 
 	passcode, err = generatePasscode(key.Secret(), otp.AlgorithmSHA256)
 	assert.NoError(t, err)

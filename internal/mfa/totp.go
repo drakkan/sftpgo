@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,6 +74,7 @@ func (c *TOTPConfig) validate() error {
 
 // validatePasscode validates a TOTP passcode
 func (c *TOTPConfig) validatePasscode(passcode, secret string) (bool, error) {
+	passcode = strings.TrimSpace(passcode)
 	key := fmt.Sprintf("%v_%v", secret, passcode)
 	if _, ok := usedPasscodes.Load(key); ok {
 		return false, errPasscodeUsed
