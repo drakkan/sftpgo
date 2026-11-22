@@ -353,9 +353,6 @@ func (cc *mockFTPClientContext) Extra() any {
 // MockOsFs mockable OsFs
 type MockOsFs struct {
 	vfs.Fs
-	err                     error
-	statErr                 error
-	isAtomicUploadSupported bool
 }
 
 // Name returns the name for the Fs implementation
@@ -375,49 +372,34 @@ func (MockOsFs) IsConditionalUploadResumeSupported(_ int64) bool {
 }
 
 // IsAtomicUploadSupported returns true if atomic upload is supported
-func (fs MockOsFs) IsAtomicUploadSupported() bool {
-	return fs.isAtomicUploadSupported
+func (MockOsFs) IsAtomicUploadSupported() bool {
+	return false
 }
 
 // Stat returns a FileInfo describing the named file
-func (fs MockOsFs) Stat(name string) (os.FileInfo, error) {
-	if fs.statErr != nil {
-		return nil, fs.statErr
-	}
+func (MockOsFs) Stat(name string) (os.FileInfo, error) {
 	return os.Stat(name)
 }
 
 // Lstat returns a FileInfo describing the named file
-func (fs MockOsFs) Lstat(name string) (os.FileInfo, error) {
-	if fs.statErr != nil {
-		return nil, fs.statErr
-	}
+func (MockOsFs) Lstat(name string) (os.FileInfo, error) {
 	return os.Lstat(name)
 }
 
 // Remove removes the named file or (empty) directory.
-func (fs MockOsFs) Remove(name string, _ bool) error {
-	if fs.err != nil {
-		return fs.err
-	}
+func (MockOsFs) Remove(name string, _ bool) error {
 	return os.Remove(name)
 }
 
 // Rename renames (moves) source to target
-func (fs MockOsFs) Rename(source, target string, _ int) (int, int64, error) {
-	if fs.err != nil {
-		return -1, -1, fs.err
-	}
+func (MockOsFs) Rename(source, target string, _ int) (int, int64, error) {
 	err := os.Rename(source, target)
 	return -1, -1, err
 }
 
-func newMockOsFs(err, statErr error, atomicUpload bool, connectionID, rootDir string) vfs.Fs {
+func newMockOsFs(connectionID, rootDir string) vfs.Fs {
 	return &MockOsFs{
-		Fs:                      vfs.NewOsFs(connectionID, rootDir, "", nil),
-		err:                     err,
-		statErr:                 statErr,
-		isAtomicUploadSupported: atomicUpload,
+		Fs: vfs.NewOsFs(connectionID, rootDir, "", nil),
 	}
 }
 
@@ -859,7 +841,7 @@ func TestUploadOverwriteErrors(t *testing.T) {
 	user.Permissions["/"] = []string{dataprovider.PermAny}
 	mockCC := &mockFTPClientContext{}
 	connID := fmt.Sprintf("%v", mockCC.ID())
-	fs := newMockOsFs(nil, nil, false, connID, user.GetHomeDir())
+	fs := newMockOsFs(connID, user.GetHomeDir())
 	connection := &Connection{
 		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", user),
 		clientContext:  mockCC,
@@ -915,7 +897,7 @@ func TestTransferErrors(t *testing.T) {
 	user.Permissions["/"] = []string{dataprovider.PermAny}
 	mockCC := &mockFTPClientContext{}
 	connID := fmt.Sprintf("%v", mockCC.ID())
-	fs := newMockOsFs(nil, nil, false, connID, user.GetHomeDir())
+	fs := newMockOsFs(connID, user.GetHomeDir())
 	connection := &Connection{
 		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", user),
 	}
@@ -984,7 +966,7 @@ func TestUploadSeekExceedsLimit(t *testing.T) {
 	user.Permissions["/"] = []string{dataprovider.PermAny}
 	mockCC := &mockFTPClientContext{}
 	connID := fmt.Sprintf("%v", mockCC.ID())
-	fs := newMockOsFs(nil, nil, false, connID, user.GetHomeDir())
+	fs := newMockOsFs(connID, user.GetHomeDir())
 	connection := &Connection{
 		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", user),
 	}
@@ -1333,7 +1315,7 @@ func TestTransferAbortSignal(t *testing.T) {
 	user.Permissions["/"] = []string{dataprovider.PermAny}
 	mockCC := &mockFTPClientContext{}
 	connID := fmt.Sprintf("%v", mockCC.ID())
-	fs := newMockOsFs(nil, nil, false, connID, user.GetHomeDir())
+	fs := newMockOsFs(connID, user.GetHomeDir())
 	connection := &Connection{
 		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", user),
 	}

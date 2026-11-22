@@ -242,7 +242,7 @@ func (s *Server) PreAuthUser(cc ftpserver.ClientContext, username string) error 
 		}
 		return nil
 	}
-	logger.Error(logSender, common.ProtocolFTP + "_" + s.getConnectionID(cc),
+	logger.Error(logSender, common.ProtocolFTP+"_"+s.getConnectionID(cc),
 		"unable to get user on pre auth: %v", err)
 	return common.ErrInternalFailure
 }
