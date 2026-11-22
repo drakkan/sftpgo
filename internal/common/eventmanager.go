@@ -424,12 +424,22 @@ func (r *eventRulesContainer) handleFsEvent(params EventParams) (bool, error) {
 func (r *eventRulesContainer) handleIDPLoginEvent(params EventParams, customFields *map[string]any) (*dataprovider.User,
 	*dataprovider.Admin, error,
 ) {
+	objectType := "admin"
+	if params.Event == IDPLoginUser {
+		if params.Name == dataprovider.ActionExecutorSystem {
+			return nil, nil, fmt.Errorf("%q is a reserved username", params.Name)
+		}
+		objectType = "user"
+		// user specific actions are executed for the user logging in
+		params.sender = params.Name
+	}
+
 	r.RLock()
 
 	var rulesWithSyncActions, rulesAsync []dataprovider.EventRule
 	for _, rule := range r.IPDLoginEvents {
 		if r.checkIPDLoginEventMatch(&rule.Conditions, &params) {
-			if err := rule.CheckActionsConsistency(""); err != nil {
+			if err := rule.CheckActionsConsistency(objectType); err != nil {
 				eventManagerLog(logger.LevelWarn, "rule %q skipped: %v, event %q",
 					rule.Name, err, params.Event)
 				continue
@@ -465,14 +475,17 @@ func (r *eventRulesContainer) handleIDPLoginEvent(params EventParams, customFiel
 	}
 
 	params.addUID()
+	var user *dataprovider.User
+	var admin *dataprovider.Admin
+	var err error
+	// the account check runs first, the async actions can then find the account
+	if len(rulesWithSyncActions) > 0 {
+		user, admin, err = executeIDPAccountCheckRule(rulesWithSyncActions[0], params)
+	}
 	if len(rulesAsync) > 0 {
 		go executeAsyncRulesActions(rulesAsync, params)
 	}
-
-	if len(rulesWithSyncActions) > 0 {
-		return executeIDPAccountCheckRule(rulesWithSyncActions[0], params)
-	}
-	return nil, nil, nil
+	return user, admin, err
 }
 
 // username is populated for user objects

@@ -7678,6 +7678,89 @@ func TestEventRuleIDPLogin(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestEventRuleIDPLoginUserActions(t *testing.T) {
+	u := getTestUser()
+	user1, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	u = getTestUser()
+	u.Username += "_2"
+	u.HomeDir += "_2"
+	user2, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	a1 := dataprovider.BaseEventAction{
+		Name: "a1",
+		Type: dataprovider.ActionTypeFilesystem,
+		Options: dataprovider.BaseEventActionOptions{
+			FsConfig: dataprovider.EventActionFilesystemConfig{
+				Type:   dataprovider.FilesystemActionMkdirs,
+				MkDirs: []string{"/idp_{{.Name}}"},
+			},
+		},
+	}
+	action1, _, err := httpdtest.AddEventAction(a1, http.StatusCreated)
+	assert.NoError(t, err)
+	r1 := dataprovider.EventRule{
+		Name:    "test rule IDP login user actions",
+		Status:  1,
+		Trigger: dataprovider.EventTriggerIDPLogin,
+		Conditions: dataprovider.EventConditions{
+			IDPLoginEvent: dataprovider.IDPLoginAny,
+		},
+		Actions: []dataprovider.EventAction{
+			{
+				BaseEventAction: dataprovider.BaseEventAction{
+					Name: action1.Name,
+				},
+				Order: 1,
+			},
+		},
+	}
+	rule1, resp, err := httpdtest.AddEventRule(r1, http.StatusCreated)
+	assert.NoError(t, err, string(resp))
+	// the actions are executed only for the user logging in
+	_, _, err = common.HandleIDPLoginEvent(common.EventParams{
+		Name:   user1.Username,
+		Event:  common.IDPLoginUser,
+		Status: 1,
+	}, nil)
+	assert.NoError(t, err)
+	dirName := "idp_" + user1.Username
+	assert.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(user1.GetHomeDir(), dirName))
+		return err == nil
+	}, 2*time.Second, 50*time.Millisecond)
+	// user specific actions are not executed for admins
+	_, _, err = common.HandleIDPLoginEvent(common.EventParams{
+		Name:   user2.Username,
+		Event:  common.IDPLoginAdmin,
+		Status: 1,
+	}, nil)
+	assert.NoError(t, err)
+	time.Sleep(300 * time.Millisecond)
+	assert.NoDirExists(t, filepath.Join(user2.GetHomeDir(), dirName))
+	assert.NoDirExists(t, filepath.Join(user2.GetHomeDir(), "idp_"+user2.Username))
+	// reserved usernames are not allowed
+	_, _, err = common.HandleIDPLoginEvent(common.EventParams{
+		Name:   dataprovider.ActionExecutorSystem,
+		Event:  common.IDPLoginUser,
+		Status: 1,
+	}, nil)
+	assert.Error(t, err)
+	time.Sleep(300 * time.Millisecond)
+	assert.NoDirExists(t, filepath.Join(dataprovider.GetBackupsPath(), "idp_"+dataprovider.ActionExecutorSystem))
+
+	_, err = httpdtest.RemoveEventRule(rule1, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveEventAction(action1, http.StatusOK)
+	assert.NoError(t, err)
+	for _, user := range []dataprovider.User{user1, user2} {
+		_, err = httpdtest.RemoveUser(user, http.StatusOK)
+		assert.NoError(t, err)
+		err = os.RemoveAll(user.GetHomeDir())
+		assert.NoError(t, err)
+	}
+}
+
 func TestEventRuleEmailField(t *testing.T) {
 	smtpCfg := smtp.Config{
 		Host:          "127.0.0.1",
