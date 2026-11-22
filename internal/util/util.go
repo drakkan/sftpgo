@@ -64,6 +64,8 @@ const (
 	pubKeySuffix = ".pub"
 	// MaxNameLength is the maximum length for names such as usernames and folder names
 	MaxNameLength = 255
+	// MaxPathLength is the maximum length for virtual paths, as PATH_MAX
+	MaxPathLength = 4096
 )
 
 var (
@@ -594,8 +596,18 @@ func GetDirsForVirtualPath(virtualPath string) []string {
 		}
 	}
 	dirsForPath := []string{virtualPath}
+	if virtualPath == "/" {
+		return dirsForPath
+	}
+	// path.Dir cleans the whole path, call it once and then trim the last element
+	virtualPath = path.Dir(virtualPath)
+	dirsForPath = append(dirsForPath, virtualPath)
 	for virtualPath != "/" {
-		virtualPath = path.Dir(virtualPath)
+		if idx := strings.LastIndexByte(virtualPath, '/'); idx > 0 {
+			virtualPath = virtualPath[:idx]
+		} else {
+			virtualPath = "/"
+		}
 		dirsForPath = append(dirsForPath, virtualPath)
 	}
 	return dirsForPath

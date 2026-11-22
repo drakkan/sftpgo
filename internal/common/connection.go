@@ -367,6 +367,9 @@ func (c *BaseConnection) ListDir(virtualPath string) (*DirListerAt, error) {
 
 // CheckParentDirs tries to create the specified directory and any missing parent dirs
 func (c *BaseConnection) CheckParentDirs(virtualPath string) error {
+	if len(virtualPath) > util.MaxPathLength {
+		return c.GetPermissionDeniedError()
+	}
 	fs, err := c.User.GetFilesystemForPath(virtualPath, c.GetID())
 	if err != nil {
 		return err
@@ -784,6 +787,9 @@ func (c *BaseConnection) checkSamePath(virtualSourcePath, virtualTargetPath stri
 // CheckCopyMoveOverlap refuses a copy or a move whose source and target overlap as
 // virtual or storage paths.
 func (c *BaseConnection) CheckCopyMoveOverlap(virtualSourcePath, virtualTargetPath string) error {
+	if len(virtualSourcePath) > util.MaxPathLength || len(virtualTargetPath) > util.MaxPathLength {
+		return c.GetPermissionDeniedError()
+	}
 	if virtualSourcePath == "/" || util.IsDirOverlapped(virtualSourcePath, virtualTargetPath, true, "/") {
 		c.Log(logger.LevelDebug, "overlapping copy or move source %q and target %q", virtualSourcePath, virtualTargetPath)
 		return fmt.Errorf("overlapping source %q and target %q: %w", virtualSourcePath, virtualTargetPath,

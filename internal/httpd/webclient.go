@@ -755,7 +755,7 @@ func (s *httpdServer) renderAddUpdateSharePage(w http.ResponseWriter, r *http.Re
 
 func getDirMapping(dirName, baseWebPath string) []dirMapping {
 	paths := []dirMapping{}
-	if dirName != "/" {
+	if dirName != "/" && len(dirName) <= util.MaxPathLength {
 		paths = append(paths, dirMapping{
 			DirName: path.Base(dirName),
 			Href:    getFileObjectURL("/", dirName, baseWebPath),

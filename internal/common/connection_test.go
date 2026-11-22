@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -2401,4 +2402,29 @@ func TestRenameDirectoryOntoFile(t *testing.T) {
 	assert.ErrorIs(t, err, conn.GetOpUnsupportedError())
 	assert.DirExists(t, filepath.Join(root, "adir"))
 	assert.FileExists(t, filepath.Join(root, "afile"))
+}
+
+func TestPathLengthLimit(t *testing.T) {
+	root := t.TempDir()
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			HomeDir:     root,
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+	})
+	longPath := strings.Repeat("/a", util.MaxPathLength/2+1)
+	err := conn.CheckParentDirs(longPath)
+	assert.ErrorIs(t, err, conn.GetPermissionDeniedError())
+	assert.NoDirExists(t, filepath.Join(root, "a"))
+	err = conn.CheckCopyMoveOverlap("/src", longPath)
+	assert.ErrorIs(t, err, conn.GetPermissionDeniedError())
+	err = conn.CheckCopyMoveOverlap(longPath, "/dst")
+	assert.ErrorIs(t, err, conn.GetPermissionDeniedError())
+	err = conn.CreateDir(longPath)
+	assert.ErrorIs(t, err, conn.GetPermissionDeniedError())
+	_, err = conn.DoStat(longPath, 0, true)
+	assert.ErrorIs(t, err, conn.GetNotExistError())
+	err = conn.CheckParentDirs("/a/b/c")
+	assert.NoError(t, err)
+	assert.DirExists(t, filepath.Join(root, "a", "b", "c"))
 }

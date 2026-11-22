@@ -1267,6 +1267,9 @@ func (u *User) getMinPasswordEntropy() float64 {
 // IsFileAllowed returns true if the specified file is allowed by the file restrictions filters.
 // The second parameter returned is the deny policy
 func (u *User) IsFileAllowed(virtualPath string) (bool, int) {
+	if len(virtualPath) > util.MaxPathLength {
+		return false, sdk.DenyPolicyHide
+	}
 	if len(u.Filters.FilePatterns) == 0 {
 		return true, sdk.DenyPolicyDefault
 	}

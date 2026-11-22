@@ -5117,3 +5117,8 @@ func TestDisconnectAfterHandlerReturned(t *testing.T) {
 		_ = conn.Disconnect()
 	})
 }
+
+func TestGetDirMappingLongPath(t *testing.T) {
+	assert.Len(t, getDirMapping("/a/b/c", webClientFilesPath), 3)
+	assert.Empty(t, getDirMapping(strings.Repeat("/a", util.MaxPathLength/2+1), webClientFilesPath))
+}
