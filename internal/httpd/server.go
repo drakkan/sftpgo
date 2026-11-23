@@ -1148,13 +1148,15 @@ func (s *httpdServer) checkConnection(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ipAddr := util.GetIPFromRemoteAddress(r.RemoteAddr)
 		common.Connections.AddClientConnection(ipAddr)
-		defer common.Connections.RemoveClientConnection(ipAddr)
 
 		if err := common.Connections.IsNewConnectionAllowed(ipAddr, common.ProtocolHTTP); err != nil {
+			common.Connections.RemoveClientConnection(ipAddr)
 			logger.Log(logger.LevelDebug, common.ProtocolHTTP, "", "connection not allowed from ip %q: %v", ipAddr, err)
 			s.sendForbiddenResponse(w, r, util.NewI18nError(err, util.I18nErrorConnectionForbidden))
 			return
 		}
+		defer common.Connections.RemoveClientConnection(ipAddr)
+
 		if common.IsBanned(ipAddr, common.ProtocolHTTP) {
 			s.sendForbiddenResponse(w, r, util.NewI18nError(
 				util.NewGenericError("your IP address is blocked"),

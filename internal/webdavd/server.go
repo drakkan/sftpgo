@@ -177,13 +177,15 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ipAddr := s.checkRemoteAddress(r)
 
 	common.Connections.AddClientConnection(ipAddr)
-	defer common.Connections.RemoveClientConnection(ipAddr)
 
 	if err := common.Connections.IsNewConnectionAllowed(ipAddr, common.ProtocolWebDAV); err != nil {
+		common.Connections.RemoveClientConnection(ipAddr)
 		logger.Log(logger.LevelDebug, common.ProtocolWebDAV, "", "connection not allowed from ip %q: %v", ipAddr, err)
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
+	defer common.Connections.RemoveClientConnection(ipAddr)
+
 	if common.IsBanned(ipAddr, common.ProtocolWebDAV) {
 		http.Error(w, common.ErrConnectionDenied.Error(), http.StatusForbidden)
 		return
