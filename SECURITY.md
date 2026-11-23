@@ -84,6 +84,17 @@ concept**:
 - Theoretical findings with no demonstrated, realistic impact.
 - Issues that depend only on access the reporter already legitimately has,
   without additional impact.
+- Access to data or credentials by an administrator holding any of the
+  `add_users`, `edit_users`, `manage_groups` or `manage_folders` permissions,
+  whatever its role. These permissions set home directories, mapped paths and
+  storage configurations, so they reach all the storage and files SFTPGo can
+  access, its own configuration and database included, and the credentials
+  stored in those configurations: grant them only to fully trusted
+  administrators. Hiding stored secrets from these administrators in the REST
+  API and WebAdmin, and encrypting them at rest with a KMS master key, are
+  not boundaries against them. The limits on which accounts and settings an
+  administrator can view or change through the REST API and WebAdmin remain
+  in scope.
 
 The distinction is the nature of the issue, not the volume of documentation or
 the presence of a screenshot: a flaw in SFTPGo's code is in scope even if a
