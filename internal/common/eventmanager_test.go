@@ -2417,6 +2417,26 @@ func TestMetadataReplacement(t *testing.T) {
 	assert.Equal(t, `{"key":"value"} {\"key\":\"value\"}`, string(data))
 }
 
+func TestObjectBaseNameReplacement(t *testing.T) {
+	for name, expected := range map[string]string{
+		"batch1.done": "batch1",
+		"archive":     "archive",
+		"a.tar.gz":    "a.tar",
+		"...done":     "...done",
+		"..done":      "..done",
+		".done":       ".done",
+		"...":         "...",
+		"..a.done":    "..a",
+	} {
+		params := &EventParams{
+			ObjectName: name,
+			Extension:  path.Ext(name),
+		}
+		replacer := strings.NewReplacer(params.getStringReplacements(false, 0)...)
+		assert.Equal(t, expected, replaceWithReplacer("{{.ObjectBaseName}}", replacer), name)
+	}
+}
+
 func TestUserInactivityCheck(t *testing.T) {
 	username1 := "user1"
 	username2 := "user2"

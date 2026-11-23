@@ -800,6 +800,14 @@ func (*EventParams) getStringReplacement(val string, escapeMode int) string {
 	}
 }
 
+func (p *EventParams) getObjectBaseName() string {
+	baseName := strings.TrimSuffix(p.ObjectName, p.Extension)
+	if strings.Trim(baseName, ".") == "" {
+		return p.ObjectName
+	}
+	return baseName
+}
+
 func (p *EventParams) getStringReplacements(addObjectData bool, escapeMode int) []string {
 	var dateTimeString string
 	if Config.TZ == "local" {
@@ -823,7 +831,7 @@ func (p *EventParams) getStringReplacements(addObjectData bool, escapeMode int) 
 		"{{.VirtualTargetPath}}", p.getStringReplacement(p.VirtualTargetPath, escapeMode),
 		"{{.FsTargetPath}}", p.getStringReplacement(p.FsTargetPath, escapeMode),
 		"{{.ObjectName}}", p.getStringReplacement(p.ObjectName, escapeMode),
-		"{{.ObjectBaseName}}", p.getStringReplacement(strings.TrimSuffix(p.ObjectName, p.Extension), escapeMode),
+		"{{.ObjectBaseName}}", p.getStringReplacement(p.getObjectBaseName(), escapeMode),
 		"{{.ObjectType}}", p.ObjectType,
 		"{{.FileSize}}", strconv.FormatInt(p.FileSize, 10),
 		"{{.Elapsed}}", strconv.FormatInt(p.Elapsed, 10),
