@@ -13,7 +13,7 @@ Environment=SFTPGO_LOG_FILE_PATH=
 EnvironmentFile=-/etc/sftpgo/sftpgo.env
 ExecStart=/usr/bin/sftpgo serve
 ExecReload=/bin/kill -s HUP $MAINPID
-LimitNOFILE=8192
+LimitNOFILE=1024:524288
 KillMode=mixed
 PrivateTmp=true
 Restart=always
