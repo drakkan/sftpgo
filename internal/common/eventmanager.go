@@ -2366,8 +2366,13 @@ func executeDataRetentionCheckForUser(user dataprovider.User, folders []dataprov
 			user.Username, err)
 		return err
 	}
+	previousResults := 0
+	for _, executed := range params.retentionChecks {
+		previousResults += len(executed.Results)
+	}
 	check := RetentionCheck{
-		Folders: folders,
+		Folders:         folders,
+		previousResults: previousResults,
 	}
 	c := RetentionChecks.Add(check, &user)
 	if c == nil {

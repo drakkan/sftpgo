@@ -126,6 +126,9 @@ type RetentionCheck struct {
 	// Cleanup results
 	results []folderRetentionCheckResult `json:"-"`
 	conn    *BaseConnection              `json:"-"`
+	// results recorded by the previous checks of the same event rule run
+	previousResults int
+	truncated       bool
 }
 
 func (c *RetentionCheck) updateUserPermissions() {
@@ -135,6 +138,31 @@ func (c *RetentionCheck) updateUserPermissions() {
 }
 
 var foldsNamesAt = (*dataprovider.User).FoldsNamesAt
+
+var retentionReportMaxResults = 10000
+
+func (c *RetentionCheck) addResult(result folderRetentionCheckResult, isConfiguredFolder bool) {
+	if isConfiguredFolder {
+		if c.truncated && result.Info == "" {
+			result.Info = "report truncated, maximum number of results reached"
+		}
+		c.truncated = false
+		c.results = append(c.results, result)
+		return
+	}
+	if result.DeletedFiles == 0 && result.Info == "" && result.Error == "" {
+		return
+	}
+	if c.previousResults+len(c.results) >= retentionReportMaxResults {
+		if !c.truncated {
+			c.conn.Log(logger.LevelWarn, "data retention report truncated, maximum number of results reached: %d",
+				retentionReportMaxResults)
+		}
+		c.truncated = true
+		return
+	}
+	c.results = append(c.results, result)
+}
 
 func (c *RetentionCheck) getFolderRetention(folderPath string) (dataprovider.FolderRetention, error) {
 	dirsForPath := util.GetDirsForVirtualPath(folderPath)
@@ -170,8 +198,9 @@ func (c *RetentionCheck) cleanupFolder(folderPath string, recursion int) error {
 	result := folderRetentionCheckResult{
 		Path: folderPath,
 	}
+	isConfiguredFolder := recursion == 0
 	defer func() {
-		c.results = append(c.results, result)
+		c.addResult(result, isConfiguredFolder)
 	}()
 	if recursion >= util.MaxRecursion {
 		result.Elapsed = time.Since(startTime)

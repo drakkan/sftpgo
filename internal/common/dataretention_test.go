@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sftpgo/sdk"
 	"github.com/stretchr/testify/assert"
@@ -291,4 +292,72 @@ func TestRetentionConfiguredFolderOtherMount(t *testing.T) {
 	folder, err = check.getFolderRetention("/data/x")
 	require.NoError(t, err)
 	assert.Equal(t, "/data", folder.Path)
+}
+
+func TestRetentionResults(t *testing.T) {
+	homeDir := t.TempDir()
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "retention_results",
+			HomeDir:  homeDir,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	expiredFiles := []string{filepath.Join(homeDir, "a", "file"), filepath.Join(homeDir, "c", "d", "file")}
+	createTree := func() {
+		require.NoError(t, os.MkdirAll(filepath.Join(homeDir, "b"), os.ModePerm))
+		mtime := time.Now().Add(-48 * time.Hour)
+		for _, p := range expiredFiles {
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), os.ModePerm))
+			require.NoError(t, os.WriteFile(p, []byte("data"), 0666))
+			require.NoError(t, os.Chtimes(p, mtime, mtime))
+		}
+	}
+	runCheck := func(previousResults int) []folderRetentionCheckResult {
+		check := RetentionChecks.Add(RetentionCheck{
+			Folders: []dataprovider.FolderRetention{
+				{Path: "/", Retention: 24},
+			},
+			previousResults: previousResults,
+		}, &user)
+		require.NotNil(t, check)
+		require.NoError(t, check.Start())
+		for _, p := range expiredFiles {
+			assert.NoFileExists(t, p)
+		}
+		return check.results
+	}
+	getPaths := func(results []folderRetentionCheckResult) []string {
+		var paths []string
+		for _, r := range results {
+			paths = append(paths, r.Path)
+		}
+		return paths
+	}
+
+	createTree()
+	results := runCheck(0)
+	assert.ElementsMatch(t, []string{"/a", "/c/d", "/"}, getPaths(results))
+	assert.Equal(t, "/", results[len(results)-1].Path)
+	assert.Empty(t, results[len(results)-1].Info)
+
+	saved := retentionReportMaxResults
+	t.Cleanup(func() {
+		retentionReportMaxResults = saved
+	})
+	retentionReportMaxResults = 1
+
+	createTree()
+	results = runCheck(0)
+	require.Len(t, results, 2)
+	assert.Equal(t, "/", results[1].Path)
+	assert.Contains(t, results[1].Info, "report truncated")
+
+	createTree()
+	results = runCheck(1)
+	require.Len(t, results, 1)
+	assert.Equal(t, "/", results[0].Path)
+	assert.Contains(t, results[0].Info, "report truncated")
 }
