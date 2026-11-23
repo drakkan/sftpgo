@@ -550,7 +550,7 @@ func (p *MemoryProvider) dumpFolders() ([]vfs.BaseVirtualFolder, error) {
 		return folders, errMemoryProviderClosed
 	}
 	for _, f := range p.dbHandle.vfolders {
-		folders = append(folders, f)
+		folders = append(folders, f.GetACopy())
 	}
 	return folders, nil
 }
@@ -898,7 +898,7 @@ func (p *MemoryProvider) dumpAdmins() ([]Admin, error) {
 		return admins, errMemoryProviderClosed
 	}
 	for _, admin := range p.dbHandle.admins {
-		admins = append(admins, admin)
+		admins = append(admins, admin.getACopy())
 	}
 	return admins, nil
 }
@@ -1762,7 +1762,7 @@ func (p *MemoryProvider) dumpAPIKeys() ([]APIKey, error) {
 		return apiKeys, errMemoryProviderClosed
 	}
 	for _, k := range p.dbHandle.apiKeys {
-		apiKeys = append(apiKeys, k)
+		apiKeys = append(apiKeys, k.getACopy())
 	}
 	return apiKeys, nil
 }
@@ -1993,7 +1993,7 @@ func (p *MemoryProvider) dumpShares() ([]Share, error) {
 		return shares, errMemoryProviderClosed
 	}
 	for _, s := range p.dbHandle.shares {
-		shares = append(shares, s)
+		shares = append(shares, s.getACopy())
 	}
 	return shares, nil
 }
