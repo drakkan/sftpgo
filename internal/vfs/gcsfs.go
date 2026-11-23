@@ -18,6 +18,7 @@ package vfs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -96,6 +97,9 @@ func NewGCSFs(connectionID, localTempDir, mountPath string, config GCSFsConfig) 
 		if err != nil {
 			return fs, err
 		}
+		if err = checkGCSCredentialsType(fs.config.Credentials.GetPayload()); err != nil {
+			return fs, err
+		}
 		fs.svc, err = storage.NewClient(ctx,
 			storage.WithJSONReads(),
 			option.WithUserAgent(version.GetVersionHash()),
@@ -103,6 +107,19 @@ func NewGCSFs(connectionID, localTempDir, mountPath string, config GCSFsConfig) 
 		)
 	}
 	return fs, err
+}
+
+func checkGCSCredentialsType(payload string) error {
+	var creds struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal([]byte(payload), &creds); err != nil {
+		return fmt.Errorf("unable to parse GCS credentials: %w", err)
+	}
+	if creds.Type != string(option.ServiceAccount) {
+		return fmt.Errorf("unsupported GCS credentials type %q, only %q is supported", creds.Type, option.ServiceAccount)
+	}
+	return nil
 }
 
 // Name returns the name for the Fs implementation
