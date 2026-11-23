@@ -56,7 +56,8 @@ const (
 )
 
 var (
-	azureBlobDefaultPageSize = int32(5000)
+	errAzureEmptyListResponse = errors.New("unable to list blobs: empty response")
+	azureBlobDefaultPageSize  = int32(5000)
 )
 
 // AzureBlobFs is a Fs implementation for Azure Blob storage.
@@ -589,6 +590,9 @@ func (fs *AzureBlobFs) GetDirSize(dirname string) (int, int64, error) {
 			metric.AZListObjectsCompleted(err)
 			return numFiles, size, err
 		}
+		if resp.Segment == nil {
+			return numFiles, size, errAzureEmptyListResponse
+		}
 		for _, blobItem := range resp.Segment.BlobItems {
 			if blobItem.Properties != nil {
 				contentType := util.GetStringFromPointer(blobItem.Properties.ContentType)
@@ -656,6 +660,9 @@ func (fs *AzureBlobFs) Walk(root string, walkFn filepath.WalkFunc) error {
 		if err != nil {
 			metric.AZListObjectsCompleted(err)
 			return err
+		}
+		if resp.Segment == nil {
+			return errAzureEmptyListResponse
 		}
 		for _, blobItem := range resp.Segment.BlobItems {
 			name := util.GetStringFromPointer(blobItem.Name)
@@ -932,6 +939,9 @@ func (fs *AzureBlobFs) hasContents(name string) (bool, error) {
 			return result, err
 		}
 
+		if resp.Segment == nil {
+			return result, errAzureEmptyListResponse
+		}
 		result = len(resp.Segment.BlobItems) > 0
 	}
 
@@ -954,6 +964,9 @@ func (fs *AzureBlobFs) downloadPart(ctx context.Context, blockBlob *blockblob.Cl
 	})
 	if err != nil {
 		return err
+	}
+	if resp.Body == nil {
+		return errors.New("unable to download part: empty response body")
 	}
 	defer resp.Body.Close()
 
@@ -1252,6 +1265,10 @@ func (l *azureBlobDirLister) Next(limit int) ([]os.FileInfo, error) {
 	if err != nil {
 		metric.AZListObjectsCompleted(err)
 		return l.cache, err
+	}
+
+	if page.Segment == nil {
+		return l.cache, errAzureEmptyListResponse
 	}
 
 	for _, blobPrefix := range page.Segment.BlobPrefixes {

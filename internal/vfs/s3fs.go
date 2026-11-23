@@ -1227,6 +1227,9 @@ func (fs *S3Fs) doMultipartCopy(source, target, contentType string, fileSize int
 				SSECustomerAlgorithm:           util.NilIfEmpty(fs.sseCustomerAlgo),
 				SSECustomerKeyMD5:              util.NilIfEmpty(fs.sseCustomerKeyMD5),
 			})
+			if err == nil && partResp.CopyPartResult == nil {
+				err = errors.New("unable to get the copy part result")
+			}
 			if err != nil {
 				errOnce.Do(func() {
 					fsLog(fs, logger.LevelError, "unable to copy part number %d: %+v", partNum, err)
