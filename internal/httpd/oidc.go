@@ -382,6 +382,7 @@ type oidcToken struct {
 	Role                       any             `json:"role"`                 // oidc user role: SFTPGo user or admin
 	CustomFields               *map[string]any `json:"custom_fields,omitempty"`
 	Cookie                     string          `json:"cookie"`
+	IP                         string          `json:"ip,omitempty"` // client IP address the token was issued for
 	UsedAt                     int64           `json:"used_at"`
 	Signature                  string          `json:"signature,omitempty"` // signature of the SFTPGo account
 }
@@ -730,6 +731,13 @@ func (s *httpdServer) validateOIDCToken(w http.ResponseWriter, r *http.Request, 
 			return oidcToken{}, errInvalidToken
 		}
 	}
+	if ipAddr := util.GetIPFromRemoteAddress(r.RemoteAddr); tokenValidationMode&tokenValidationModeNoIPMatch == 0 &&
+		token.IP != ipAddr {
+		logger.Debug(logSender, "", "oidc token associated with cookie %q is not valid for IP address %q",
+			token.Cookie, ipAddr)
+		doRedirect()
+		return oidcToken{}, errInvalidToken
+	}
 	if token.isExpired() {
 		logger.Debug(logSender, "", "oidc token associated with cookie %q is expired", token.Cookie)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -978,6 +986,7 @@ func (s *httpdServer) handleOIDCRedirect(w http.ResponseWriter, r *http.Request)
 		IDToken:      rawIDToken,
 		Nonce:        idToken.Nonce,
 		Cookie:       util.GenerateOpaqueString(),
+		IP:           util.GetIPFromRemoteAddress(r.RemoteAddr),
 	}
 	token.ExpiresAt = getOIDCTokenExpiration(oauth2Token.Expiry)
 	if err := validateOIDCEmailVerified(claims, s.binding.OIDC.RequireVerifiedEmail); err != nil {

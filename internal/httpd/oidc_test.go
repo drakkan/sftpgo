@@ -2581,6 +2581,57 @@ func TestOIDCTokenExpiration(t *testing.T) {
 	assert.True(t, token.isExpired())
 }
 
+func TestOIDCTokenIP(t *testing.T) {
+	oidcMgr, ok := oidcMgr.(*memoryOIDCManager)
+	require.True(t, ok)
+	server := getTestOIDCServer()
+	err := server.binding.OIDC.initialize()
+	assert.NoError(t, err)
+	err = server.initializeRouter()
+	require.NoError(t, err)
+
+	validate := func(token oidcToken, remoteAddr string) (*httptest.ResponseRecorder, error) {
+		oidcMgr.addToken(token)
+		rr := httptest.NewRecorder()
+		r, err := http.NewRequest(http.MethodGet, webClientFilesPath, nil)
+		require.NoError(t, err)
+		r.RemoteAddr = remoteAddr
+		r.Header.Set("Cookie", fmt.Sprintf("%v=%v", oidcCookieKey, token.Cookie))
+		_, err = server.validateOIDCToken(rr, r, true)
+		return rr, err
+	}
+
+	token := oidcToken{
+		Cookie:      util.GenerateOpaqueString(),
+		AccessToken: xid.New().String(),
+		ExpiresAt:   util.GetTimeAsMsSinceEpoch(time.Now().Add(10 * time.Minute)),
+		Username:    "test_oidc_admin_ip",
+		Role:        adminRoleFieldValue,
+		IP:          "127.0.0.1",
+	}
+	_, err = validate(token, "127.0.0.1:1234")
+	assert.NoError(t, err)
+	// the token must be used from the IP address it was issued for
+	rr, err := validate(token, "127.0.0.2:1234")
+	assert.ErrorIs(t, err, errInvalidToken)
+	assert.Equal(t, http.StatusFound, rr.Code)
+	_, err = oidcMgr.getToken(token.Cookie)
+	assert.NoError(t, err)
+	// tokens issued without an IP address are not accepted
+	token.IP = ""
+	_, err = validate(token, "127.0.0.2:1234")
+	assert.ErrorIs(t, err, errInvalidToken)
+	// the IP check can be disabled
+	token.IP = "127.0.0.1"
+	tokenValidationMode = tokenValidationModeNoIPMatch
+	defer func() {
+		tokenValidationMode = tokenValidationModeDefault
+	}()
+	_, err = validate(token, "127.0.0.2:1234")
+	assert.NoError(t, err)
+	oidcMgr.removeToken(token.Cookie)
+}
+
 func TestOIDCTokenSignature(t *testing.T) {
 	oidcMgr, ok := oidcMgr.(*memoryOIDCManager)
 	require.True(t, ok)
