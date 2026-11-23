@@ -2625,6 +2625,10 @@ func executeAdminCheckAction(c *dataprovider.EventActionIDPAccountCheck, params 
 		if newAdmin.Password == "" {
 			newAdmin.Password = util.GenerateUniqueID()
 		}
+		newAdmin.Filters.RecoveryCodes = nil
+		newAdmin.Filters.TOTPConfig = dataprovider.AdminTOTPConfig{
+			Enabled: false,
+		}
 		err = dataprovider.AddAdmin(&newAdmin, dataprovider.ActionExecutorSystem, "", "")
 	}
 	return &newAdmin, err

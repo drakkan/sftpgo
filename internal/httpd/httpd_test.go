@@ -9759,6 +9759,48 @@ func TestLoaddataConvertActions(t *testing.T) {
 	assert.Len(t, actions, 0)
 }
 
+func TestLoaddataAdminTOTP(t *testing.T) {
+	configName, key, _, err := mfa.GenerateTOTPSecret(mfa.GetAvailableTOTPConfigNames()[0], altAdminUsername)
+	require.NoError(t, err)
+	admin := getTestAdmin()
+	admin.ID = 1
+	admin.Username = altAdminUsername
+	admin.Password = altAdminPassword
+	admin.Filters.TOTPConfig = dataprovider.AdminTOTPConfig{
+		Enabled:    true,
+		ConfigName: configName,
+		Secret:     kms.NewPlainSecret(key.Secret()),
+	}
+	admin.Filters.RecoveryCodes = []dataprovider.RecoveryCode{
+		{
+			Secret: kms.NewPlainSecret(util.GenerateUniqueID()),
+		},
+	}
+	backupData := dataprovider.BackupData{
+		Version: dataprovider.DumpVersion,
+		Admins:  []dataprovider.Admin{admin},
+	}
+	backupContent, err := json.Marshal(backupData)
+	require.NoError(t, err)
+	backupFilePath := filepath.Join(backupsPath, "backup_admin_totp.json")
+	err = os.WriteFile(backupFilePath, backupContent, os.ModePerm)
+	require.NoError(t, err)
+	// the admin does not exist, it is added keeping the second factor
+	_, _, err = httpdtest.Loaddata(backupFilePath, "", "", http.StatusOK)
+	assert.NoError(t, err)
+	restored, _, err := httpdtest.GetAdminByUsername(altAdminUsername, http.StatusOK)
+	assert.NoError(t, err)
+	assert.True(t, restored.Filters.TOTPConfig.Enabled)
+	assert.Len(t, restored.Filters.RecoveryCodes, 1)
+	_, err = getJWTAPITokenFromTestServer(altAdminUsername, altAdminPassword)
+	assert.Error(t, err)
+
+	_, err = httpdtest.RemoveAdmin(admin, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.Remove(backupFilePath)
+	assert.NoError(t, err)
+}
+
 func TestLoaddataMode(t *testing.T) {
 	err := dataprovider.UpdateConfigs(nil, "", "", "")
 	assert.NoError(t, err)

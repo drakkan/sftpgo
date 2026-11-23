@@ -2103,10 +2103,6 @@ func checkAdminCreated() (bool, error) {
 
 // AddAdmin adds a new SFTPGo admin
 func AddAdmin(admin *Admin, executor, ipAddress, role string) error {
-	admin.Filters.RecoveryCodes = nil
-	admin.Filters.TOTPConfig = AdminTOTPConfig{
-		Enabled: false,
-	}
 	admin.Username = config.convertName(admin.Username)
 	err := provider.addAdmin(admin)
 	if err == nil {
