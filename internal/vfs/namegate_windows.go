@@ -31,18 +31,48 @@ const finalPathNormalizedNoVolume = 0x4
 
 func checkRootRelativeName(root *os.Root, rel string) error {
 	components := strings.Split(rel, `\`)
-	for _, c := range components {
+	last := -1
+	for idx, c := range components {
 		if strings.HasSuffix(c, ".") || strings.HasSuffix(c, " ") {
 			return &invalidNameError{name: rel}
 		}
-	}
-	for idx, c := range components {
-		if !hasShortNameShape(c) {
-			continue
+		if hasShortNameShape(c) {
+			last = idx
 		}
-		if err := checkLongName(root, strings.Join(components[:idx+1], `\`), c); err != nil {
+	}
+	if last < 0 {
+		return nil
+	}
+	dir := root
+	defer func() {
+		if dir != root {
+			dir.Close()
+		}
+	}()
+	for idx, c := range components[:last+1] {
+		if hasShortNameShape(c) {
+			exists, err := checkLongName(dir, components[:idx+1])
+			if err != nil || !exists {
+				return err
+			}
+		}
+		if idx == last {
+			break
+		}
+		next, err := dir.OpenRoot(c)
+		if err != nil && !errors.Is(err, iofs.ErrNotExist) {
+			next, err = root.OpenRoot(strings.Join(components[:idx+1], `\`))
+		}
+		if err != nil {
+			if errors.Is(err, iofs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
+		if dir != root {
+			dir.Close()
+		}
+		dir = next
 	}
 	return nil
 }
@@ -64,21 +94,22 @@ func hasShortNameShape(name string) bool {
 	}
 }
 
-func checkLongName(root *os.Root, prefix, component string) error {
-	f, err := root.OpenFile(prefix, os.O_RDONLY|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+func checkLongName(dir *os.Root, prefix []string) (bool, error) {
+	component := prefix[len(prefix)-1]
+	f, err := dir.OpenFile(component, os.O_RDONLY|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		if errors.Is(err, iofs.ErrNotExist) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	defer f.Close()
 
 	longName, err := finalName(windows.Handle(f.Fd()))
 	if err != nil || !util.EqualFoldASCII(longName, component) {
-		return &iofs.PathError{Op: "resolve", Path: prefix, Err: iofs.ErrNotExist}
+		return false, &iofs.PathError{Op: "resolve", Path: strings.Join(prefix, `\`), Err: iofs.ErrNotExist}
 	}
-	return nil
+	return true, nil
 }
 
 func finalName(h windows.Handle) (string, error) {

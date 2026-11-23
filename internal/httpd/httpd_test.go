@@ -5730,6 +5730,14 @@ func TestAddUserInvalidFsConfig(t *testing.T) {
 	if assert.NoError(t, err) {
 		assert.Contains(t, string(resp), "invalid buffer_size")
 	}
+	u.FsConfig.SFTPConfig.BufferSize = 0
+	for i := range 11 {
+		u.FsConfig.SFTPConfig.Fingerprints = append(u.FsConfig.SFTPConfig.Fingerprints, fmt.Sprintf("fp%d", i))
+	}
+	_, resp, err = httpdtest.AddUser(u, http.StatusBadRequest)
+	if assert.NoError(t, err) {
+		assert.Contains(t, string(resp), "too many fingerprints")
+	}
 
 	u = getTestUser()
 	u.FsConfig.Provider = sdk.HTTPFilesystemProvider
@@ -18411,6 +18419,41 @@ func TestWebClientExistenceCheck(t *testing.T) {
 	err = json.Unmarshal(rr.Body.Bytes(), &fileList)
 	assert.NoError(t, err)
 	assert.Len(t, fileList, 2)
+
+	filesToCheck["files"] = []string{testFileName, testFileName, "missing"}
+	asJSON, err = json.Marshal(filesToCheck)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, webClientExistPath+"?path=%2F", bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setJWTCookieForReq(req, webToken)
+	setCSRFHeaderForReq(req, csrfToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	fileList = nil
+	err = json.Unmarshal(rr.Body.Bytes(), &fileList)
+	assert.NoError(t, err)
+	assert.Len(t, fileList, 1)
+	// local storage on Windows and macOS matches names ignoring the case of ASCII letters
+	filesToCheck["files"] = []string{strings.ToUpper(testFileName)}
+	asJSON, err = json.Marshal(filesToCheck)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, webClientExistPath+"?path=%2F", bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setJWTCookieForReq(req, webToken)
+	setCSRFHeaderForReq(req, csrfToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	fileList = nil
+	err = json.Unmarshal(rr.Body.Bytes(), &fileList)
+	assert.NoError(t, err)
+	if runtime.GOOS == osWindows || runtime.GOOS == "darwin" {
+		assert.Len(t, fileList, 1)
+	} else {
+		assert.Len(t, fileList, 0)
+	}
+	filesToCheck["files"] = []string{testFileName, testDirName}
+	asJSON, err = json.Marshal(filesToCheck)
+	assert.NoError(t, err)
 
 	req, err = http.NewRequest(http.MethodPost, webClientExistPath+"?path=%2F"+testDirName, bytes.NewBuffer(asJSON))
 	assert.NoError(t, err)

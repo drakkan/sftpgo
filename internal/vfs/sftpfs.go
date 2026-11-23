@@ -163,6 +163,8 @@ func (c *SFTPFsConfig) isSameResource(other SFTPFsConfig) bool {
 	return c.Endpoint == other.Endpoint
 }
 
+const maxSFTPFingerprints = 10
+
 // validate returns an error if the configuration is not valid
 func (c *SFTPFsConfig) validate() error {
 	c.setEmptyCredentialsIfNil()
@@ -181,6 +183,9 @@ func (c *SFTPFsConfig) validate() error {
 	}
 	if c.BufferSize < 0 || c.BufferSize > 16 {
 		return errors.New("invalid buffer_size, valid range is 0-16")
+	}
+	if len(c.Fingerprints) > maxSFTPFingerprints {
+		return fmt.Errorf("too many fingerprints, the maximum allowed is %d", maxSFTPFingerprints)
 	}
 	if !isEqualityCheckModeValid(c.EqualityCheckMode) {
 		return errors.New("invalid equality_check_mode")

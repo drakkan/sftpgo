@@ -192,6 +192,8 @@ func (s *Share) hashPassword() error {
 	return nil
 }
 
+const maxSharePaths = 1000
+
 func (s *Share) validatePaths() error {
 	var paths []string
 	for _, p := range s.Paths {
@@ -207,19 +209,21 @@ func (s *Share) validatePaths() error {
 		s.Paths[idx] = util.CleanPath(s.Paths[idx])
 	}
 	s.Paths = util.RemoveDuplicates(s.Paths, false)
+	if len(s.Paths) > maxSharePaths {
+		return util.NewValidationError(fmt.Sprintf("too many shared paths, the maximum allowed is %d", maxSharePaths))
+	}
 	if s.Scope >= ShareScopeWrite && len(s.Paths) != 1 {
 		return util.NewI18nError(util.NewValidationError("the write share scope requires exactly one path"), util.I18nErrorShareWriteScope)
 	}
-	// check nested paths
 	if len(s.Paths) > 1 {
-		for idx := range s.Paths {
-			for innerIdx := range s.Paths {
-				if idx == innerIdx {
-					continue
-				}
-				if s.Paths[idx] == "/" || s.Paths[innerIdx] == "/" || util.IsDirOverlapped(s.Paths[idx], s.Paths[innerIdx], true, "/") {
-					return util.NewI18nError(util.NewGenericError("shared paths cannot be nested"), util.I18nErrorShareNestedPaths)
-				}
+		keys := make([]string, 0, len(s.Paths))
+		for _, p := range s.Paths {
+			keys = append(keys, strings.TrimSuffix(p, "/")+"/")
+		}
+		slices.Sort(keys)
+		for idx := 1; idx < len(keys); idx++ {
+			if strings.HasPrefix(keys[idx], keys[idx-1]) {
+				return util.NewI18nError(util.NewValidationError("shared paths cannot be nested"), util.I18nErrorShareNestedPaths)
 			}
 		}
 	}

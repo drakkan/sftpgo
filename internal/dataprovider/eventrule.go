@@ -1332,7 +1332,7 @@ type ConditionPattern struct {
 // set, pattern and name are compared in lowercase ASCII.
 func MatchConditionPattern(pattern, name string, fold bool) (bool, error) {
 	if fold {
-		pattern, name = foldASCII(pattern), foldASCII(name)
+		pattern, name = util.FoldASCII(pattern), util.FoldASCII(name)
 	}
 	if strings.Contains(pattern, "**") {
 		return doublestar.Match(pattern, name)

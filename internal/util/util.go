@@ -221,6 +221,23 @@ func EqualFoldASCII(a, b string) bool {
 	return true
 }
 
+// FoldASCII returns s with the ASCII letters in lowercase, other characters
+// are unchanged.
+func FoldASCII(s string) string {
+	for i := range len(s) {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
 // IsNameValid validates that a name/username contains only safe characters.
 // Since names can be used within filesystem paths, only a restricted character
 // set is permitted. Unicode control (Cc), format (Cf) and line/paragraph

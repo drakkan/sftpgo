@@ -233,21 +233,6 @@ func joinPath(dir string, components []string) string {
 	return path.Join(append([]string{dir}, components...)...)
 }
 
-func foldASCII(s string) string {
-	for i := range len(s) {
-		if s[i] >= 'A' && s[i] <= 'Z' {
-			b := []byte(s)
-			for j := i; j < len(b); j++ {
-				if b[j] >= 'A' && b[j] <= 'Z' {
-					b[j] += 'a' - 'A'
-				}
-			}
-			return string(b)
-		}
-	}
-	return s
-}
-
 func matchPermissionKey(key, dir string, fold bool) (bool, error) {
 	if !fold || !strings.ContainsAny(key, `*?[\`) {
 		return path.Match(key, dir)
@@ -256,5 +241,5 @@ func matchPermissionKey(key, dir string, fold bool) (bool, error) {
 	if len(dir) < len(literal) || !util.EqualFoldASCII(literal, dir[:len(literal)]) {
 		return false, nil
 	}
-	return path.Match(foldASCII(key), foldASCII(dir))
+	return path.Match(util.FoldASCII(key), util.FoldASCII(dir))
 }

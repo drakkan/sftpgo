@@ -998,7 +998,7 @@ func isPermissionPathInside(key, virtualPath string, fold bool) bool {
 	if strings.ContainsAny(key, `[\`) {
 		literal := key[:strings.IndexAny(key, `*?[\`)]
 		if fold {
-			prefix, literal = foldASCII(prefix), foldASCII(literal)
+			prefix, literal = util.FoldASCII(prefix), util.FoldASCII(literal)
 		}
 		return strings.HasPrefix(prefix, literal) || strings.HasPrefix(literal, prefix)
 	}

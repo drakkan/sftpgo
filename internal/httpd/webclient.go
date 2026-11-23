@@ -2071,6 +2071,13 @@ type filesToCheck struct {
 	Files []string `json:"files"`
 }
 
+func getExistKey(name string, foldNames bool) string {
+	if !foldNames {
+		return name
+	}
+	return util.FoldASCII(name)
+}
+
 func doCheckExist(w http.ResponseWriter, r *http.Request, connection *Connection, name string) {
 	var filesList filesToCheck
 	err := render.DecodeJSON(r.Body, &filesList)
@@ -2083,6 +2090,12 @@ func doCheckExist(w http.ResponseWriter, r *http.Request, connection *Connection
 		return
 	}
 
+	foldNames := connection.User.FoldsNamesAt(name)
+	filesToFind := make(map[string]bool, len(filesList.Files))
+	for _, f := range filesList.Files {
+		filesToFind[getExistKey(f, foldNames)] = true
+	}
+
 	lister, err := connection.ListDir(name)
 	if err != nil {
 		sendAPIResponse(w, r, err, "Unable to get directory contents", getMappedStatusCode(err))
@@ -2093,7 +2106,7 @@ func doCheckExist(w http.ResponseWriter, r *http.Request, connection *Connection
 	found := 0
 	dataGetter := func(limit, _ int) ([]byte, int, error) {
 		contents, finished, err := nextRenderableEntries(lister, limit, func(info os.FileInfo) bool {
-			return slices.Contains(filesList.Files, info.Name())
+			return filesToFind[getExistKey(info.Name(), foldNames)]
 		})
 		if err != nil {
 			return nil, 0, err
@@ -2116,7 +2129,7 @@ func doCheckExist(w http.ResponseWriter, r *http.Request, connection *Connection
 		count := limit
 		// proving that a name is missing requires the whole listing, finding
 		// every checked one does not
-		if finished || found >= len(filesList.Files) {
+		if finished || found >= len(filesToFind) {
 			count = len(existing)
 		}
 		return data, count, err
