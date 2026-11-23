@@ -1270,44 +1270,46 @@ func checkConditionPatterns(name string, patterns []dataprovider.ConditionPatter
 	if len(patterns) == 0 {
 		return true
 	}
+	hasRegularPatterns := false
 	matches := false
 	for _, p := range patterns {
-		// assume, that multiple InverseMatches are set
 		if p.InverseMatch {
-			if checkConditionPattern(p, name, foldNames) {
-				matches = true
-			} else {
+			if !checkConditionPattern(p, name, foldNames) {
 				return false
 			}
-		} else if checkConditionPattern(p, name, foldNames) {
-			return true
+			continue
+		}
+		hasRegularPatterns = true
+		if !matches {
+			matches = checkConditionPattern(p, name, foldNames)
 		}
 	}
-	return matches
+	return matches || !hasRegularPatterns
 }
 
 func checkEventGroupConditionPatterns(groups []sdk.GroupMapping, patterns []dataprovider.ConditionPattern) bool {
 	if len(patterns) == 0 {
 		return true
 	}
+	hasRegularPatterns := false
 	matches := false
-	for _, group := range groups {
-		for _, p := range patterns {
-			// assume, that multiple InverseMatches are set
-			if p.InverseMatch {
-				if checkEventConditionPattern(p, group.Name) {
-					matches = true
-				} else {
+	for _, p := range patterns {
+		if p.InverseMatch {
+			for _, group := range groups {
+				if !checkEventConditionPattern(p, group.Name) {
 					return false
 				}
-			} else {
-				if checkEventConditionPattern(p, group.Name) {
-					return true
-				}
 			}
+			continue
+		}
+		hasRegularPatterns = true
+		if !matches {
+			matches = slices.ContainsFunc(groups, func(group sdk.GroupMapping) bool {
+				return checkEventConditionPattern(p, group.Name)
+			})
 		}
 	}
-	return matches
+	return matches || !hasRegularPatterns
 }
 
 func getHTTPRuleActionEndpoint(c *dataprovider.EventActionHTTPConfig, replacer *strings.Replacer) (string, error) {

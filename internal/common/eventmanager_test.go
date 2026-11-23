@@ -475,6 +475,74 @@ func TestGroupConditionPatterns(t *testing.T) {
 	}
 	assert.False(t, checkEventGroupConditionPatterns(groups, patterns))
 	assert.True(t, checkEventGroupConditionPatterns(groups, inversePatterns))
+	assert.False(t, checkEventGroupConditionPatterns(nil, patterns))
+	assert.True(t, checkEventGroupConditionPatterns(nil, inversePatterns))
+}
+
+func TestMixedConditionPatterns(t *testing.T) {
+	mixedPatterns := [][]dataprovider.ConditionPattern{
+		{
+			{
+				Pattern: "sales-*",
+			},
+			{
+				Pattern:      "sales-temp*",
+				InverseMatch: true,
+			},
+		},
+		{
+			{
+				Pattern:      "sales-temp*",
+				InverseMatch: true,
+			},
+			{
+				Pattern: "sales-*",
+			},
+		},
+	}
+	for _, patterns := range mixedPatterns {
+		assert.True(t, checkEventConditionPatterns("sales-anna", patterns))
+		assert.False(t, checkEventConditionPatterns("sales-temp1", patterns))
+		assert.False(t, checkEventConditionPatterns("mallory", patterns))
+
+		groups := []sdk.GroupMapping{
+			{
+				Name: "sales-eu",
+				Type: sdk.GroupTypePrimary,
+			},
+		}
+		assert.True(t, checkEventGroupConditionPatterns(groups, patterns))
+		groups = []sdk.GroupMapping{
+			{
+				Name: "dev",
+				Type: sdk.GroupTypePrimary,
+			},
+			{
+				Name: "sales-eu",
+				Type: sdk.GroupTypeSecondary,
+			},
+		}
+		assert.True(t, checkEventGroupConditionPatterns(groups, patterns))
+		groups = []sdk.GroupMapping{
+			{
+				Name: "sales-eu",
+				Type: sdk.GroupTypePrimary,
+			},
+			{
+				Name: "sales-temp",
+				Type: sdk.GroupTypeSecondary,
+			},
+		}
+		assert.False(t, checkEventGroupConditionPatterns(groups, patterns))
+		groups = []sdk.GroupMapping{
+			{
+				Name: "dev",
+				Type: sdk.GroupTypePrimary,
+			},
+		}
+		assert.False(t, checkEventGroupConditionPatterns(groups, patterns))
+		assert.False(t, checkEventGroupConditionPatterns(nil, patterns))
+	}
 }
 
 func TestEventManager(t *testing.T) {
