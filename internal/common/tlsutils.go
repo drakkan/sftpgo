@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -157,6 +158,24 @@ func (m *CertManager) IsRevoked(crt *x509.Certificate, caCrt *x509.Certificate) 
 	return false
 }
 
+// IsChainRevoked returns true if any certificate of the given verified chain,
+// starting from the leaf, is revoked by a CRL signed by its issuer
+func (m *CertManager) IsChainRevoked(chain []*x509.Certificate) bool {
+	if len(chain) < 2 {
+		var crt *x509.Certificate
+		if len(chain) == 1 {
+			crt = chain[0]
+		}
+		return m.IsRevoked(crt, crt)
+	}
+	for idx := 0; idx < len(chain)-1; idx++ {
+		if m.IsRevoked(chain[idx], chain[idx+1]) {
+			return true
+		}
+	}
+	return false
+}
+
 // LoadCRLs tries to load certificate revocation lists from the given paths
 func (m *CertManager) LoadCRLs() error {
 	if len(m.caRevocationLists) == 0 {
@@ -164,6 +183,7 @@ func (m *CertManager) LoadCRLs() error {
 	}
 
 	var crls []*x509.RevocationList
+	crlsInfo := make(map[string]fs.FileInfo)
 
 	for _, revocationList := range m.caRevocationLists {
 		if !util.IsFileInputValid(revocationList) {
@@ -172,25 +192,38 @@ func (m *CertManager) LoadCRLs() error {
 		if revocationList != "" && !filepath.IsAbs(revocationList) {
 			revocationList = filepath.Join(m.configDir, revocationList)
 		}
+		info, err := os.Stat(revocationList)
+		if err != nil {
+			logger.Error(m.logSender, "", "unable to stat revocation list %q", revocationList)
+			return err
+		}
+		crlsInfo[revocationList] = info
 		crlBytes, err := os.ReadFile(revocationList)
 		if err != nil {
 			logger.Error(m.logSender, "", "unable to read revocation list %q", revocationList)
 			return err
 		}
+		var crlsBytes [][]byte
 		if bytes.HasPrefix(crlBytes, pemCRLPrefix) {
-			block, _ := pem.Decode(crlBytes)
-			if block != nil && block.Type == pemCRLType {
-				crlBytes = block.Bytes
+			for block, rest := pem.Decode(crlBytes); block != nil; block, rest = pem.Decode(rest) {
+				if block.Type == pemCRLType {
+					crlsBytes = append(crlsBytes, block.Bytes)
+				}
 			}
 		}
-		crl, err := x509.ParseRevocationList(crlBytes)
-		if err != nil {
-			logger.Error(m.logSender, "", "unable to parse revocation list %q", revocationList)
-			return err
+		if len(crlsBytes) == 0 {
+			crlsBytes = append(crlsBytes, crlBytes)
+		}
+		for _, b := range crlsBytes {
+			crl, err := x509.ParseRevocationList(b)
+			if err != nil {
+				logger.Error(m.logSender, "", "unable to parse revocation list %q", revocationList)
+				return err
+			}
+			crls = append(crls, crl)
 		}
 
-		logger.Debug(m.logSender, "", "CRL %q successfully loaded", revocationList)
-		crls = append(crls, crl)
+		logger.Debug(m.logSender, "", "CRL %q successfully loaded, revocation lists: %d", revocationList, len(crlsBytes))
 		if !slices.Contains(m.monitorList, revocationList) {
 			m.monitorList = append(m.monitorList, revocationList)
 		}
@@ -200,6 +233,10 @@ func (m *CertManager) LoadCRLs() error {
 	defer m.Unlock()
 
 	m.crls = crls
+	if m.certsInfo == nil {
+		m.certsInfo = make(map[string]fs.FileInfo)
+	}
+	maps.Copy(m.certsInfo, crlsInfo)
 
 	return nil
 }

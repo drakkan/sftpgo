@@ -15,8 +15,14 @@
 package common
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -499,8 +505,19 @@ func TestCertificateMonitor(t *testing.T) {
 	err = certManager.LoadCRLs()
 	assert.NoError(t, err)
 	assert.Len(t, certManager.monitorList, 2)
+	require.Len(t, certManager.certsInfo, 2)
+	// a CRL changed before the first monitor run must be reloaded
+	certManager.RLock()
+	crl := certManager.crls[0]
+	certManager.RUnlock()
+	crlTime := time.Now().Add(time.Minute)
+	err = os.Chtimes(caCrlPath, crlTime, crlTime)
+	assert.NoError(t, err)
 	certManager.monitor()
 	require.Len(t, certManager.certsInfo, 2)
+	certManager.RLock()
+	assert.NotSame(t, crl, certManager.crls[0])
+	certManager.RUnlock()
 
 	err = os.Remove(certPath)
 	assert.NoError(t, err)
@@ -523,4 +540,118 @@ func TestCertificateMonitor(t *testing.T) {
 	assert.NoError(t, err)
 	err = os.Remove(keyPath)
 	assert.NoError(t, err)
+}
+
+type testCRLPKI struct {
+	root, intermediate, revokedIntermediate *x509.Certificate
+	leafValid, leafRevoked, leafMinted      *x509.Certificate
+	rootCRL, intermediateCRL                []byte
+}
+
+func newTestCRLPKI(t *testing.T) testCRLPKI {
+	t.Helper()
+	serial := int64(0)
+	newCert := func(cn string, isCA bool, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		serial++
+		tmpl := &x509.Certificate{
+			SerialNumber:          big.NewInt(serial),
+			Subject:               pkix.Name{CommonName: cn},
+			NotBefore:             time.Now().Add(-time.Hour),
+			NotAfter:              time.Now().Add(time.Hour),
+			IsCA:                  isCA,
+			BasicConstraintsValid: true,
+			KeyUsage:              x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		}
+		if isCA {
+			tmpl.KeyUsage |= x509.KeyUsageCertSign | x509.KeyUsageCRLSign
+		}
+		if parent == nil {
+			parent, parentKey = tmpl, key
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+		require.NoError(t, err)
+		crt, err := x509.ParseCertificate(der)
+		require.NoError(t, err)
+		return crt, key
+	}
+	newCRL := func(issuer *x509.Certificate, key *ecdsa.PrivateKey, revoked ...*x509.Certificate) []byte {
+		tmpl := &x509.RevocationList{
+			Number:     big.NewInt(1),
+			ThisUpdate: time.Now().Add(-time.Hour),
+			NextUpdate: time.Now().Add(time.Hour),
+		}
+		for _, crt := range revoked {
+			tmpl.RevokedCertificateEntries = append(tmpl.RevokedCertificateEntries, x509.RevocationListEntry{
+				SerialNumber:   crt.SerialNumber,
+				RevocationTime: time.Now(),
+			})
+		}
+		der, err := x509.CreateRevocationList(rand.Reader, tmpl, issuer, key)
+		require.NoError(t, err)
+		return pem.EncodeToMemory(&pem.Block{Type: pemCRLType, Bytes: der})
+	}
+	var pki testCRLPKI
+	var rootKey, intermediateKey, revokedIntermediateKey *ecdsa.PrivateKey
+	pki.root, rootKey = newCert("root", true, nil, nil)
+	pki.intermediate, intermediateKey = newCert("intermediate", true, pki.root, rootKey)
+	pki.revokedIntermediate, revokedIntermediateKey = newCert("revoked intermediate", true, pki.root, rootKey)
+	pki.leafValid, _ = newCert("valid", false, pki.intermediate, intermediateKey)
+	pki.leafRevoked, _ = newCert("revoked", false, pki.intermediate, intermediateKey)
+	pki.leafMinted, _ = newCert("minted", false, pki.revokedIntermediate, revokedIntermediateKey)
+	pki.rootCRL = newCRL(pki.root, rootKey, pki.revokedIntermediate)
+	pki.intermediateCRL = newCRL(pki.intermediate, intermediateKey, pki.leafRevoked)
+	return pki
+}
+
+func TestIsChainRevoked(t *testing.T) {
+	pki := newTestCRLPKI(t)
+	var crls []*x509.RevocationList
+	for _, data := range [][]byte{pki.rootCRL, pki.intermediateCRL} {
+		block, _ := pem.Decode(data)
+		require.NotNil(t, block)
+		crl, err := x509.ParseRevocationList(block.Bytes)
+		require.NoError(t, err)
+		crls = append(crls, crl)
+	}
+	m := &CertManager{
+		logSender: logSenderTest,
+		crls:      crls,
+	}
+	assert.False(t, m.IsChainRevoked([]*x509.Certificate{pki.leafValid, pki.intermediate, pki.root}))
+	assert.True(t, m.IsChainRevoked([]*x509.Certificate{pki.leafRevoked, pki.intermediate, pki.root}))
+	assert.True(t, m.IsChainRevoked([]*x509.Certificate{pki.leafMinted, pki.revokedIntermediate, pki.root}))
+	assert.False(t, m.IsChainRevoked([]*x509.Certificate{pki.intermediate, pki.root}))
+	assert.True(t, m.IsChainRevoked([]*x509.Certificate{pki.revokedIntermediate, pki.root}))
+	assert.False(t, m.IsChainRevoked([]*x509.Certificate{pki.root}))
+	assert.True(t, m.IsChainRevoked(nil))
+}
+
+func TestLoadCRLBundle(t *testing.T) {
+	pki := newTestCRLPKI(t)
+	crlPath := filepath.Join(t.TempDir(), "bundle.crl")
+	err := os.WriteFile(crlPath, append(append([]byte{}, pki.rootCRL...), pki.intermediateCRL...), 0600)
+	require.NoError(t, err)
+	m := &CertManager{
+		logSender:         logSenderTest,
+		caRevocationLists: []string{crlPath},
+	}
+	require.NoError(t, m.LoadCRLs())
+	assert.Len(t, m.crls, 2)
+	assert.True(t, m.IsChainRevoked([]*x509.Certificate{pki.leafRevoked, pki.intermediate, pki.root}))
+	assert.True(t, m.IsChainRevoked([]*x509.Certificate{pki.revokedIntermediate, pki.root}))
+	// other PEM blocks are ignored
+	err = os.WriteFile(crlPath, append(append([]byte{}, pki.rootCRL...),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pki.root.Raw})...), 0600)
+	require.NoError(t, err)
+	require.NoError(t, m.LoadCRLs())
+	assert.Len(t, m.crls, 1)
+	// a CRL that cannot be parsed
+	err = os.WriteFile(crlPath, append(append([]byte{}, pki.rootCRL...),
+		pem.EncodeToMemory(&pem.Block{Type: pemCRLType, Bytes: []byte("invalid")})...), 0600)
+	require.NoError(t, err)
+	assert.Error(t, m.LoadCRLs())
+	assert.Len(t, m.crls, 1)
 }
