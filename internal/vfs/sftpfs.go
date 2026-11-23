@@ -1004,10 +1004,13 @@ type sftpConnection struct {
 	sftpClient   *sftp.Client
 	mu           sync.RWMutex
 	isConnected  bool
+	sessionsMu   sync.RWMutex // guards sessions and lastActivity
 	sessions     map[string]bool
 	lastActivity time.Time
 	signer       ssh.Signer
 }
+
+var sftpConnectTimeout = 15 * time.Second
 
 func newSFTPConnection(config *SFTPFsConfig, sessionID string) *sftpConnection {
 	c := &sftpConnection{
@@ -1027,6 +1030,23 @@ func (c *sftpConnection) OpenConnection() error {
 	defer c.mu.Unlock()
 
 	return c.openConnNoLock()
+}
+
+func (c *sftpConnection) getSSHClient(clientConfig *ssh.ClientConfig) (*ssh.Client, net.Conn, error) {
+	conn, err := net.DialTimeout("tcp", c.config.Endpoint, clientConfig.Timeout)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sftpfs: unable to connect: %w", err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(clientConfig.Timeout)); err != nil {
+		conn.Close()
+		return nil, nil, fmt.Errorf("sftpfs: unable to set the connection deadline: %w", err)
+	}
+	clientConn, chans, reqs, err := ssh.NewClientConn(conn, c.config.Endpoint, clientConfig)
+	if err != nil {
+		// NewClientConn closes conn on handshake failure
+		return nil, nil, fmt.Errorf("sftpfs: unable to connect: %w", err)
+	}
+	return ssh.NewClient(clientConn, chans, reqs), conn, nil
 }
 
 func (c *sftpConnection) openConnNoLock() error {
@@ -1061,7 +1081,7 @@ func (c *sftpConnection) openConnNoLock() error {
 			logger.Log(logger.LevelWarn, c.logSender, "", "login without host key validation, please provide at least a fingerprint!")
 			return nil
 		},
-		Timeout:       15 * time.Second,
+		Timeout:       sftpConnectTimeout,
 		ClientVersion: fmt.Sprintf("SSH-2.0-%s", version.GetServerVersion("_", false)),
 	}
 	if c.signer != nil {
@@ -1076,14 +1096,27 @@ func (c *sftpConnection) openConnNoLock() error {
 	clientConfig.Ciphers = append(supportedAlgos.Ciphers, ssh.InsecureCipherAES128CBC)
 	clientConfig.KeyExchanges = append(supportedAlgos.KeyExchanges, insecureAlgos.KeyExchanges...)
 	clientConfig.MACs = append(supportedAlgos.MACs, insecureAlgos.MACs...)
-	sshClient, err := ssh.Dial("tcp", c.config.Endpoint, clientConfig)
+	sshClient, conn, err := c.getSSHClient(clientConfig)
 	if err != nil {
-		return fmt.Errorf("sftpfs: unable to connect: %w", err)
+		return err
+	}
+	deadline := time.Now().Add(clientConfig.Timeout)
+	if err := conn.SetDeadline(deadline); err != nil {
+		sshClient.Close()
+		return fmt.Errorf("sftpfs: unable to set the connection deadline: %w", err)
 	}
 	sftpClient, err := sftp.NewClient(sshClient, c.getClientOptions()...)
 	if err != nil {
 		sshClient.Close()
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("sftpfs: opening the sftp channel timed out after %s: %w", clientConfig.Timeout, err)
+		}
 		return fmt.Errorf("sftpfs: unable to create SFTP client: %w", err)
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		sftpClient.Close()
+		sshClient.Close()
+		return fmt.Errorf("sftpfs: unable to reset the connection deadline: %w", err)
 	}
 	c.sshClient = sshClient
 	c.sftpClient = sftpClient
@@ -1183,16 +1216,16 @@ func (c *sftpConnection) Close() error {
 }
 
 func (c *sftpConnection) AddSession(sessionID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.sessionsMu.Lock()
+	defer c.sessionsMu.Unlock()
 
 	c.sessions[sessionID] = true
 	logger.Debug(c.logSender, "", "added session %s, active sessions: %d", sessionID, len(c.sessions))
 }
 
 func (c *sftpConnection) RemoveSession(sessionID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.sessionsMu.Lock()
+	defer c.sessionsMu.Unlock()
 
 	delete(c.sessions, sessionID)
 	logger.Debug(c.logSender, "", "removed session %s, active sessions: %d", sessionID, len(c.sessions))
@@ -1202,15 +1235,15 @@ func (c *sftpConnection) RemoveSession(sessionID string) {
 }
 
 func (c *sftpConnection) ActiveSessions() int {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
 
 	return len(c.sessions)
 }
 
 func (c *sftpConnection) GetLastActivity() time.Time {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	c.sessionsMu.RLock()
+	defer c.sessionsMu.RUnlock()
 
 	if len(c.sessions) > 0 {
 		return time.Now().UTC()
