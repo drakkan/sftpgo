@@ -1197,6 +1197,9 @@ func CheckCachedUserCredentials(user *CachedUser, password, ip, loginMethod, pro
 	if err := user.User.CheckLoginConditions(); err != nil {
 		return user, nil, err
 	}
+	if loginMethod != LoginMethodTLSCertificate && user.User.MustChangePassword() {
+		return user, nil, errors.New("login not allowed, password change required")
+	}
 	if loginMethod == LoginMethodPassword && user.User.Filters.IsAnonymous {
 		return user, nil, nil
 	}

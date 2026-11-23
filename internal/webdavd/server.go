@@ -322,8 +322,10 @@ func (s *webDavServer) authenticate(r *http.Request, ip string) (dataprovider.Us
 				dataprovider.CacheWebDAVUser(cachedUser)
 				return cachedUser.User, false, cachedUser.LockSystem, loginMethod, nil
 			}
-			updateLoginMetrics(&cachedUser.User, ip, loginMethod, dataprovider.ErrInvalidCredentials, r)
-			return user, false, nil, loginMethod, dataprovider.ErrInvalidCredentials
+			if cu == nil {
+				updateLoginMetrics(&cachedUser.User, ip, loginMethod, dataprovider.ErrInvalidCredentials, r)
+				return user, false, nil, loginMethod, dataprovider.ErrInvalidCredentials
+			}
 		}
 	}
 	user, loginMethod, err = dataprovider.CheckCompositeCredentials(username, password, ip, loginMethod,

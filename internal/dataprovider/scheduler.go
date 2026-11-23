@@ -136,6 +136,7 @@ func checkUserCache() {
 			webDAVUsersCache.swap(&user, "")
 		}
 	}
+	webDAVUsersCache.removeMissing()
 	lastUserCacheUpdate.Store(checkTime)
 	providerLog(logger.LevelDebug, "end user cache check, new update time %v", util.GetTimeFromMsecSinceEpoch(lastUserCacheUpdate.Load()))
 }

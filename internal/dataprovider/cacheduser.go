@@ -91,6 +91,11 @@ func (cache *usersCache) swap(userRef *User, plainPassword string) {
 			delete(cache.users, user.Username)
 			return
 		}
+		if cachedUser.User.Filters.IsAnonymous != user.Filters.IsAnonymous {
+			providerLog(logger.LevelDebug, "anonymous setting changed for user %q, removing from cache", user.Username)
+			delete(cache.users, user.Username)
+			return
+		}
 		if plainPassword != "" {
 			cachedUser.Password = plainPassword
 		} else {
@@ -143,6 +148,41 @@ func (cache *usersCache) add(cachedUser *CachedUser) {
 
 	if cachedUser.User.Username != "" {
 		cache.users[cachedUser.User.Username] = *cachedUser
+	}
+}
+
+func (cache *usersCache) removeMissing() {
+	cache.RLock()
+	usernames := make([]string, 0, len(cache.users))
+	for username := range cache.users {
+		usernames = append(usernames, username)
+	}
+	cache.RUnlock()
+	if len(usernames) == 0 {
+		return
+	}
+	users, err := provider.getUsersAccountState(usernames)
+	if err != nil {
+		providerLog(logger.LevelError, "unable to check the users in the WebDAV cache: %v", err)
+		return
+	}
+	createdAt := make(map[string]int64, len(users))
+	for _, u := range users {
+		createdAt[u.Username] = u.CreatedAt
+	}
+
+	cache.Lock()
+	defer cache.Unlock()
+
+	for _, username := range usernames {
+		cachedUser, ok := cache.users[username]
+		if !ok {
+			continue
+		}
+		if val, exists := createdAt[username]; !exists || val != cachedUser.User.CreatedAt {
+			providerLog(logger.LevelDebug, "user %q no longer exists, removing from cache", username)
+			delete(cache.users, username)
+		}
 	}
 }
 

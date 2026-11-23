@@ -260,6 +260,7 @@ var (
 	hookCmdPath     string
 	extAuthPath     string
 	preLoginPath    string
+	checkPwdPath    string
 	postConnectPath string
 	preDownloadPath string
 	preUploadPath   string
@@ -398,6 +399,7 @@ func TestMain(m *testing.M) {
 
 	extAuthPath = filepath.Join(homeBasePath, "extauth.sh")
 	preLoginPath = filepath.Join(homeBasePath, "prelogin.sh")
+	checkPwdPath = filepath.Join(homeBasePath, "checkpwd.sh")
 	postConnectPath = filepath.Join(homeBasePath, "postconnect.sh")
 	preDownloadPath = filepath.Join(homeBasePath, "predownload.sh")
 	preUploadPath = filepath.Join(homeBasePath, "preupload.sh")
@@ -435,6 +437,7 @@ func TestMain(m *testing.M) {
 	os.Remove(logFilePath)
 	os.Remove(extAuthPath)
 	os.Remove(preLoginPath)
+	os.Remove(checkPwdPath)
 	os.Remove(postConnectPath)
 	os.Remove(preDownloadPath)
 	os.Remove(preUploadPath)
@@ -1638,6 +1641,58 @@ func TestExternalAuthAnonymousGroupInheritance(t *testing.T) {
 	err = dataprovider.Initialize(providerConf, configDir, true)
 	assert.NoError(t, err)
 	err = os.Remove(extAuthPath)
+	assert.NoError(t, err)
+}
+
+func TestCheckPwdHookCachedUser(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	err = os.WriteFile(checkPwdPath, getCheckPwdScriptsContents(1), os.ModePerm)
+	assert.NoError(t, err)
+	providerConf.CheckPasswordHook = checkPwdPath
+	providerConf.CheckPasswordScope = 4
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
+	assert.NoError(t, err)
+	client := getWebDavClient(user, false, nil)
+	assert.NoError(t, checkBasicFunc(client))
+	_, ok := dataprovider.GetCachedWebDAVUser(user.Username)
+	assert.True(t, ok)
+	// a password accepted by the hook replaces the cached one
+	otherUser := user
+	otherUser.Password = "another password"
+	otherClient := getWebDavClient(otherUser, false, nil)
+	assert.NoError(t, checkBasicFunc(otherClient))
+	cachedUser, ok := dataprovider.GetCachedWebDAVUser(user.Username)
+	if assert.True(t, ok) {
+		assert.Equal(t, otherUser.Password, cachedUser.Password)
+	}
+	// the hook now rejects any password: the cached one is still accepted,
+	// the other ones are checked again
+	err = os.WriteFile(checkPwdPath, getCheckPwdScriptsContents(0), os.ModePerm)
+	assert.NoError(t, err)
+	assert.NoError(t, checkBasicFunc(otherClient))
+	assert.Error(t, checkBasicFunc(client))
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = os.Remove(checkPwdPath)
 	assert.NoError(t, err)
 }
 
@@ -3645,6 +3700,12 @@ func TestNestedVirtualFolders(t *testing.T) {
 	assert.Eventually(t, func() bool { return len(common.Connections.GetStats("")) == 0 },
 		1*time.Second, 100*time.Millisecond)
 	assert.Equal(t, int32(0), common.Connections.GetTotalTransfers())
+}
+
+func getCheckPwdScriptsContents(status int) []byte {
+	content := []byte("#!/bin/sh\n\n")
+	content = append(content, fmt.Appendf(nil, "echo '{\"status\":%v}'\n", status)...)
+	return content
 }
 
 func checkBasicFunc(client *gowebdav.Client) error {
