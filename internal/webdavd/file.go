@@ -75,9 +75,7 @@ func newWebDavFile(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter,
 
 type webDavFileInfo struct {
 	os.FileInfo
-	Fs          vfs.Fs
 	virtualPath string
-	fsPath      string
 }
 
 // ContentType implements webdav.ContentTyper interface
@@ -86,23 +84,10 @@ func (fi *webDavFileInfo) ContentType(_ context.Context) (string, error) {
 	if ctype, ok := customMimeTypeMapping[extension]; ok {
 		return ctype, nil
 	}
-	if extension == "" || extension == ".dat" {
-		return "application/octet-stream", nil
-	}
-	contentType := mime.TypeByExtension(extension)
-	if contentType != "" {
+	if contentType := mime.TypeByExtension(extension); contentType != "" {
 		return contentType, nil
 	}
-	contentType = mimeTypeCache.getMimeFromCache(extension)
-	if contentType != "" {
-		return contentType, nil
-	}
-	contentType, err := fi.Fs.GetMimeType(fi.fsPath)
-	if contentType != "" {
-		mimeTypeCache.addMimeToCache(extension, contentType)
-		return contentType, err
-	}
-	return "", webdav.ErrNotImplemented
+	return "application/octet-stream", nil
 }
 
 // Readdir reads directory entries from the handle
@@ -121,9 +106,7 @@ func (f *webDavFile) ReadDir() (webdav.DirLister, error) {
 	}
 	return &webDavDirLister{
 		DirLister:      lister,
-		fs:             f.Fs,
 		virtualDirPath: f.GetVirtualPath(),
-		fsDirPath:      f.GetFsPath(),
 	}, nil
 }
 
@@ -141,9 +124,7 @@ func (f *webDavFile) Stat() (os.FileInfo, error) {
 	if f.GetType() == common.TransferUpload && errUpload == nil {
 		info := &webDavFileInfo{
 			FileInfo:    vfs.NewFileInfo(f.GetFsPath(), false, f.BytesReceived.Load(), time.Now(), false),
-			Fs:          f.Fs,
 			virtualPath: f.GetVirtualPath(),
-			fsPath:      f.GetFsPath(),
 		}
 		return info, nil
 	}
@@ -156,9 +137,7 @@ func (f *webDavFile) Stat() (os.FileInfo, error) {
 	}
 	fi := &webDavFileInfo{
 		FileInfo:    info,
-		Fs:          f.Fs,
 		virtualPath: f.GetVirtualPath(),
-		fsPath:      f.GetFsPath(),
 	}
 	return fi, nil
 }
@@ -180,9 +159,7 @@ func (f *webDavFile) statUploadedFile() (os.FileInfo, error) {
 	}
 	return &webDavFileInfo{
 		FileInfo:    info,
-		Fs:          f.Fs,
 		virtualPath: f.GetVirtualPath(),
-		fsPath:      f.GetFsPath(),
 	}, nil
 }
 
@@ -520,9 +497,7 @@ func (f *webDavFile) Patch(patches []webdav.Proppatch) ([]webdav.Propstat, error
 
 type webDavDirLister struct {
 	vfs.DirLister
-	fs             vfs.Fs
 	virtualDirPath string
-	fsDirPath      string
 }
 
 func (l *webDavDirLister) Next(limit int) ([]os.FileInfo, error) {
@@ -531,9 +506,7 @@ func (l *webDavDirLister) Next(limit int) ([]os.FileInfo, error) {
 		info := files[idx]
 		files[idx] = &webDavFileInfo{
 			FileInfo:    info,
-			Fs:          l.fs,
 			virtualPath: path.Join(l.virtualDirPath, info.Name()),
-			fsPath:      l.fs.Join(l.fsDirPath, info.Name()),
 		}
 	}
 	return files, err

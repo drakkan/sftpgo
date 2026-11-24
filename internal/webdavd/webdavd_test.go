@@ -560,7 +560,8 @@ func TestBasicHandling(t *testing.T) {
 		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
 		assert.NoError(t, err)
 		assert.Greater(t, user.FirstUpload, int64(0))
-		assert.Greater(t, user.FirstDownload, int64(0)) // webdav read the mime type
+		// the content type is detected from the extension, the file is not read
+		assert.Equal(t, int64(0), user.FirstDownload)
 		// overwrite an existing file
 		err = uploadFileWithRawClient(testFilePath, testFileName, user.Username, defaultPassword,
 			true, testFileSize, client)

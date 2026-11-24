@@ -188,7 +188,10 @@ func (c *Connection) Stat(_ context.Context, name string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fi, err
+	return &webDavFileInfo{
+		FileInfo:    fi,
+		virtualPath: name,
+	}, nil
 }
 
 // RemoveAll removes path and any children it contains.

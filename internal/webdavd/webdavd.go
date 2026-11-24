@@ -47,10 +47,11 @@ const (
 )
 
 var (
-	certMgr         atomic.Pointer[common.CertManager]
-	serviceStatus   ServiceStatus
-	serviceStatusMu sync.RWMutex
-	timeFormats     = []string{
+	certMgr               atomic.Pointer[common.CertManager]
+	serviceStatus         ServiceStatus
+	serviceStatusMu       sync.RWMutex
+	customMimeTypeMapping map[string]string
+	timeFormats           = []string{
 		http.TimeFormat,
 		"Mon, _2 Jan 2006 15:04:05 GMT",
 		time.RFC850,
@@ -337,19 +338,11 @@ func (c *Configuration) Initialize(configDir string) error {
 		return err
 	}
 	logger.Info(logSender, "", "initializing WebDAV server with config %+v", *c)
-	mimeTypeCache = mimeCache{
-		maxSize:   c.Cache.MimeTypes.MaxSize,
-		mimeTypes: make(map[string]string),
-	}
-	if !c.Cache.MimeTypes.Enabled {
-		mimeTypeCache.maxSize = 0
-	} else {
-		customMimeTypeMapping = make(map[string]string)
-		for _, m := range c.Cache.MimeTypes.CustomMappings {
-			if m.Mime != "" {
-				logger.Debug(logSender, "", "adding custom mime mapping for extension %q, mime type %q", m.Ext, m.Mime)
-				customMimeTypeMapping[m.Ext] = m.Mime
-			}
+	customMimeTypeMapping = make(map[string]string)
+	for _, m := range c.Cache.MimeTypes.CustomMappings {
+		if m.Mime != "" {
+			logger.Debug(logSender, "", "adding custom mime mapping for extension %q, mime type %q", m.Ext, m.Mime)
+			customMimeTypeMapping[m.Ext] = m.Mime
 		}
 	}
 

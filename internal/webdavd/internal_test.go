@@ -676,6 +676,34 @@ func TestCheckRequestMethodWithPrefix(t *testing.T) {
 	require.Equal(t, "1", req.Header.Get("Depth"))
 }
 
+func TestConnectionStatContentType(t *testing.T) {
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			HomeDir: t.TempDir(),
+		},
+	}
+	user.Permissions = make(map[string][]string)
+	user.Permissions["/"] = []string{dataprovider.PermAny}
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection("connID", common.ProtocolWebDAV, "", "", user),
+	}
+	for name, expected := range map[string]string{
+		"file.unknownext": "application/octet-stream",
+		"file":            "application/octet-stream",
+		"file.html":       "text/html; charset=utf-8",
+	} {
+		err := os.WriteFile(filepath.Join(user.HomeDir, name), []byte("<html></html>"), os.ModePerm)
+		require.NoError(t, err)
+		fi, err := connection.Stat(context.Background(), "/"+name)
+		require.NoError(t, err)
+		ctyper, ok := fi.(webdav.ContentTyper)
+		require.True(t, ok)
+		ctype, err := ctyper.ContentType(context.Background())
+		assert.NoError(t, err)
+		assert.Equal(t, expected, ctype, name)
+	}
+}
+
 func TestContentType(t *testing.T) {
 	user := dataprovider.User{
 		BaseUser: sdk.BaseUser{
@@ -701,7 +729,7 @@ func TestContentType(t *testing.T) {
 	if assert.NoError(t, err) {
 		ctype, err := fi.(*webDavFileInfo).ContentType(ctx)
 		assert.NoError(t, err)
-		assert.Equal(t, "application/custom-mime", ctype)
+		assert.Equal(t, "application/octet-stream", ctype)
 	}
 	_, err = davFile.Readdir(-1)
 	assert.ErrorIs(t, err, webdav.ErrNotImplemented)
@@ -718,7 +746,7 @@ func TestContentType(t *testing.T) {
 	if assert.NoError(t, err) {
 		ctype, err := fi.(*webDavFileInfo).ContentType(ctx)
 		assert.NoError(t, err)
-		assert.Equal(t, "text/plain; charset=utf-8", ctype)
+		assert.Equal(t, "application/octet-stream", ctype)
 	}
 	err = davFile.Close()
 	assert.NoError(t, err)
@@ -737,7 +765,6 @@ func TestContentType(t *testing.T) {
 	assert.NoError(t, err)
 
 	for range 2 {
-		// the second time the cache will be used
 		baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile+".custom",
 			common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
 		davFile = newWebDavFile(baseTransfer, nil, nil)
@@ -746,7 +773,7 @@ func TestContentType(t *testing.T) {
 		if assert.NoError(t, err) {
 			ctype, err := fi.(*webDavFileInfo).ContentType(ctx)
 			assert.NoError(t, err)
-			assert.Equal(t, "text/plain; charset=utf-8", ctype)
+			assert.Equal(t, "application/octet-stream", ctype)
 		}
 		err = davFile.Close()
 		assert.NoError(t, err)
@@ -774,16 +801,9 @@ func TestContentType(t *testing.T) {
 	fi, err = davFile.Stat()
 	if assert.NoError(t, err) {
 		ctype, err := fi.(*webDavFileInfo).ContentType(ctx)
-		assert.EqualError(t, err, webdav.ErrNotImplemented.Error(), "unexpected content type %q", ctype)
+		assert.NoError(t, err)
+		assert.Equal(t, "application/octet-stream", ctype)
 	}
-	cache := mimeCache{
-		maxSize:   10,
-		mimeTypes: map[string]string{},
-	}
-	cache.addMimeToCache("", "")
-	cache.RLock()
-	assert.Len(t, cache.mimeTypes, 0)
-	cache.RUnlock()
 
 	err = os.Remove(testFilePath)
 	assert.NoError(t, err)
@@ -1645,23 +1665,6 @@ func TestRecoverer(t *testing.T) {
 	rr := httptest.NewRecorder()
 	server.ServeHTTP(rr, nil)
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
-}
-
-func TestMimeCache(t *testing.T) {
-	cache := mimeCache{
-		maxSize:   0,
-		mimeTypes: make(map[string]string),
-	}
-	cache.addMimeToCache(".zip", "application/zip")
-	mtype := cache.getMimeFromCache(".zip")
-	assert.Equal(t, "", mtype)
-	cache.maxSize = 1
-	cache.addMimeToCache(".zip", "application/zip")
-	mtype = cache.getMimeFromCache(".zip")
-	assert.Equal(t, "application/zip", mtype)
-	cache.addMimeToCache(".jpg", "image/jpeg")
-	mtype = cache.getMimeFromCache(".jpg")
-	assert.Equal(t, "", mtype)
 }
 
 func TestVerifyTLSConnection(t *testing.T) {
