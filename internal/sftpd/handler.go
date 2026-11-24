@@ -550,6 +550,9 @@ func (c *Connection) Disconnect() error {
 		c.Log(logger.LevelWarn, "cannot disconnect a nil channel")
 		return nil
 	}
+	if c.BaseConnection != nil {
+		_ = c.BaseConnection.SignalTransfersAbort()
+	}
 	return c.channel.Close()
 }
 

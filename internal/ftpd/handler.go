@@ -81,6 +81,9 @@ func (c *Connection) GetRemoteAddress() string {
 
 // Disconnect disconnects the client
 func (c *Connection) Disconnect() error {
+	if c.BaseConnection != nil {
+		_ = c.BaseConnection.SignalTransfersAbort()
+	}
 	return c.clientContext.Close()
 }
 
