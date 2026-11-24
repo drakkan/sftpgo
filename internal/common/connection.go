@@ -1362,6 +1362,10 @@ func (c *BaseConnection) SetStat(virtualPath string, attributes *StatAttributes)
 	if ok, policy := c.User.IsFileAllowed(virtualPath); !ok {
 		return c.GetErrorForDeniedFile(policy)
 	}
+	if c.User.IsVirtualFolder(virtualPath) {
+		c.Log(logger.LevelDebug, "setstat ignored for virtual folder %q", virtualPath)
+		return nil
+	}
 	fs, fsPath, err := c.GetFsAndResolvedPath(virtualPath)
 	if err != nil {
 		return err
