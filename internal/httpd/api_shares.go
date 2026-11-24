@@ -330,7 +330,7 @@ func (s *httpdServer) downloadFromShare(w http.ResponseWriter, r *http.Request) 
 			files = []string{"/"}
 		}
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"share-%v.zip\"", share.Name))
-		renderCompressedFiles(w, connection, baseDir, files, &share)
+		renderCompressedFiles(w, connection, baseDir, files)
 		return
 	}
 	if status, err := downloadFile(w, r, connection, share.Paths[0], info, false, &share); err != nil {
@@ -386,9 +386,7 @@ func (s *httpdServer) uploadFileToShare(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if err := doUploadFile(w, r, connection, filePath); err != nil {
-		_ = dataprovider.UpdateShareLastUse(&share, -1)
-	}
+	_ = doUploadFile(w, r, connection, filePath)
 }
 
 func (s *httpdServer) uploadFilesToShare(w http.ResponseWriter, r *http.Request) {
@@ -445,8 +443,8 @@ func (s *httpdServer) uploadFilesToShare(w http.ResponseWriter, r *http.Request)
 
 	numUploads := 0
 	defer func() {
-		if numUploads != len(files) {
-			_ = dataprovider.UpdateShareLastUse(&share, numUploads-len(files))
+		if notAttempted := len(files) - numUploads - 1; notAttempted > 0 {
+			_ = dataprovider.UpdateShareLastUse(&share, -notAttempted)
 		}
 	}()
 	_ = connection.User.CheckFsRoot(connection.ID)

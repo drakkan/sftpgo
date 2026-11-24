@@ -471,9 +471,7 @@ func getZipPaths(files []string) []string {
 	return result
 }
 
-func renderCompressedFiles(w http.ResponseWriter, conn *Connection, baseDir string, files []string,
-	share *dataprovider.Share,
-) {
+func renderCompressedFiles(w http.ResponseWriter, conn *Connection, baseDir string, files []string) {
 	_ = conn.User.CheckFsRoot(conn.ID)
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Accept-Ranges", "none")
@@ -485,17 +483,11 @@ func renderCompressedFiles(w http.ResponseWriter, conn *Connection, baseDir stri
 	for _, p := range getZipPaths(files) {
 		fullPath := util.CleanPath(path.Join(baseDir, p))
 		if err := addZipEntry(wr, conn, fullPath, baseDir, nil, 0); err != nil {
-			if share != nil {
-				_ = dataprovider.UpdateShareLastUse(share, -1)
-			}
 			panic(http.ErrAbortHandler)
 		}
 	}
 	if err := wr.Close(); err != nil {
 		conn.Log(logger.LevelError, "unable to close zip file: %v", err)
-		if share != nil {
-			_ = dataprovider.UpdateShareLastUse(share, -1)
-		}
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -659,9 +651,6 @@ func downloadFile(w http.ResponseWriter, r *http.Request, connection *Connection
 		_, err = io.CopyN(w, reader, size)
 		if err != nil {
 			reader.TransferError(err)
-			if share != nil {
-				_ = dataprovider.UpdateShareLastUse(share, -1)
-			}
 			panic(http.ErrAbortHandler)
 		}
 	}

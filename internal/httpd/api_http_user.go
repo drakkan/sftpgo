@@ -467,7 +467,7 @@ func getUserFilesAsZipStream(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"",
 		getCompressedFileName(connection.GetUsername(), filesList)))
-	renderCompressedFiles(w, connection, baseDir, filesList, nil)
+	renderCompressedFiles(w, connection, baseDir, filesList)
 }
 
 func getUserProfile(w http.ResponseWriter, r *http.Request) {

@@ -16106,7 +16106,8 @@ func TestShareUsage(t *testing.T) {
 
 		share, err = dataprovider.ShareExists(objectID, user.Username)
 		assert.NoError(t, err)
-		assert.Equal(t, 6, share.UsedTokens)
+		// the failed multipart upload and the failed download use a token too
+		assert.Equal(t, 8, share.UsedTokens)
 
 		_, err = httpdtest.RemoveUser(user, http.StatusOK)
 		assert.NoError(t, err)
@@ -16365,6 +16366,10 @@ func TestShareUploadFilesPartialFailureRefund(t *testing.T) {
 	assert.NoError(t, err)
 	_, err = part2.Write([]byte("this write targets a directory and must fail"))
 	assert.NoError(t, err)
+	part3, err := writer.CreateFormFile("filenames", "after.txt")
+	assert.NoError(t, err)
+	_, err = part3.Write([]byte("never attempted"))
+	assert.NoError(t, err)
 	err = writer.Close()
 	assert.NoError(t, err)
 
@@ -16375,11 +16380,12 @@ func TestShareUploadFilesPartialFailureRefund(t *testing.T) {
 	rr = executeRequest(req)
 	assert.NotEqual(t, http.StatusCreated, rr.Code, "partial upload must not report success")
 
-	// reserved 2, exactly 1 file uploaded -> the deferred refund must give back
-	// exactly one token, leaving net usage at 1 (not 2, not 0).
+	// reserved 3: the uploaded file and the failed one are charged, the file
+	// after the failure was not attempted and is refunded
 	shareGet, err := dataprovider.ShareExists(objectID, user.Username)
 	assert.NoError(t, err)
-	assert.Equal(t, 1, shareGet.UsedTokens, "failed file must be refunded, succeeded file must be charged")
+	assert.Equal(t, 2, shareGet.UsedTokens)
+	assert.NoFileExists(t, filepath.Join(user.GetHomeDir(), "after.txt"))
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
@@ -16988,9 +16994,10 @@ func TestShareUploadSingle(t *testing.T) {
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusNotFound, rr)
 
+	// the failed uploads use a token too
 	share, err = dataprovider.ShareExists(objectID, user.Username)
 	assert.NoError(t, err)
-	assert.Equal(t, 2, share.UsedTokens)
+	assert.Equal(t, 4, share.UsedTokens)
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
@@ -17326,7 +17333,8 @@ func TestDownloadFromShareError(t *testing.T) {
 
 		share, err = dataprovider.ShareExists(objectID, user.Username)
 		assert.NoError(t, err)
-		assert.Equal(t, 0, share.UsedTokens)
+		// the download started before failing, the token is used
+		assert.Equal(t, 1, share.UsedTokens)
 
 		_, err = httpdtest.RemoveUser(user, http.StatusOK)
 		assert.NoError(t, err)

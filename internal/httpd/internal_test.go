@@ -3081,8 +3081,7 @@ func TestCompressorAbortHandler(t *testing.T) {
 		nil,
 		nil,
 	)
-	share := &dataprovider.Share{}
-	renderCompressedFiles(&failingWriter{}, connection, "", nil, share)
+	renderCompressedFiles(&failingWriter{}, connection, "", nil)
 }
 
 func TestStreamDataAbortHandler(t *testing.T) {
