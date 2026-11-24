@@ -2541,8 +2541,8 @@ func executePwdExpirationCheckForUser(user *dataprovider.User, config dataprovid
 			return nil
 		}
 	}
-	if user.Filters.PasswordExpiration == 0 {
-		eventManagerLog(logger.LevelDebug, "password expiration not set for user %q skipping check", user.Username)
+	if user.Filters.PasswordExpiration == 0 || user.HasExternalPasswordAuth() {
+		eventManagerLog(logger.LevelDebug, "password expiration not set or not applicable for user %q skipping check", user.Username)
 		return nil
 	}
 	days := user.PasswordExpiresIn()

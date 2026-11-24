@@ -576,6 +576,13 @@ func doChangeUserPassword(r *http.Request, currentPassword, newPassword, confirm
 	if err != nil || claims.Username == "" {
 		return util.NewI18nError(errInvalidTokenClaims, util.I18nErrorInvalidToken)
 	}
+	user, err := dataprovider.GetUserWithGroupSettings(claims.Username, "")
+	if err != nil {
+		return util.NewI18nError(err, util.I18nErrorGetUser)
+	}
+	if user.HasExternalPasswordAuth() {
+		return util.NewI18nError(util.NewMethodDisabledError("the password is managed externally"), util.I18nError403Message)
+	}
 	_, err = dataprovider.CheckUserAndPass(claims.Username, currentPassword, util.GetIPFromRemoteAddress(r.RemoteAddr),
 		getProtocolFromRequest(r))
 	if err != nil {

@@ -1020,7 +1020,7 @@ func handleResetPassword(r *http.Request, code, newPassword, confirmPassword str
 }
 
 func isUserAllowedToResetPassword(r *http.Request, user *dataprovider.User) bool {
-	if !user.CanResetPassword() {
+	if !user.CanResetPassword() || user.HasExternalPasswordAuth() {
 		return false
 	}
 	if slices.Contains(user.Filters.DeniedProtocols, common.ProtocolHTTP) {

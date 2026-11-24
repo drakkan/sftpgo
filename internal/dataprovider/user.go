@@ -1437,6 +1437,9 @@ func (u *User) PasswordExpiresIn() int {
 
 // MustChangePassword returns true if the user must change the password
 func (u *User) MustChangePassword() bool {
+	if u.HasExternalPasswordAuth() {
+		return false
+	}
 	if u.Filters.RequirePasswordChange {
 		return true
 	}
@@ -1630,6 +1633,27 @@ func (u *User) HasExternalAuth() bool {
 		return true
 	}
 	return plugin.Handler.HasAuthenticators()
+}
+
+// HasExternalPasswordAuth returns true if the password logins of this user are
+// verified by the external authentication hook or by a plugin
+func (u *User) HasExternalPasswordAuth() bool {
+	if u.Filters.Hooks.ExternalAuthDisabled {
+		return false
+	}
+	if plugin.Handler.HasAuthScope(plugin.AuthScopePassword) {
+		return true
+	}
+	return config.ExternalAuthHook != "" && (config.ExternalAuthScope == 0 || config.ExternalAuthScope&1 != 0)
+}
+
+// EffectiveWebClientPermissions returns the WebClient permissions for the token
+// claims: the password change is disabled if the password is verified externally
+func (u *User) EffectiveWebClientPermissions() []string {
+	if !u.HasExternalPasswordAuth() || slices.Contains(u.Filters.WebClient, sdk.WebClientPasswordChangeDisabled) {
+		return u.Filters.WebClient
+	}
+	return append(slices.Clone(u.Filters.WebClient), sdk.WebClientPasswordChangeDisabled)
 }
 
 // CountUnusedRecoveryCodes returns the number of unused recovery codes

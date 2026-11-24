@@ -584,7 +584,7 @@ func authenticateUserWithAPIKey(username, keyID string, tokenAuth *jwt.Signer, r
 	}
 	c := &jwt.Claims{
 		Username:    user.Username,
-		Permissions: user.Filters.WebClient,
+		Permissions: user.EffectiveWebClientPermissions(),
 		Role:        user.Role,
 		APIKeyID:    keyID,
 	}

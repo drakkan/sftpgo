@@ -616,7 +616,7 @@ func (t *oidcToken) refreshUser(r *http.Request) error {
 	if err := checkHTTPClientUser(&user, r, xid.New().String(), true, false); err != nil {
 		return err
 	}
-	t.Permissions = user.Filters.WebClient
+	t.Permissions = user.EffectiveWebClientPermissions()
 	t.TokenRole = user.Role
 	t.Signature = user.GetSignature()
 	t.MustSetTwoFactorAuth = user.MustSetSecondFactor()
@@ -692,7 +692,7 @@ func (t *oidcToken) getUser(r *http.Request) error {
 	}
 	updateLoginMetrics(user, dataprovider.LoginMethodIDP, ipAddr, nil, r)
 	dataprovider.UpdateLastLogin(user)
-	t.Permissions = user.Filters.WebClient
+	t.Permissions = user.EffectiveWebClientPermissions()
 	t.TokenRole = user.Role
 	t.Signature = user.GetSignature()
 	t.MustSetTwoFactorAuth = user.MustSetSecondFactor()

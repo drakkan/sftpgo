@@ -311,14 +311,26 @@ func (s *httpdServer) handleWebClientPasswordResetPost(w http.ResponseWriter, r 
 	}
 	newPassword := strings.TrimSpace(r.Form.Get("password"))
 	confirmPassword := strings.TrimSpace(r.Form.Get("confirm_password"))
-	_, user, err := handleResetPassword(r, strings.TrimSpace(r.Form.Get("code")),
+	_, resetUser, err := handleResetPassword(r, strings.TrimSpace(r.Form.Get("code")),
 		newPassword, confirmPassword, false)
 	if err != nil {
 		s.renderClientResetPwdPage(w, r, util.NewI18nError(err, util.I18nErrorChangePwdGeneric))
 		return
 	}
+	if err := common.Config.ExecutePostConnectHook(ipAddr, common.ProtocolHTTP); err != nil {
+		updateLoginMetrics(resetUser, dataprovider.LoginMethodPassword, ipAddr, err, r)
+		s.renderClientResetPwdPage(w, r, util.NewI18nError(err, util.I18nErrorLoginAfterReset))
+		return
+	}
+	user, err := dataprovider.CheckUserAndPass(resetUser.Username, newPassword, ipAddr, common.ProtocolHTTP)
+	if err != nil {
+		updateLoginMetrics(&user, dataprovider.LoginMethodPassword, ipAddr, err, r)
+		s.renderClientResetPwdPage(w, r,
+			util.NewI18nError(dataprovider.ErrInvalidCredentials, util.I18nErrorLoginAfterReset))
+		return
+	}
 	connectionID := fmt.Sprintf("%v_%v", getProtocolFromRequest(r), xid.New().String())
-	if err := checkHTTPClientUser(user, r, connectionID, true, false); err != nil {
+	if err := checkHTTPClientUser(&user, r, connectionID, true, false); err != nil {
 		s.renderClientResetPwdPage(w, r, util.NewI18nError(err, util.I18nErrorLoginAfterReset))
 		return
 	}
@@ -330,7 +342,7 @@ func (s *httpdServer) handleWebClientPasswordResetPost(w http.ResponseWriter, r 
 		s.renderClientResetPwdPage(w, r, util.NewI18nError(err, util.I18nErrorLoginAfterReset))
 		return
 	}
-	s.loginUser(w, r, user, connectionID, ipAddr, false, s.renderClientResetPwdPage)
+	s.loginUser(w, r, &user, connectionID, ipAddr, false, s.renderClientResetPwdPage)
 }
 
 func (s *httpdServer) handleWebClientTwoFactorRecoveryPost(w http.ResponseWriter, r *http.Request) {
@@ -755,7 +767,7 @@ func (s *httpdServer) loginUser(
 ) {
 	c := &jwt.Claims{
 		Username:                   user.Username,
-		Permissions:                user.Filters.WebClient,
+		Permissions:                user.EffectiveWebClientPermissions(),
 		Role:                       user.Role,
 		MustSetTwoFactorAuth:       user.MustSetSecondFactor(),
 		MustChangePassword:         user.MustChangePassword(),
@@ -928,7 +940,7 @@ func (s *httpdServer) getUserToken(w http.ResponseWriter, r *http.Request) {
 func (s *httpdServer) generateAndSendUserToken(w http.ResponseWriter, r *http.Request, ipAddr string, user dataprovider.User) {
 	c := &jwt.Claims{
 		Username:                   user.Username,
-		Permissions:                user.Filters.WebClient,
+		Permissions:                user.EffectiveWebClientPermissions(),
 		Role:                       user.Role,
 		MustSetTwoFactorAuth:       user.MustSetSecondFactor(),
 		MustChangePassword:         user.MustChangePassword(),
@@ -1057,7 +1069,7 @@ func (s *httpdServer) refreshClientToken(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	tokenClaims.Permissions = user.Filters.WebClient
+	tokenClaims.Permissions = user.EffectiveWebClientPermissions()
 	tokenClaims.Role = user.Role
 	logger.Debug(logSender, "", "cookie refreshed for user %q", user.Username)
 	_ = createAndSetCookie(w, r, tokenClaims, s.tokenAuth, tokenAudienceWebClient, util.GetIPFromRemoteAddress(r.RemoteAddr))
