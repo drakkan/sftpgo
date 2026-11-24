@@ -765,7 +765,7 @@ func (s *httpdServer) loginUser(
 
 	audience := tokenAudienceWebClient
 	if user.Filters.TOTPConfig.Enabled && slices.Contains(user.Filters.TOTPConfig.Protocols, common.ProtocolHTTP) &&
-		user.CanManageMFA() && !isSecondFactorAuth {
+		len(mfa.GetAvailableTOTPConfigs()) > 0 && !isSecondFactorAuth {
 		audience = tokenAudienceWebClientPartial
 	}
 
