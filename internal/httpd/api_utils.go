@@ -917,6 +917,7 @@ func handleForgotPassword(r *http.Request, username string, isAdmin bool) error 
 	if isAdmin {
 		admin, err = getActiveAdmin(username, util.GetIPFromRemoteAddress(r.RemoteAddr))
 		if err == nil {
+			username = admin.Username
 			if admin.Email != "" {
 				emails = []string{admin.Email}
 			}
@@ -925,11 +926,12 @@ func handleForgotPassword(r *http.Request, username string, isAdmin bool) error 
 		subject = fmt.Sprintf("Email Verification Code for admin %q", username)
 	} else {
 		user, err = getActiveUser(username, r)
-		subject = fmt.Sprintf("Email Verification Code for user %q", username)
 		if err == nil {
+			username = user.Username
 			emails = user.GetEmailAddresses()
 			canReset = isUserAllowedToResetPassword(r, &user)
 		}
+		subject = fmt.Sprintf("Email Verification Code for user %q", username)
 	}
 	if err != nil {
 		if errors.Is(err, util.ErrNotFound) {
