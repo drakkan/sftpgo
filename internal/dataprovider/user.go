@@ -1516,10 +1516,9 @@ func (u *User) IsLoginFromAddrAllowed(remoteAddr string) bool {
 		return true
 	}
 	remoteIP := net.ParseIP(util.GetIPFromRemoteAddress(remoteAddr))
-	// if remoteIP is invalid we allow login, this should never happen
 	if remoteIP == nil {
-		logger.Warn(logSender, "", "login allowed for invalid IP. remote address: %q", remoteAddr)
-		return true
+		logger.Warn(logSender, "", "login denied for invalid IP. remote address: %q", remoteAddr)
+		return false
 	}
 	for _, IPMask := range u.Filters.AllowedIP {
 		_, IPNet, err := net.ParseCIDR(IPMask)

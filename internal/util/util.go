@@ -417,14 +417,23 @@ func StringToBytes(s string) []byte {
 	return unsafe.Slice(unsafe.StringData(s), len(s))
 }
 
-// GetIPFromRemoteAddress returns the IP from the remote address.
+// GetIPFromRemoteAddress returns the IP from the remote address, without the
+// port and the IPv6 zone, if any.
 // If the given remote address cannot be parsed it will be returned unchanged
 func GetIPFromRemoteAddress(remoteAddress string) string {
-	ip, _, err := net.SplitHostPort(remoteAddress)
-	if err == nil {
-		return ip
+	ip := remoteAddress
+	if strings.HasPrefix(ip, "[") {
+		if idx := strings.Index(ip, "]:"); idx >= 0 {
+			ip = ip[1:idx]
+		} else if strings.HasSuffix(ip, "]") {
+			ip = ip[1 : len(ip)-1]
+		}
+	} else if idx := strings.IndexByte(ip, ':'); idx >= 0 && strings.IndexByte(ip[idx+1:], ':') < 0 {
+		ip = ip[:idx]
 	}
-	return remoteAddress
+	// IPv6 link-local addresses include the zone, for example "fe80::1%eth0"
+	ip, _, _ = strings.Cut(ip, "%")
+	return ip
 }
 
 // GetIPFromNetAddr returns the IP from the network address
@@ -432,11 +441,7 @@ func GetIPFromNetAddr(upstream net.Addr) (net.IP, error) {
 	if upstream == nil {
 		return nil, errors.New("invalid address")
 	}
-	upstreamString, _, err := net.SplitHostPort(upstream.String())
-	if err != nil {
-		return nil, err
-	}
-
+	upstreamString := GetIPFromRemoteAddress(upstream.String())
 	upstreamIP := net.ParseIP(upstreamString)
 	if upstreamIP == nil {
 		return nil, fmt.Errorf("invalid IP address: %q", upstreamString)

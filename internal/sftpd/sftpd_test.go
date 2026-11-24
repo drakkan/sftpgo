@@ -10468,7 +10468,20 @@ func TestUserFiltersIPMaskConditions(t *testing.T) {
 	user.Filters.AllowedIP = []string{"10.4.4.0/24"}
 	assert.False(t, user.IsLoginFromAddrAllowed("10.5.4.2"))
 	assert.True(t, user.IsLoginFromAddrAllowed("10.4.4.2"))
-	assert.True(t, user.IsLoginFromAddrAllowed("invalid"))
+	// with a filter login must be denied if the remoteIP is invalid
+	assert.False(t, user.IsLoginFromAddrAllowed("invalid"))
+	assert.False(t, user.IsLoginFromAddrAllowed("@"))
+	// IPv6 link-local addresses include the zone
+	user.Filters.AllowedIP = []string{"fe80::/10"}
+	user.Filters.DeniedIP = []string{}
+	assert.True(t, user.IsLoginFromAddrAllowed("[fe80::1%eth0]:34567"))
+	assert.True(t, user.IsLoginFromAddrAllowed("fe80::1%eth0"))
+	assert.False(t, user.IsLoginFromAddrAllowed("[2001:db8::1]:34567"))
+	user.Filters.AllowedIP = []string{}
+	user.Filters.DeniedIP = []string{"fe80::/10"}
+	assert.False(t, user.IsLoginFromAddrAllowed("[fe80::1%eth0]:34567"))
+	assert.False(t, user.IsLoginFromAddrAllowed("fe80::1%eth0"))
+	assert.True(t, user.IsLoginFromAddrAllowed("[2001:db8::1]:34567"))
 }
 
 func TestGetVirtualFolderForPath(t *testing.T) {

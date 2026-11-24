@@ -1509,6 +1509,37 @@ func TestProxyPolicy(t *testing.T) {
 	assert.Equal(t, proxyproto.REJECT, policy)
 }
 
+func TestGetIPFromRemoteAddress(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"192.168.1.10:54321", "192.168.1.10"},
+		{"192.168.1.10", "192.168.1.10"},
+		{"[2001:db8::1]:2022", "2001:db8::1"},
+		{"[2001:db8::1]", "2001:db8::1"},
+		{"2001:db8::1", "2001:db8::1"},
+		{"[fe80::1%eth0]:2022", "fe80::1"},
+		{"fe80::1%eth0", "fe80::1"},
+		{"[fe80::1%a]b]:2022", "fe80::1"},
+		{"[fe80::1%a]b]", "fe80::1"},
+		{"[::ffff:1.2.3.4]:80", "::ffff:1.2.3.4"},
+		{"@", "@"},
+		{"", ""},
+		{"[2001:db8::1", "[2001:db8::1"},
+		{"[2001:db8::1]x", "[2001:db8::1]x"},
+	} {
+		assert.Equal(t, tc.want, util.GetIPFromRemoteAddress(tc.in), tc.in)
+	}
+	ip, err := util.GetIPFromNetAddr(&net.TCPAddr{IP: net.ParseIP("fe80::1"), Port: 2022, Zone: "eth0"})
+	assert.NoError(t, err)
+	assert.True(t, ip.Equal(net.ParseIP("fe80::1")))
+	_, err = util.GetIPFromNetAddr(&net.UnixAddr{Name: "@", Net: "unix"})
+	assert.Error(t, err)
+	_, err = util.GetIPFromNetAddr(nil)
+	assert.Error(t, err)
+}
+
 func TestProxyProtocolVersion(t *testing.T) {
 	c := Configuration{
 		ProxyProtocol: 0,
