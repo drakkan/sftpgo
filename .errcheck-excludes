@@ -58,4 +58,5 @@ fmt.Println
 golang.org/x/sys/windows.CloseHandle
 
 # Close promoted from an embedded type: errcheck names the declaring type
+(*github.com/pkg/sftp.clientConn).Close
 (golang.org/x/crypto/ssh.Conn).Close
