@@ -584,7 +584,7 @@ func (u *User) GetPermissionsForPath(p string) []string {
 		// fallback permissions
 		permissions = perms
 	}
-	p, ok := u.keyPath(p)
+	p, ok := u.keyPath(p, permissionKeys)
 	if !ok {
 		return []string{}
 	}
@@ -597,15 +597,22 @@ func (u *User) GetPermissionsForPath(p string) []string {
 		if perms, ok := u.Permissions[dirsForPath[idx]]; ok {
 			return perms
 		}
-		// wildcard keys are matched in lowercase ASCII on Windows and macOS local storage
+		// wildcard keys are matched in lowercase ASCII on Windows and macOS local storage.
+		// If several match, the longest applies, then the first in string order
 		fold, foldChecked := false, false
-		for dir, perms := range u.Permissions {
+		matchedKey := ""
+		for dir := range u.Permissions {
 			if namesFoldPlatform && !foldChecked && strings.ContainsAny(dir, `*?[\`) {
 				fold, foldChecked = u.FoldsNamesAt(dirsForPath[idx]), true
 			}
 			if match, err := matchPermissionKey(dir, dirsForPath[idx], fold); err == nil && match {
-				return perms
+				if matchedKey == "" || len(dir) > len(matchedKey) || (len(dir) == len(matchedKey) && dir < matchedKey) {
+					matchedKey = dir
+				}
 			}
+		}
+		if matchedKey != "" {
+			return u.Permissions[matchedKey]
 		}
 	}
 	return permissions
@@ -974,7 +981,7 @@ func (u *User) HasVirtualFoldersInside(virtualPath string) bool {
 // HasRenameRestrictionsInside returns true if permissions that do not allow
 // renaming both files and directories are defined for the specified virtualPath
 func (u *User) HasRenameRestrictionsInside(virtualPath string) bool {
-	virtualPath, ok := u.keyPath(virtualPath)
+	virtualPath, ok := u.keyPath(virtualPath, permissionKeys)
 	if !ok {
 		return true
 	}
@@ -1174,7 +1181,7 @@ func (u *User) getPatternsFilterForPath(virtualPath string) sdk.PatternsFilter {
 	if len(u.Filters.FilePatterns) == 0 {
 		return sdk.PatternsFilter{}
 	}
-	keyPath, ok := u.keyPath(virtualPath)
+	keyPath, ok := u.keyPath(virtualPath, patternKeys)
 	if !ok {
 		return denyAllPatternsFilter(virtualPath)
 	}
@@ -1217,8 +1224,8 @@ func (u *User) FilePatternsScopeChanges(virtualSourcePath, virtualTargetPath str
 	if len(u.Filters.FilePatterns) == 0 {
 		return false
 	}
-	virtualSourcePath, okSource := u.keyPath(virtualSourcePath)
-	virtualTargetPath, okTarget := u.keyPath(virtualTargetPath)
+	virtualSourcePath, okSource := u.keyPath(virtualSourcePath, patternKeys)
+	virtualTargetPath, okTarget := u.keyPath(virtualTargetPath, patternKeys)
 	if !okSource || !okTarget {
 		return true
 	}
@@ -1273,7 +1280,7 @@ func (u *User) IsFileAllowed(virtualPath string) (bool, int) {
 	if len(u.Filters.FilePatterns) == 0 {
 		return true, sdk.DenyPolicyDefault
 	}
-	dirPath, ok := u.keyPath(path.Dir(virtualPath))
+	dirPath, ok := u.keyPath(path.Dir(virtualPath), patternKeys)
 	if !ok {
 		return false, sdk.DenyPolicyDefault
 	}

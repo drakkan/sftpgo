@@ -37,12 +37,21 @@ var (
 	lastKeyPathWarning  atomic.Int64
 )
 
-func (u *User) hasPathKeys() bool {
-	return len(u.Permissions) > 1 || len(u.Filters.FilePatterns) > 0
+type keySet int
+
+const (
+	permissionKeys keySet = 1 << iota
+	patternKeys
+)
+
+func (u *User) hasPathKeys(set keySet) bool {
+	return (set&permissionKeys != 0 && len(u.Permissions) > 1) ||
+		(set&patternKeys != 0 && len(u.Filters.FilePatterns) > 0)
 }
 
-func (u *User) keyComponentsBelow(dir string) []string {
+func (u *User) keyComponentsBelow(dir string, set keySet) []string {
 	var names []string
+	seen := make(map[string]bool)
 	add := func(key string) {
 		var rest string
 		switch {
@@ -54,15 +63,20 @@ func (u *User) keyComponentsBelow(dir string) []string {
 			return
 		}
 		name, _, _ := strings.Cut(rest, "/")
-		if name != "" && !slices.Contains(names, name) {
+		if name != "" && !seen[name] {
+			seen[name] = true
 			names = append(names, name)
 		}
 	}
-	for key := range u.Permissions {
-		add(key)
+	if set&permissionKeys != 0 {
+		for key := range u.Permissions {
+			add(key)
+		}
 	}
-	for idx := range u.Filters.FilePatterns {
-		add(u.Filters.FilePatterns[idx].Path)
+	if set&patternKeys != 0 {
+		for idx := range u.Filters.FilePatterns {
+			add(u.Filters.FilePatterns[idx].Path)
+		}
 	}
 	return names
 }
@@ -71,14 +85,14 @@ func isLocalStorage(provider sdk.FilesystemProvider) bool {
 	return provider == sdk.LocalFilesystemProvider || provider == sdk.CryptedFilesystemProvider
 }
 
-func (u *User) keyPath(virtualPath string) (string, bool) {
-	if !namesFoldPlatform || virtualPath == "" || virtualPath == "/" || !u.hasPathKeys() {
+func (u *User) keyPath(virtualPath string, set keySet) (string, bool) {
+	if !namesFoldPlatform || virtualPath == "" || virtualPath == "/" || !u.hasPathKeys(set) {
 		return virtualPath, true
 	}
 	components := strings.Split(virtualPath[1:], "/")
 	canonical, requested := "/", "/"
 	for i, c := range components {
-		keys := u.keyComponentsBelow(canonical)
+		keys := u.keyComponentsBelow(canonical, set)
 		if len(keys) == 0 {
 			return joinPath(canonical, components[i:]), true
 		}
@@ -131,14 +145,26 @@ func keyCandidates(keys []string, c string) (string, []string) {
 }
 
 func (u *User) RenameTargetUndecided(virtualPath string) bool {
-	if !namesFoldPlatform || virtualPath == "/" || !u.hasPathKeys() {
+	if !namesFoldPlatform || virtualPath == "/" {
 		return false
 	}
-	dir, ok := u.keyPath(path.Dir(virtualPath))
+	for _, set := range []keySet{permissionKeys, patternKeys} {
+		if u.renameTargetUndecided(virtualPath, set) {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *User) renameTargetUndecided(virtualPath string, set keySet) bool {
+	if !u.hasPathKeys(set) {
+		return false
+	}
+	dir, ok := u.keyPath(path.Dir(virtualPath), set)
 	if !ok {
 		return true
 	}
-	keys := u.keyComponentsBelow(dir)
+	keys := u.keyComponentsBelow(dir, set)
 	name := path.Base(virtualPath)
 	if len(keys) == 0 || slices.Contains(keys, name) {
 		return false
