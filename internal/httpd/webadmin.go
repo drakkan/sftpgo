@@ -1404,14 +1404,14 @@ func getFilePatternsFromPostField(r *http.Request) []sdk.PatternsFilter {
 
 	for idx := range patternPaths {
 		p := patternPaths[idx]
-		filters := strings.ReplaceAll(patterns[idx], " ", "")
+		filters := getSliceFromDelimitedValues(patterns[idx], ",")
 		patternType := patternTypes[idx]
 		patternPolicy := policies[idx]
-		if p != "" && filters != "" {
+		if p != "" && len(filters) > 0 {
 			if patternType == "allowed" {
-				allowedPatterns[p] = append(allowedPatterns[p], strings.Split(filters, ",")...)
+				allowedPatterns[p] = append(allowedPatterns[p], filters...)
 			} else {
-				deniedPatterns[p] = append(deniedPatterns[p], strings.Split(filters, ",")...)
+				deniedPatterns[p] = append(deniedPatterns[p], filters...)
 			}
 			if patternPolicy != "" && patternPolicy != "0" {
 				patternPolicies[p] = patternPolicy

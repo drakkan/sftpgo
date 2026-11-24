@@ -24100,7 +24100,7 @@ func TestWebUserAddMock(t *testing.T) {
 	form.Set("virtual_folders[1][vfolder_quota_files]", "2")
 	form.Set("virtual_folders[1][vfolder_quota_size]", "1024")
 	form.Set("directory_patterns[0][pattern_path]", "/dir2")
-	form.Set("directory_patterns[0][patterns]", "*.jpg,*.png")
+	form.Set("directory_patterns[0][patterns]", "*.jpg, *.png")
 	form.Set("directory_patterns[0][pattern_type]", "allowed")
 	form.Set("directory_patterns[0][pattern_policy]", "1")
 	form.Set("directory_patterns[1][pattern_path]", "/dir1")
@@ -24110,7 +24110,7 @@ func TestWebUserAddMock(t *testing.T) {
 	form.Set("directory_patterns[2][patterns]", "*.zip")
 	form.Set("directory_patterns[2][pattern_type]", "denied")
 	form.Set("directory_patterns[3][pattern_path]", "/dir3")
-	form.Set("directory_patterns[3][patterns]", "*.rar")
+	form.Set("directory_patterns[3][patterns]", " my file*.rar , ")
 	form.Set("directory_patterns[3][pattern_type]", "denied")
 	form.Set("directory_patterns[4][pattern_path]", "/dir2")
 	form.Set("directory_patterns[4][patterns]", "*.mkv")
@@ -24460,7 +24460,7 @@ func TestWebUserAddMock(t *testing.T) {
 		case "/dir3":
 			assert.Len(t, filter.DeniedPatterns, 1)
 			assert.Len(t, filter.AllowedPatterns, 0)
-			assert.True(t, slices.Contains(filter.DeniedPatterns, "*.rar"))
+			assert.True(t, slices.Contains(filter.DeniedPatterns, "my file*.rar"))
 			assert.Equal(t, sdk.DenyPolicyDefault, filter.DenyPolicy)
 		}
 	}
