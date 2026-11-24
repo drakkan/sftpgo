@@ -468,6 +468,23 @@ func TestConnections(t *testing.T) {
 	Connections.RUnlock()
 }
 
+func TestIdleTimeoutInitialization(t *testing.T) {
+	configCopy := Config
+	defer func() {
+		require.NoError(t, Initialize(configCopy, 0))
+	}()
+
+	for _, idleTimeout := range []int{0, -1} {
+		err := Initialize(Configuration{IdleTimeout: idleTimeout}, 0)
+		assert.NoError(t, err)
+		assert.Equal(t, defaultIdleTimeout, Config.IdleTimeout)
+		assert.Equal(t, time.Duration(defaultIdleTimeout)*time.Minute, Config.idleTimeoutAsDuration)
+	}
+	err := Initialize(Configuration{IdleTimeout: 1}, 0)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, Config.IdleTimeout)
+}
+
 func TestEventManagerCommandsInitialization(t *testing.T) {
 	configCopy := Config
 

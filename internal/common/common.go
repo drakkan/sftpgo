@@ -81,6 +81,7 @@ const (
 	OperationSSHCmd              = "ssh_cmd"
 	chtimesFormat                = "2006-01-02T15:04:05" // YYYY-MM-DDTHH:MM:SS
 	idleTimeoutCheckInterval     = 3 * time.Minute
+	defaultIdleTimeout           = 15
 	accountsCheckInterval        = 5 * time.Minute
 	periodicTimeoutCheckInterval = 1 * time.Minute
 )
@@ -197,6 +198,11 @@ func Initialize(c Configuration, isShared int) error {
 	if Config.SymlinkMode != 0 {
 		logger.Warn(logSender, "", "symlink_mode %d is ignored: creating symbolic links is not supported", Config.SymlinkMode)
 		logger.WarnToConsole("symlink_mode %d is ignored: creating symbolic links is not supported", Config.SymlinkMode)
+	}
+	if Config.IdleTimeout < 1 {
+		logger.Warn(logSender, "", "invalid idle_timeout %d, set to %d", Config.IdleTimeout, defaultIdleTimeout)
+		logger.WarnToConsole("invalid idle_timeout %d, set to %d", Config.IdleTimeout, defaultIdleTimeout)
+		Config.IdleTimeout = defaultIdleTimeout
 	}
 	Config.idleLoginTimeout = 2 * time.Minute
 	Config.idleTimeoutAsDuration = time.Duration(Config.IdleTimeout) * time.Minute
@@ -560,7 +566,7 @@ type MetadataConfig struct {
 // Configuration defines configuration parameters common to all supported protocols
 type Configuration struct {
 	// Maximum idle timeout as minutes. If a client is idle for a time that exceeds this setting it will be disconnected.
-	// 0 means disabled
+	// The minimum is 1
 	IdleTimeout int `json:"idle_timeout" mapstructure:"idle_timeout"`
 	// UploadMode 0 means standard, the files are uploaded directly to the requested path.
 	// 1 means atomic: the files are uploaded to a temporary path and renamed to the requested path
