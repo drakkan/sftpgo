@@ -81,6 +81,9 @@ concept**:
 - Generic best-practice or compliance-scanner checklist items (TLS version,
   cookie flags, version disclosure, directory listing) with no demonstrated
   code-level security impact.
+- Behavior that works as described in the
+  [documentation](https://docs.sftpgo.com/latest/) (Markdown sources in the
+  [docs repository](https://github.com/sftpgo/docs)).
 - Theoretical findings with no demonstrated, realistic impact.
 - Issues that depend only on access the reporter already legitimately has,
   without additional impact.
@@ -92,9 +95,9 @@ concept**:
   stored in those configurations: grant them only to fully trusted
   administrators. Hiding stored secrets from these administrators in the REST
   API and WebAdmin, and encrypting them at rest with a KMS master key, are
-  not boundaries against them. The limits on which accounts and settings an
-  administrator can view or change through the REST API and WebAdmin remain
-  in scope.
+  not boundaries against them. The limits that the documentation describes on
+  which accounts and settings an administrator can view or change through the
+  REST API and WebAdmin remain in scope.
 
 The distinction is the nature of the issue, not the volume of documentation or
 the presence of a screenshot: a flaw in SFTPGo's code is in scope even if a
@@ -104,7 +107,7 @@ hardening control is not in scope, even with a generic demonstration.
 Out-of-scope reports are still welcome as ordinary improvement suggestions —
 they are triaged as normal hardening work rather than security advisories. The
 available hardening controls, and how to configure them, are described in the
-documentation.
+[documentation](https://docs.sftpgo.com/latest/).
 
 ## Filesystem and Storage Trust Model
 
@@ -115,36 +118,22 @@ normalized and symbolic links are resolved so that a link pointing outside the
 root is rejected rather than followed. This is a userspace check layered on the
 storage, not an operating-system chroot.
 
-A **deterministic** failure of it — a request path or a persistent symbolic link
-that escapes the root and is not rejected — is a path-traversal flaw in SFTPGo
-and is in scope; please report it. The timing window inherent to any userspace
+A **deterministic** failure of it — a request path or a symbolic link that
+escapes the root and is not rejected — is a path-traversal flaw in SFTPGo and is
+in scope; please report it. The timing window inherent to any userspace
 resolve-then-operate model is, by contrast, a known limitation rather than a
-separate vulnerability: symbolic-link creation is disabled by default, so a
-client cannot introduce a link to exploit it, and the service account's own
-operating-system permissions remain the underlying boundary.
+separate vulnerability: clients cannot create symbolic links, and the service
+account's own operating-system permissions remain the underlying boundary.
 
-What SFTPGo cannot enforce is the layout of the storage beneath the user's root,
-which it assumes is trusted. Per-directory permissions and file pattern filters
-are operation controls evaluated against the **virtual path the client
-requests**, not re-evaluated against the physical location that path resolves
-to, and a redirection introduced underneath SFTPGo by the operating system or
-the operator is followed transparently. The following are therefore **out of
-scope** as security advisories:
-
-- **Aliases placed on the storage outside SFTPGo.** Symbolic links, hard links,
-  bind mounts, or Windows junctions created directly on the filesystem (or by
-  another tool) are followed by the operating system, and SFTPGo cannot always
-  detect them: a hard link is indistinguishable from an ordinary file, and a
-  bind mount or junction can redirect a path that is within the root to a
-  location outside it. This is out of scope **even when the redirect leads
-  outside the user's root**, because placing one requires access to the storage
-  beyond the SFTPGo boundary — which already grants the access in question.
-- **Permission laundering through a symbolic link.** Any link present on the
-  storage is followed under the requesting path's permissions, not the target's,
-  so a more restricted directory can be reached through a more permissive path.
-  Whether the link was placed externally on the storage (see above) or created
-  through SFTPGo by an authorized user, reaching a restricted directory this way
-  is an operator-owned or external-storage outcome, not a code flaw.
+The layout of the storage beneath the user's root is trusted. Links, bind
+mounts, junctions and hard links placed on the storage outside SFTPGo are
+followed by the operating system, and per-directory permissions and file
+pattern filters apply to the virtual path the client requests, not to the
+location it resolves to. These effects are described in the
+[local filesystem documentation](https://docs.sftpgo.com/latest/localfs/) and
+are out of scope as security advisories, even when a redirect leads outside the
+user's root: placing one requires access to the storage beyond the SFTPGo
+boundary.
 
 ## AI-Assisted and Automated Reports
 
