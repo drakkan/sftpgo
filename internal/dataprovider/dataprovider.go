@@ -1537,10 +1537,13 @@ func UpdateAPIKeyLastUse(apiKey *APIKey) error {
 // UpdateLastLogin updates the last login field for the given SFTPGo user
 func UpdateLastLogin(user *User) {
 	delay := lastLoginMinDelay
+	updatedAfterLastLogin := user.LastLogin <= user.UpdatedAt
 	if user.Filters.ExternalAuthCacheTime > 0 {
 		delay = time.Duration(user.Filters.ExternalAuthCacheTime) * time.Second
+		// the last login starts the external auth cache period, see skipExternalAuth
+		updatedAfterLastLogin = false
 	}
-	if user.LastLogin <= user.UpdatedAt || !isLastActivityRecent(user.LastLogin, delay) {
+	if updatedAfterLastLogin || !isLastActivityRecent(user.LastLogin, delay) {
 		err := provider.updateLastLogin(user.Username)
 		if err == nil {
 			webDAVUsersCache.updateLastLogin(user.Username)
