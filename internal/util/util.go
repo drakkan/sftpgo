@@ -292,7 +292,7 @@ func GetTimeAsMsSinceEpoch(t time.Time) int64 {
 
 // GetTimeFromMsecSinceEpoch return a time struct from a unix timestamp with millisecond precision
 func GetTimeFromMsecSinceEpoch(msec int64) time.Time {
-	return time.Unix(0, msec*1000000)
+	return time.UnixMilli(msec)
 }
 
 // GetDurationAsString returns a string representation for a time.Duration

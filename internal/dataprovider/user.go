@@ -431,7 +431,7 @@ func (u *User) CheckMaxShareExpiration(expiresAt time.Time) error {
 	maxAllowedExpiration := time.Now().Add(24 * time.Hour * time.Duration(u.Filters.MaxSharesExpiration+1))
 	maxAllowedExpiration = time.Date(maxAllowedExpiration.Year(), maxAllowedExpiration.Month(),
 		maxAllowedExpiration.Day(), 0, 0, 0, 0, maxAllowedExpiration.Location())
-	if util.GetTimeAsMsSinceEpoch(expiresAt) == 0 || expiresAt.After(maxAllowedExpiration) {
+	if util.GetTimeAsMsSinceEpoch(expiresAt) <= 0 || expiresAt.After(maxAllowedExpiration) {
 		return util.NewValidationError(fmt.Sprintf("the share must expire before %s", maxAllowedExpiration.Format(time.DateOnly)))
 	}
 	return nil

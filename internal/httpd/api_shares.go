@@ -558,6 +558,13 @@ func (s *httpdServer) checkPublicShare(w http.ResponseWriter, r *http.Request, v
 		renderError(err, "", getRespStatus(err))
 		return share, nil, err
 	}
+	if !slices.Contains(validScopes, dataprovider.ShareScopeRead) &&
+		slices.Contains(user.Filters.WebClient, sdk.WebClientWriteDisabled) {
+		err := util.NewI18nError(fmt.Errorf("the share owner is not allowed to write: %w", os.ErrPermission),
+			util.I18nError403Message)
+		renderError(err, "", http.StatusForbidden)
+		return share, nil, err
+	}
 	connID := xid.New().String()
 	baseConn := common.NewBaseConnection(connID, common.ProtocolHTTPShare, util.GetHTTPLocalAddress(r), r.RemoteAddr, user)
 	connection := newConnection(baseConn, w, r)
