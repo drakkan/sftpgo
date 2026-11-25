@@ -271,6 +271,9 @@ func NewHTTPFs(connectionID, localTempDir, mountPath string, config HTTPFsConfig
 	}
 	fs.client = &http.Client{
 		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 	return fs, nil
 }
