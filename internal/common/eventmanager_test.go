@@ -17,11 +17,15 @@ package common
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path"
@@ -31,6 +35,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/klauspost/compress/zip"
 	"github.com/rs/xid"
@@ -2415,6 +2420,151 @@ func TestMetadataReplacement(t *testing.T) {
 	data, err := io.ReadAll(reader)
 	require.NoError(t, err)
 	assert.Equal(t, `{"key":"value"} {\"key\":\"value\"}`, string(data))
+}
+
+func TestHTTPRuleActionBodyEscaping(t *testing.T) {
+	for cType, expected := range map[string]int{
+		"":                                    0,
+		"text/plain":                          0,
+		"application/json":                    1,
+		"Application/JSON; charset=utf-8":     1,
+		"text/json":                           1,
+		"application/vnd.api+json":            1,
+		"application/merge-patch+json ; a=b":  1,
+		"text/html; charset=utf-8":            2,
+		"application/x-www-form-urlencoded":   3,
+		"application/x-www-form-urlencoded; ": 3,
+		"application/xml":                     4,
+		"Text/XML; charset=utf-8":             4,
+		"application/soap+xml":                4,
+	} {
+		assert.Equal(t, expected, getBodyEscapeMode(cType), cType)
+	}
+	cr, lf, esc := string(rune(13)), string(rune(10)), string(rune(27))
+	params := &EventParams{
+		Name: "user",
+		// the object data is rendered without reloading the object for delete events
+		Event:       operationDelete,
+		VirtualPath: "/a</f><to>x&to=y z",
+		ObjectName:  `a</f><to>x&to=y z","b":"c'` + cr + lf + "d",
+		Metadata: map[string]string{
+			"k": "v=w&<x>",
+		},
+		Object: &dataprovider.Share{
+			Name:        "share",
+			Description: `d</d><x>&y=z","a":"b`,
+		},
+	}
+	replacer := strings.NewReplacer(params.getStringReplacements(true, 0)...)
+	getBody := func(cType, body string) string {
+		c := &dataprovider.EventActionHTTPConfig{
+			Method: http.MethodPost,
+			Headers: []dataprovider.KeyValue{
+				{
+					Key:   "content-type",
+					Value: cType,
+				},
+			},
+			Body: body,
+		}
+		reader, _, err := getHTTPRuleActionBody(c, replacer, nil, dataprovider.User{}, params, true)
+		require.NoError(t, err)
+		data, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		return string(data)
+	}
+	metadata, err := json.Marshal(params.Metadata)
+	require.NoError(t, err)
+	objectData, err := params.Object.RenderAsJSON(false)
+	require.NoError(t, err)
+	// URL encoded form
+	values, err := url.ParseQuery(getBody("application/x-www-form-urlencoded",
+		"to=a&f={{.ObjectName}}&p={{.EscapedVirtualPath}}&m={{.Metadata}}&s={{.MetadataString}}&o={{.ObjectData}}"))
+	require.NoError(t, err)
+	assert.Len(t, values, 6)
+	assert.Equal(t, []string{"a"}, values["to"])
+	assert.Equal(t, params.ObjectName, values.Get("f"))
+	assert.Equal(t, params.VirtualPath, values.Get("p"))
+	assert.Equal(t, string(metadata), values.Get("m"))
+	assert.Equal(t, util.JSONEscape(string(metadata)), values.Get("s"))
+	assert.Equal(t, string(objectData), values.Get("o"))
+	// XML
+	type xmlBody struct {
+		File     string `xml:"f"`
+		Attr     string `xml:"a,attr"`
+		Path     string `xml:"p"`
+		Metadata string `xml:"m"`
+		Object   string `xml:"o"`
+		Other    string `xml:"to"`
+	}
+	var xb xmlBody
+	err = xml.Unmarshal([]byte(getBody("text/xml",
+		`<b a="{{.ObjectName}}"><f>{{.ObjectName}}</f><p>{{.VirtualPath}}</p><m>{{.Metadata}}</m><o>{{.ObjectData}}</o></b>`)), &xb)
+	require.NoError(t, err)
+	assert.Equal(t, params.ObjectName, xb.File)
+	assert.Equal(t, params.ObjectName, xb.Attr)
+	assert.Equal(t, params.VirtualPath, xb.Path)
+	assert.Equal(t, string(metadata), xb.Metadata)
+	assert.Equal(t, string(objectData), xb.Object)
+	assert.Empty(t, xb.Other)
+	// characters not allowed in XML are replaced, the document stays valid
+	params.ObjectName = "x" + esc + string(rune(0)) + "y"
+	xmlReplacer := strings.NewReplacer(params.getStringReplacements(false, 4)...)
+	err = xml.Unmarshal([]byte(replaceWithReplacer("<b><f>{{.ObjectName}}</f></b>", xmlReplacer)), &xb)
+	require.NoError(t, err)
+	assert.Equal(t, "x"+string(utf8.RuneError)+string(utf8.RuneError)+"y", xb.File)
+	params.ObjectName = `a</f><to>x&to=y z","b":"c'` + cr + lf + "d"
+	// JSON
+	var jb map[string]any
+	err = json.Unmarshal([]byte(getBody("application/vnd.api+json",
+		`{"f":"{{.ObjectName}}","s":"{{.MetadataString}}","o":{{.ObjectData}}}`)), &jb)
+	require.NoError(t, err)
+	assert.Len(t, jb, 3)
+	assert.Equal(t, params.ObjectName, jb["f"])
+	assert.Equal(t, string(metadata), jb["s"])
+	assert.Equal(t, "share", jb["o"].(map[string]any)["name"])
+	// HTML
+	assert.Equal(t, "<p>"+html.EscapeString(params.ObjectName)+"</p>", getBody("text/html", "<p>{{.ObjectName}}</p>"))
+	// other content types receive the values as they are
+	assert.Equal(t, params.ObjectName, getBody("text/plain", "{{.ObjectName}}"))
+	// multipart parts follow the same rules
+	b := bytes.NewBuffer(nil)
+	m := multipart.NewWriter(b)
+	for _, part := range []struct {
+		cType string
+		body  string
+	}{
+		{"application/x-www-form-urlencoded", "f={{.ObjectName}}"},
+		{"application/cloudevents+json", `{"f":"{{.ObjectName}}"}`},
+		{"application/xml", "<f>{{.ObjectName}}</f>"},
+	} {
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Type", part.cType)
+		err = writeHTTPPart(m, dataprovider.HTTPPart{Name: "p", Body: part.body}, h, nil, replacer, params, true)
+		require.NoError(t, err)
+	}
+	require.NoError(t, m.Close())
+	mr := multipart.NewReader(b, m.Boundary())
+	readPart := func() []byte {
+		part, err := mr.NextPart()
+		require.NoError(t, err)
+		data, err := io.ReadAll(part)
+		require.NoError(t, err)
+		return data
+	}
+	values, err = url.ParseQuery(string(readPart()))
+	require.NoError(t, err)
+	assert.Len(t, values, 1)
+	assert.Equal(t, params.ObjectName, values.Get("f"))
+	jb = nil
+	err = json.Unmarshal(readPart(), &jb)
+	require.NoError(t, err)
+	assert.Len(t, jb, 1)
+	assert.Equal(t, params.ObjectName, jb["f"])
+	var partXML string
+	err = xml.Unmarshal(readPart(), &partXML)
+	require.NoError(t, err)
+	assert.Equal(t, params.ObjectName, partXML)
 }
 
 func TestObjectBaseNameReplacement(t *testing.T) {

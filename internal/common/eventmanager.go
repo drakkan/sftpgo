@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
@@ -795,8 +796,44 @@ func (*EventParams) getStringReplacement(val string, escapeMode int) string {
 		return util.JSONEscape(val)
 	case 2:
 		return html.EscapeString(val)
+	case 3:
+		return url.QueryEscape(val)
+	case 4:
+		var b strings.Builder
+		if err := xml.EscapeText(&b, util.StringToBytes(val)); err != nil {
+			return ""
+		}
+		return b.String()
 	default:
 		return val
+	}
+}
+
+func (p *EventParams) getJSONReplacements(data string, escapeMode int) (string, string) {
+	jsonData := p.getStringReplacement(data, 0)
+	jsonString := p.getStringReplacement(data, 1)
+	if escapeMode > 1 {
+		jsonData = p.getStringReplacement(jsonData, escapeMode)
+		jsonString = p.getStringReplacement(jsonString, escapeMode)
+	}
+	return jsonData, jsonString
+}
+
+func getBodyEscapeMode(contentType string) int {
+	mediaType, _, _ := strings.Cut(strings.ToLower(contentType), ";")
+	mediaType = strings.TrimSpace(mediaType)
+	switch {
+	case strings.Contains(mediaType, "application/json"), mediaType == "text/json",
+		strings.HasSuffix(mediaType, "+json"):
+		return 1
+	case mediaType == "text/html":
+		return 2
+	case mediaType == "application/x-www-form-urlencoded":
+		return 3
+	case mediaType == "application/xml", mediaType == "text/xml", strings.HasSuffix(mediaType, "+xml"):
+		return 4
+	default:
+		return 0
 	}
 }
 
@@ -821,12 +858,16 @@ func (p *EventParams) getStringReplacements(addObjectData bool, escapeMode int) 
 	hour := dateTimeString[11:13]
 	minute := dateTimeString[14:16]
 
+	escapedVirtualPath := url.QueryEscape(p.VirtualPath)
+	if escapeMode != 3 {
+		escapedVirtualPath = p.getStringReplacement(escapedVirtualPath, escapeMode)
+	}
 	replacements := []string{
 		"{{.Name}}", p.getStringReplacement(p.Name, escapeMode),
 		"{{.Event}}", p.Event,
 		"{{.Status}}", fmt.Sprintf("%d", p.Status),
 		"{{.VirtualPath}}", p.getStringReplacement(p.VirtualPath, escapeMode),
-		"{{.EscapedVirtualPath}}", p.getStringReplacement(url.QueryEscape(p.VirtualPath), escapeMode),
+		"{{.EscapedVirtualPath}}", escapedVirtualPath,
 		"{{.FsPath}}", p.getStringReplacement(p.FsPath, escapeMode),
 		"{{.VirtualTargetPath}}", p.getStringReplacement(p.VirtualTargetPath, escapeMode),
 		"{{.FsTargetPath}}", p.getStringReplacement(p.FsTargetPath, escapeMode),
@@ -867,9 +908,8 @@ func (p *EventParams) getStringReplacements(addObjectData bool, escapeMode int) 
 	if addObjectData {
 		data, err := p.Object.RenderAsJSON(p.Event != operationDelete)
 		if err == nil {
-			dataString := util.BytesToString(data)
-			replacements[len(replacements)-3] = p.getStringReplacement(dataString, 0)
-			replacements[len(replacements)-1] = p.getStringReplacement(dataString, 1)
+			replacements[len(replacements)-3], replacements[len(replacements)-1] =
+				p.getJSONReplacements(util.BytesToString(data), escapeMode)
 		}
 	}
 	if p.IDPCustomFields != nil {
@@ -882,9 +922,8 @@ func (p *EventParams) getStringReplacements(addObjectData bool, escapeMode int) 
 	if len(p.Metadata) > 0 {
 		data, err := json.Marshal(p.Metadata)
 		if err == nil {
-			dataString := util.BytesToString(data)
-			replacements[len(replacements)-3] = p.getStringReplacement(dataString, 0)
-			replacements[len(replacements)-1] = p.getStringReplacement(dataString, 1)
+			replacements[len(replacements)-3], replacements[len(replacements)-1] =
+				p.getJSONReplacements(util.BytesToString(data), escapeMode)
 		}
 	}
 	return replacements
@@ -1357,11 +1396,10 @@ func writeHTTPPart(m *multipart.Writer, part dataprovider.HTTPPart, h textproto.
 		return err
 	}
 	if part.Body != "" {
-		cType := h.Get("Content-Type")
-		if strings.Contains(strings.ToLower(cType), "application/json") {
-			replacements := params.getStringReplacements(addObjectData, 1)
-			jsonReplacer := strings.NewReplacer(replacements...)
-			_, err = partWriter.Write(util.StringToBytes(replaceWithReplacer(part.Body, jsonReplacer)))
+		if escapeMode := getBodyEscapeMode(h.Get("Content-Type")); escapeMode != 0 {
+			replacements := params.getStringReplacements(addObjectData, escapeMode)
+			bodyReplacer := strings.NewReplacer(replacements...)
+			_, err = partWriter.Write(util.StringToBytes(replaceWithReplacer(part.Body, bodyReplacer)))
 		} else {
 			_, err = partWriter.Write(util.StringToBytes(replaceWithReplacer(part.Body, replacer)))
 		}
@@ -1406,10 +1444,10 @@ func getHTTPRuleActionBody(c *dataprovider.EventActionHTTPConfig, replacer *stri
 			}
 			return bytes.NewBuffer(data), "", nil
 		}
-		if c.HasJSONBody() {
-			replacements := params.getStringReplacements(addObjectData, 1)
-			jsonReplacer := strings.NewReplacer(replacements...)
-			return bytes.NewBufferString(replaceWithReplacer(c.Body, jsonReplacer)), "", nil
+		if escapeMode := getBodyEscapeMode(c.GetContentType()); escapeMode != 0 {
+			replacements := params.getStringReplacements(addObjectData, escapeMode)
+			bodyReplacer := strings.NewReplacer(replacements...)
+			return bytes.NewBufferString(replaceWithReplacer(c.Body, bodyReplacer)), "", nil
 		}
 		return bytes.NewBufferString(replaceWithReplacer(c.Body, replacer)), "", nil
 	}

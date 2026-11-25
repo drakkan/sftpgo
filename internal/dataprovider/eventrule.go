@@ -305,14 +305,14 @@ type EventActionHTTPConfig struct {
 	Parts           []HTTPPart  `json:"parts,omitempty"`
 }
 
-// HasJSONBody returns true if the content type header indicates a JSON body
-func (c *EventActionHTTPConfig) HasJSONBody() bool {
+// GetContentType returns the value of the Content-Type header, if any
+func (c *EventActionHTTPConfig) GetContentType() string {
 	for _, h := range c.Headers {
 		if http.CanonicalHeaderKey(h.Key) == "Content-Type" {
-			return strings.Contains(strings.ToLower(h.Value), "application/json")
+			return h.Value
 		}
 	}
-	return false
+	return ""
 }
 
 func (c *EventActionHTTPConfig) isTimeoutNotValid() bool {
