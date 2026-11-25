@@ -2411,10 +2411,22 @@ func TestOIDCWithLoginFormsDisabled(t *testing.T) {
 	for k := range oidcMgr.tokens {
 		tokenCookie = k
 	}
+	rr = httptest.NewRecorder()
+	r, err = http.NewRequest(http.MethodGet, webAdminPath, nil)
+	assert.NoError(t, err)
+	r.Header.Set("Cookie", fmt.Sprintf("%v=%v", oidcCookieKey, tokenCookie))
+	server.router.ServeHTTP(rr, r)
+	assert.Equal(t, http.StatusOK, rr.Code)
+	csrfToken, err := getCSRFTokenFromBody(rr.Body)
+	require.NoError(t, err)
+	csrfClaims, err := jwt.VerifyToken(server.csrfTokenAuth, csrfToken)
+	require.NoError(t, err)
+	assert.NotEmpty(t, csrfClaims.Ref)
+	assert.NotEqual(t, tokenCookie, csrfClaims.Ref)
 	// we should be able to create admins without setting a password
 	adminUsername := "testAdmin"
 	form := make(url.Values)
-	form.Set(csrfFormToken, createCSRFToken(rr, r, server.csrfTokenAuth, tokenCookie, webBaseAdminPath))
+	form.Set(csrfFormToken, csrfToken)
 	form.Set("username", adminUsername)
 	form.Set("password", "")
 	form.Set("status", "1")

@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -792,7 +793,8 @@ func (s *httpdServer) oidcTokenAuthenticator(audience tokenAudience) func(next h
 				Role:                 token.TokenRole,
 				HideUserPageSections: token.HideUserPageSections,
 			}
-			claims.ID = token.Cookie
+			cookieHash := sha256.Sum256([]byte(token.Cookie))
+			claims.ID = hex.EncodeToString(cookieHash[:])
 			if audience == tokenAudienceWebClient {
 				claims.MustSetTwoFactorAuth = token.MustSetTwoFactorAuth
 				claims.MustChangePassword = token.MustChangePassword
