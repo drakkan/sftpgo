@@ -256,20 +256,17 @@ func (u *User) checkRootPath(connectionID string) error {
 	return nil
 }
 
+func (u *User) getLastLoginDelay() time.Duration {
+	return max(lastLoginMinDelay, time.Duration(u.Filters.ExternalAuthCacheTime)*time.Second)
+}
+
 // CheckFsRoot check the root directory for the main fs and the virtual folders.
 // It returns an error if the main filesystem cannot be created
 func (u *User) CheckFsRoot(connectionID string) error {
 	if u.Filters.DisableFsChecks {
 		return nil
 	}
-	delay := lastLoginMinDelay
-	if u.Filters.ExternalAuthCacheTime > 0 {
-		cacheTime := time.Duration(u.Filters.ExternalAuthCacheTime) * time.Second
-		if cacheTime > delay {
-			delay = cacheTime
-		}
-	}
-	if isLastActivityRecent(u.LastLogin, delay) {
+	if isLastActivityRecent(u.LastLogin, u.getLastLoginDelay()) {
 		if u.LastLogin > u.UpdatedAt {
 			if config.IsShared == 1 {
 				u.checkLocalHomeDir(connectionID)

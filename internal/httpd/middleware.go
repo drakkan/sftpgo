@@ -556,7 +556,7 @@ func authenticateUserWithAPIKey(username, keyID string, tokenAuth *jwt.Signer, r
 	if err := common.Config.ExecutePostConnectHook(ipAddr, protocol); err != nil {
 		return err
 	}
-	user, err := dataprovider.GetUserWithGroupSettings(username, "")
+	user, err := dataprovider.GetUserAfterAPIKeyAuth(username, ipAddr, protocol)
 	if err != nil {
 		updateLoginMetrics(&dataprovider.User{BaseUser: sdk.BaseUser{Username: username}},
 			dataprovider.LoginMethodPassword, ipAddr, err, r)

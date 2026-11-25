@@ -1471,6 +1471,22 @@ func GetUserAfterIDPAuth(username, ip, protocol string, oidcTokenFields *map[str
 	return user, err
 }
 
+// GetUserAfterAPIKeyAuth returns the SFTPGo user with the specified username
+// after a successful API key authentication. The pre-login hook, if defined, is
+// executed if the last login is not recent
+func GetUserAfterAPIKeyAuth(username, ip, protocol string) (User, error) {
+	user, err := GetUserWithGroupSettings(username, "")
+	if err != nil || config.PreLoginHook == "" || isLastActivityRecent(user.LastLogin, user.getLastLoginDelay()) {
+		return user, err
+	}
+	user, err = executePreLoginHook(user.Username, LoginMethodPassword, ip, protocol, nil)
+	if err != nil {
+		return user, err
+	}
+	err = user.LoadAndApplyGroupSettings()
+	return user, err
+}
+
 // GetDefenderHosts returns hosts that are banned or for which some violations have been detected
 func GetDefenderHosts(from int64, limit int) ([]DefenderEntry, error) {
 	return provider.getDefenderHosts(from, limit)

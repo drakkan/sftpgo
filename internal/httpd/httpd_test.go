@@ -14564,6 +14564,75 @@ func TestDefender(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestPreLoginHookAPIKeyAuth(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	preLoginPath := filepath.Join(homeBasePath, "prelogin.sh")
+	err := os.WriteFile(preLoginPath, getExitCodeScriptContent(0), os.ModePerm)
+	assert.NoError(t, err)
+	providerConf := dataprovider.GetProviderConfig()
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	newProviderConf := providerConf
+	newProviderConf.PreLoginHook = preLoginPath
+	err = dataprovider.Initialize(newProviderConf, configDir, true)
+	assert.NoError(t, err)
+
+	u := getTestUser()
+	u.Filters.AllowAPIKeyAuth = true
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	apiKey, _, err := httpdtest.AddAPIKey(dataprovider.APIKey{
+		Name:  "name",
+		Scope: dataprovider.APIKeyScopeUser,
+		User:  user.Username,
+	}, http.StatusCreated)
+	assert.NoError(t, err)
+
+	// the hook denies the login and the user has never logged in
+	err = os.WriteFile(preLoginPath, getExitCodeScriptContent(1), os.ModePerm)
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodGet, userDirsPath, nil)
+	assert.NoError(t, err)
+	setAPIKeyForReq(req, apiKey.Key, "")
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusUnauthorized, rr)
+
+	err = os.WriteFile(preLoginPath, getExitCodeScriptContent(0), os.ModePerm)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodGet, userDirsPath, nil)
+	assert.NoError(t, err)
+	setAPIKeyForReq(req, apiKey.Key, "")
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Greater(t, user.LastLogin, int64(0))
+	// the last login is recent, the hook is not executed for API keys
+	err = os.WriteFile(preLoginPath, getExitCodeScriptContent(1), os.ModePerm)
+	assert.NoError(t, err)
+	_, err = getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.Error(t, err)
+	req, err = http.NewRequest(http.MethodGet, userDirsPath, nil)
+	assert.NoError(t, err)
+	setAPIKeyForReq(req, apiKey.Key, "")
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = os.Remove(preLoginPath)
+	assert.NoError(t, err)
+}
+
 func TestPostConnectHook(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")
