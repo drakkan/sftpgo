@@ -1252,7 +1252,27 @@ func (s *httpdServer) redirectToWebPath(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// The StripSlashes causes infinite redirects at the root path if used with http.FileServer.
+// stripSlashes is like middleware.StripSlashes but it removes the trailing slash
+// from the escaped path if chi routes on it, see getURLParam
+func stripSlashes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rctx := chi.RouteContext(r.Context()); rctx != nil {
+			path := rctx.RoutePath
+			if path == "" {
+				path = r.URL.RawPath
+				if path == "" {
+					path = r.URL.Path
+				}
+			}
+			if len(path) > 1 && path[len(path)-1] == '/' {
+				rctx.RoutePath = path[:len(path)-1]
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// The stripSlashes causes infinite redirects at the root path if used with http.FileServer.
 // We also don't strip paths with more than one trailing slash, see #1434
 func (s *httpdServer) mustStripSlash(r *http.Request) bool {
 	urlPath := getURLPath(r)
@@ -1326,7 +1346,7 @@ func (s *httpdServer) initializeRouter() error {
 	}
 	s.router.Use(middleware.Maybe(s.checkConnection, s.mustCheckPath))
 	s.router.Use(middleware.GetHead)
-	s.router.Use(middleware.Maybe(middleware.StripSlashes, s.mustStripSlash))
+	s.router.Use(middleware.Maybe(stripSlashes, s.mustStripSlash))
 
 	s.router.NotFound(s.notFoundHandler)
 

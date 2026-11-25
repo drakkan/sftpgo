@@ -2306,15 +2306,88 @@ func TestCookieExpiration(t *testing.T) {
 }
 
 func TestGetURLParam(t *testing.T) {
-	req, _ := http.NewRequest(http.MethodGet, adminPwdPath, nil)
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("val", "testuser%C3%A0")
-	rctx.URLParams.Add("inval", "testuser%C3%AO%GG")
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-	escaped := getURLParam(req, "val")
-	assert.Equal(t, "testuserà", escaped)
-	escaped = getURLParam(req, "inval")
-	assert.Equal(t, "testuser%C3%AO%GG", escaped)
+	// RawPath is set
+	t.Run("With RawPath set", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodGet, "/dummy", nil)
+		// Set RawPath to check "if r.URL.RawPath != """
+		req.URL.RawPath = "/dummy"
+
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("val", "testuser%C3%A0")
+		rctx.URLParams.Add("inval", "testuser%C3%AO%GG")
+
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+		val := getURLParam(req, "val")
+		assert.Equal(t, "testuserà", val)
+		// Fallback
+		inval := getURLParam(req, "inval")
+		assert.Equal(t, "testuser%C3%AO%GG", inval)
+	})
+
+	// RawPath is unset.
+	t.Run("With RawPath empty", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodGet, "/dummy", nil)
+		req.URL.RawPath = ""
+
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("val", "testuserà")
+
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+		val := getURLParam(req, "val")
+		assert.Equal(t, "testuserà", val)
+	})
+}
+
+func TestStripSlashesRouting(t *testing.T) {
+	router := chi.NewRouter()
+	router.Use(middleware.GetHead)
+	router.Use(stripSlashes)
+	handler := func(key string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Param", url.QueryEscape(getURLParam(r, key)))
+		}
+	}
+	router.Get("/users/{username}", handler("username"))
+	router.Get("/shares/{id}/files/*", handler("*"))
+	router.Route("/sub", func(r chi.Router) {
+		r.Get("/items/{id}", handler("id"))
+	})
+
+	for _, tc := range []struct {
+		path     string
+		expected string
+	}{
+		{"/users/alice", "alice"},
+		{"/users/alice/", "alice"},
+		{"/users/alic%2565", "alic%65"},
+		{"/users/alic%2565/", "alic%65"},
+		{"/users/%61lic%2565", "alic%65"},
+		{"/users/%61lic%2565/", "alic%65"},
+		{"/users/%25%34%31/", "%41"},
+		{"/users/a%2Fb", "a/b"},
+		{"/users/a%2Fb/", "a/b"},
+		{"/users/a%2F", "a/"},
+		{"/users/a%3Ab/", "a:b"},
+		{"/users/a%20b%C3%A0/", "a bà"},
+		{"/users/a+b/", "a+b"},
+		{"/shares/abc/files/dir/alic%2565", "dir/alic%65"},
+		{"/shares/abc/files/%64ir/alic%2565/", "dir/alic%65"},
+		{"/sub/items/alic%2565/", "alic%65"},
+		{"/sub/items/%61lic%2565/", "alic%65"},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			req, err := http.NewRequest(method, tc.path, nil)
+			require.NoError(t, err)
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			assert.Equal(t, http.StatusOK, rr.Code, "%s %s", method, tc.path)
+			val, err := url.QueryUnescape(rr.Header().Get("X-Param"))
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expected, val, "%s %s", method, tc.path)
+		}
+	}
 }
 
 func TestChangePwdValidationErrors(t *testing.T) {

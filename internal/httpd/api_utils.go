@@ -147,6 +147,12 @@ func getMappedStatusCode(err error) int {
 
 func getURLParam(r *http.Request, key string) string {
 	v := chi.URLParam(r, key)
+	// Only apply unescaping if chi built the param map using the raw path.
+	// Corresponds to the logic at
+	// https://github.com/go-chi/chi/blob/v5.2.3/mux.go#L447-L456
+	if r.URL.RawPath == "" {
+		return v
+	}
 	unescaped, err := url.PathUnescape(v)
 	if err != nil {
 		return v
