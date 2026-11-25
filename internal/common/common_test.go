@@ -2074,6 +2074,46 @@ func TestVfsSameResourceEqualityCheckMode(t *testing.T) {
 	}
 }
 
+func TestVfsSameResourceHTTPFsAPIKey(t *testing.T) {
+	newHTTPFs := func(apiKey string, mode int) vfs.Filesystem {
+		fs := vfs.Filesystem{
+			Provider: sdk.HTTPFilesystemProvider,
+			HTTPConfig: vfs.HTTPFsConfig{
+				BaseHTTPFsConfig: sdk.BaseHTTPFsConfig{
+					Endpoint:          "http://127.0.0.1/httpfs",
+					EqualityCheckMode: mode,
+				},
+				APIKey: kms.NewPlainSecret(apiKey),
+			},
+		}
+		err := fs.Validate("data")
+		require.NoError(t, err)
+		require.True(t, fs.HTTPConfig.APIKey.IsEncrypted())
+		return fs
+	}
+	// the same API key encrypted twice is the same resource
+	fs := newHTTPFs("key1", 0)
+	assert.True(t, fs.IsSameResource(newHTTPFs("key1", 0)))
+	// different API keys identify different accounts
+	assert.False(t, fs.IsSameResource(newHTTPFs("key2", 0)))
+	assert.False(t, fs.IsSameResource(newHTTPFs("key2", 1)))
+	// unless the relaxed equality check is set on both sides
+	fs = newHTTPFs("key1", 1)
+	assert.True(t, fs.IsSameResource(newHTTPFs("key2", 1)))
+	// a decrypted API key can be compared with an encrypted one
+	fs = newHTTPFs("key1", 0)
+	err := fs.HTTPConfig.APIKey.TryDecrypt()
+	require.NoError(t, err)
+	assert.True(t, fs.IsSameResource(newHTTPFs("key1", 0)))
+	assert.False(t, fs.IsSameResource(newHTTPFs("key2", 0)))
+	// a missing API key is not the same as a set one
+	other := newHTTPFs("key1", 0)
+	other.HTTPConfig.APIKey = nil
+	assert.False(t, fs.IsSameResource(other))
+	fs.HTTPConfig.APIKey = nil
+	assert.True(t, fs.IsSameResource(other))
+}
+
 func TestUpdateTransferTimestamps(t *testing.T) {
 	username := "user_test_timestamps"
 	user := &dataprovider.User{

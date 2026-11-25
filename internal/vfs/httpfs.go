@@ -109,12 +109,27 @@ func (c *HTTPFsConfig) isEqual(other HTTPFsConfig) bool {
 }
 
 func (c *HTTPFsConfig) isSameResource(other HTTPFsConfig) bool {
-	if c.EqualityCheckMode != 1 || other.EqualityCheckMode != 1 {
-		if c.Username != other.Username {
-			return false
-		}
+	if c.Endpoint != other.Endpoint {
+		return false
 	}
-	return c.Endpoint == other.Endpoint
+	if c.EqualityCheckMode == 1 && other.EqualityCheckMode == 1 {
+		return true
+	}
+	return c.Username == other.Username && hasSameAPIKey(*c, other)
+}
+
+func hasSameAPIKey(c, other HTTPFsConfig) bool {
+	c.setEmptyCredentialsIfNil()
+	other.setEmptyCredentialsIfNil()
+	apiKey := c.APIKey.Clone()
+	otherAPIKey := other.APIKey.Clone()
+	if err := apiKey.TryDecrypt(); err != nil {
+		return false
+	}
+	if err := otherAPIKey.TryDecrypt(); err != nil {
+		return false
+	}
+	return apiKey.GetPayload() == otherAPIKey.GetPayload()
 }
 
 // validate returns an error if the configuration is not valid

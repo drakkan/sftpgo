@@ -5722,7 +5722,7 @@ components:
             - 1
           description: |
              Defines how to check if this config points to the same server as another config. If different configs point to the same server the renaming between the fs configs is allowed:
-              * `0` username and endpoint must match. This is the default
+              * `0` username, API key and endpoint must match. This is the default
               * `1` only the endpoint must match
     FilesystemConfig:
       type: object
