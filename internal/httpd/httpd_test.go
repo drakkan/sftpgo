@@ -29313,6 +29313,104 @@ func TestUserResetPasswordLoginHook(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestResetCodeBoundToEmails(t *testing.T) {
+	smtpCfg := smtp.Config{
+		Host:          "127.0.0.1",
+		Port:          3525,
+		From:          "notification@example.com",
+		TemplatesPath: "templates",
+	}
+	err := smtpCfg.Initialize(configDir, true)
+	require.NoError(t, err)
+
+	requestCode := func(basePath, username string) string {
+		lastResetCode.reset()
+		req, err := http.NewRequest(http.MethodPost, path.Join(basePath, username, "/forgot-password"), nil)
+		assert.NoError(t, err)
+		rr := executeRequest(req)
+		checkResponseCode(t, http.StatusOK, rr)
+		code := lastResetCode.wait()
+		assert.GreaterOrEqual(t, len(code), 20)
+		return code
+	}
+	resetPassword := func(basePath, username, code string) *httptest.ResponseRecorder {
+		asJSON, err := json.Marshal(map[string]string{
+			"code":     code,
+			"password": defaultPassword,
+		})
+		assert.NoError(t, err)
+		req, err := http.NewRequest(http.MethodPost, path.Join(basePath, username, "/reset-password"),
+			bytes.NewBuffer(asJSON))
+		assert.NoError(t, err)
+		return executeRequest(req)
+	}
+
+	u := getTestUser()
+	u.Email = "user1@test.com"
+	u.Filters.AdditionalEmails = []string{"user2@test.com"}
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	code := requestCode(userPath, user.Username)
+	// the account is recreated with a different email address
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	u.Email = "user3@test.com"
+	u.Filters.AdditionalEmails = []string{"user4@test.com"}
+	user, _, err = httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	rr := resetPassword(userPath, user.Username, code)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), "Unable to associate the confirmation code")
+	// all the email addresses are replaced
+	code = requestCode(userPath, user.Username)
+	user.Email = "user5@test.com"
+	user.Filters.AdditionalEmails = nil
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	rr = resetPassword(userPath, user.Username, code)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	// the account is recreated with one of the email addresses the code was sent to
+	user.Filters.AdditionalEmails = []string{"user6@test.com"}
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	code = requestCode(userPath, user.Username)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	u.Email = "user7@test.com"
+	u.Filters.AdditionalEmails = []string{"user6@test.com"}
+	user, _, err = httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	rr = resetPassword(userPath, user.Username, code)
+	checkResponseCode(t, http.StatusOK, rr)
+
+	a := getTestAdmin()
+	a.Username = altAdminUsername
+	a.Password = altAdminPassword
+	a.Email = "admin1@test.com"
+	admin, _, err := httpdtest.AddAdmin(a, http.StatusCreated)
+	assert.NoError(t, err)
+	code = requestCode(adminPath, admin.Username)
+	_, err = httpdtest.RemoveAdmin(admin, http.StatusOK)
+	assert.NoError(t, err)
+	a.Email = "admin2@test.com"
+	admin, _, err = httpdtest.AddAdmin(a, http.StatusCreated)
+	assert.NoError(t, err)
+	rr = resetPassword(adminPath, admin.Username, code)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), "unable to associate the confirmation code")
+
+	_, err = httpdtest.RemoveAdmin(admin, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+
+	smtpCfg = smtp.Config{}
+	err = smtpCfg.Initialize(configDir, true)
+	require.NoError(t, err)
+}
+
 func TestAPIForgotPassword(t *testing.T) {
 	smtpCfg := smtp.Config{
 		Host:          "127.0.0.1",

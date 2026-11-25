@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,18 @@ type resetCode struct {
 	Username  string    `json:"username"`
 	IsAdmin   bool      `json:"is_admin"`
 	ExpiresAt time.Time `json:"expires_at"`
+	Emails    []string  `json:"emails,omitempty"`
+}
+
+func (c *resetCode) isSentTo(emails []string) bool {
+	for _, email := range c.Emails {
+		if slices.ContainsFunc(emails, func(e string) bool {
+			return strings.EqualFold(e, email)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 func newResetCode(username string, isAdmin bool) *resetCode {

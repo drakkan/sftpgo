@@ -945,6 +945,7 @@ func handleForgotPassword(r *http.Request, username string, isAdmin bool) error 
 			errors.New("the account does not have an email address"))
 	}
 	c := newResetCode(username, isAdmin)
+	c.Emails = emails
 	body := new(bytes.Buffer)
 	data := make(map[string]string)
 	data["Code"] = c.Code
@@ -991,7 +992,7 @@ func handleResetPassword(r *http.Request, code, newPassword, confirmPassword str
 	}
 	if isAdmin {
 		admin, err = getActiveAdmin(resetCode.Username, ipAddr)
-		if err != nil {
+		if err != nil || !resetCode.isSentTo([]string{admin.Email}) {
 			return &admin, &user, util.NewValidationError("unable to associate the confirmation code with an existing admin")
 		}
 		admin.SetPlainPassword(newPassword)
@@ -1005,7 +1006,7 @@ func handleResetPassword(r *http.Request, code, newPassword, confirmPassword str
 		return &admin, &user, err
 	}
 	user, err = getActiveUser(resetCode.Username, r)
-	if err != nil {
+	if err != nil || !resetCode.isSentTo(user.GetEmailAddresses()) {
 		return &admin, &user, util.NewValidationError("Unable to associate the confirmation code with an existing user")
 	}
 	if !isUserAllowedToResetPassword(r, &user) {

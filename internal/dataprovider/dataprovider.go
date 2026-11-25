@@ -3410,7 +3410,16 @@ func validateCombinedUserFilters(user *User) error {
 	return nil
 }
 
+const maxUserEmails = 10
+
 func validateEmails(user *User) error {
+	numEmails := len(user.Filters.AdditionalEmails)
+	if user.Email != "" {
+		numEmails++
+	}
+	if numEmails > maxUserEmails {
+		return util.NewValidationError(fmt.Sprintf("too many email addresses, the maximum allowed is %d", maxUserEmails))
+	}
 	if user.Email != "" && !util.IsEmailValid(user.Email) {
 		return util.NewI18nError(
 			util.NewValidationError(fmt.Sprintf("email %q is not valid", user.Email)),
