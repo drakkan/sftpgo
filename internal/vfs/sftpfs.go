@@ -1010,7 +1010,7 @@ type sftpConnection struct {
 	mu           sync.RWMutex
 	isConnected  bool
 	sessionsMu   sync.RWMutex // guards sessions and lastActivity
-	sessions     map[string]bool
+	sessions     map[string]int
 	lastActivity time.Time
 	signer       ssh.Signer
 }
@@ -1022,11 +1022,11 @@ func newSFTPConnection(config *SFTPFsConfig, sessionID string) *sftpConnection {
 		config:       config,
 		logSender:    fmt.Sprintf(`%s "%s@%s"`, sftpFsName, config.Username, config.Endpoint),
 		isConnected:  false,
-		sessions:     map[string]bool{},
+		sessions:     map[string]int{},
 		lastActivity: time.Now().UTC(),
 		signer:       nil,
 	}
-	c.sessions[sessionID] = true
+	c.sessions[sessionID] = 1
 	return c
 }
 
@@ -1224,18 +1224,27 @@ func (c *sftpConnection) AddSession(sessionID string) {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
 
-	c.sessions[sessionID] = true
-	logger.Debug(c.logSender, "", "added session %s, active sessions: %d", sessionID, len(c.sessions))
+	c.sessions[sessionID]++
+	logger.Debug(c.logSender, "", "added session %s, active sessions: %d, ref count: %d",
+		sessionID, len(c.sessions), c.sessions[sessionID])
 }
 
 func (c *sftpConnection) RemoveSession(sessionID string) {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
 
-	delete(c.sessions, sessionID)
-	logger.Debug(c.logSender, "", "removed session %s, active sessions: %d", sessionID, len(c.sessions))
-	if len(c.sessions) == 0 {
-		c.lastActivity = time.Now().UTC()
+	if count, ok := c.sessions[sessionID]; ok {
+		if count > 1 {
+			c.sessions[sessionID]--
+			logger.Debug(c.logSender, "", "decremented session %s, remaining refs: %d, active sessions: %d",
+				sessionID, c.sessions[sessionID], len(c.sessions))
+		} else {
+			delete(c.sessions, sessionID)
+			logger.Debug(c.logSender, "", "removed session %s, active sessions: %d", sessionID, len(c.sessions))
+		}
+		if len(c.sessions) == 0 {
+			c.lastActivity = time.Now().UTC()
+		}
 	}
 }
 
