@@ -478,7 +478,27 @@ func initializeSQLiteProvider(basePath string) error {
 	providerLog(logger.LevelDebug, "sqlite database handle created, connection string: %q", connectionString)
 	dbHandle.SetMaxOpenConns(1)
 	provider = &SQLiteProvider{dbHandle: dbHandle}
+	if err := checkSQLiteForeignKeys(dbHandle); err != nil {
+		return err
+	}
 	return executePragmaOptimize(dbHandle)
+}
+
+func checkSQLiteForeignKeys(dbHandle *sql.DB) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSQLQueryTimeout)
+	defer cancel()
+
+	var enabled int
+	if err := dbHandle.QueryRowContext(ctx, "PRAGMA foreign_keys;").Scan(&enabled); err != nil {
+		providerLog(logger.LevelError, "unable to read the sqlite foreign_keys pragma: %v", err)
+		return err
+	}
+	if enabled == 0 {
+		err := errors.New(`the database does not enforce foreign keys, add "_foreign_keys=1" to the connection string`)
+		providerLog(logger.LevelError, "%v", err)
+		return err
+	}
+	return nil
 }
 
 func (p *SQLiteProvider) checkAvailability() error {
