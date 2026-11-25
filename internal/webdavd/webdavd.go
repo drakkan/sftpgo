@@ -98,10 +98,8 @@ func (c *UsersCacheConfig) getExpirationTime() time.Time {
 	return time.Time{}
 }
 
-// MimeCacheConfig defines the cache configuration for mime types
+// MimeCacheConfig defines the configuration for mime types
 type MimeCacheConfig struct {
-	Enabled        bool                `json:"enabled" mapstructure:"enabled"`
-	MaxSize        int                 `json:"max_size" mapstructure:"max_size"`
 	CustomMappings []CustomMimeMapping `json:"custom_mappings" mapstructure:"custom_mappings"`
 }
 

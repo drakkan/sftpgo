@@ -193,8 +193,6 @@
         "max_size": 50
       },
       "mime_types": {
-        "enabled": true,
-        "max_size": 1000,
         "custom_mappings": []
       }
     }
