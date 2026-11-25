@@ -29,6 +29,9 @@ func init() {
 }
 
 func compareYescryptPassword(hashedPwd, plainPwd string) (bool, error) {
+	if strings.Contains(plainPwd, "\x00") {
+		return false, nil
+	}
 	lastIdx := strings.LastIndex(hashedPwd, "$")
 	pwd, err := crypt.Crypt(plainPwd, hashedPwd[:lastIdx+1])
 	if err != nil {
