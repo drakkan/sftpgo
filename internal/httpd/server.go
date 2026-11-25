@@ -765,6 +765,13 @@ func (s *httpdServer) loginUser(
 	w http.ResponseWriter, r *http.Request, user *dataprovider.User, connectionID, ipAddr string,
 	isSecondFactorAuth bool, errorFunc func(w http.ResponseWriter, r *http.Request, err *util.I18nError),
 ) {
+	if isSecondFactorAuth {
+		if err := checkHTTPClientUser(user, r, connectionID, true, false); err != nil {
+			updateLoginMetrics(user, dataprovider.LoginMethodPassword, ipAddr, err, r)
+			errorFunc(w, r, util.NewI18nError(err, util.I18nError403Message))
+			return
+		}
+	}
 	c := &jwt.Claims{
 		Username:                   user.Username,
 		Permissions:                user.EffectiveWebClientPermissions(),
@@ -810,6 +817,13 @@ func (s *httpdServer) loginAdmin(
 	isSecondFactorAuth bool, errorFunc func(w http.ResponseWriter, r *http.Request, err *util.I18nError),
 	ipAddr string,
 ) {
+	if isSecondFactorAuth {
+		if err := admin.CanLogin(ipAddr); err != nil {
+			_ = handleDefenderEventLoginFailed(ipAddr, err)
+			errorFunc(w, r, util.NewI18nError(dataprovider.ErrInvalidCredentials, util.I18nErrorInvalidCredentials))
+			return
+		}
+	}
 	c := &jwt.Claims{
 		Username:             admin.Username,
 		Permissions:          admin.Permissions,

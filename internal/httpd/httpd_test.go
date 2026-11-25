@@ -11300,6 +11300,136 @@ func TestMFAPermission(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestTwoFactorLoginDisabledAccount(t *testing.T) {
+	admin := getTestAdmin()
+	admin.Username = altAdminUsername
+	admin.Password = altAdminPassword
+	admin, _, err := httpdtest.AddAdmin(admin, http.StatusCreated)
+	assert.NoError(t, err)
+	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
+	assert.NoError(t, err)
+	// enable two factor authentication for both
+	configName, adminKey, _, err := mfa.GenerateTOTPSecret(mfa.GetAvailableTOTPConfigNames()[0], admin.Username)
+	assert.NoError(t, err)
+	altToken, err := getJWTAPITokenFromTestServer(altAdminUsername, altAdminPassword)
+	assert.NoError(t, err)
+	asJSON, err := json.Marshal(dataprovider.AdminTOTPConfig{
+		Enabled:    true,
+		ConfigName: configName,
+		Secret:     kms.NewPlainSecret(adminKey.Secret()),
+	})
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, adminTOTPSavePath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, altToken)
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	req, err = http.NewRequest(http.MethodGet, admin2FARecoveryCodesPath, nil)
+	assert.NoError(t, err)
+	setBearerForReq(req, altToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	var adminRecCodes []recoveryCode
+	err = json.Unmarshal(rr.Body.Bytes(), &adminRecCodes)
+	assert.NoError(t, err)
+	assert.Len(t, adminRecCodes, 12)
+
+	configName, userKey, _, err := mfa.GenerateTOTPSecret(mfa.GetAvailableTOTPConfigNames()[0], user.Username)
+	assert.NoError(t, err)
+	userToken, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	asJSON, err = json.Marshal(dataprovider.UserTOTPConfig{
+		Enabled:    true,
+		ConfigName: configName,
+		Secret:     kms.NewPlainSecret(userKey.Secret()),
+		Protocols:  []string{common.ProtocolHTTP},
+	})
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, userTOTPSavePath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, userToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	req, err = http.NewRequest(http.MethodGet, user2FARecoveryCodesPath, nil)
+	assert.NoError(t, err)
+	setBearerForReq(req, userToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	var userRecCodes []recoveryCode
+	err = json.Unmarshal(rr.Body.Bytes(), &userRecCodes)
+	assert.NoError(t, err)
+	assert.Len(t, userRecCodes, 12)
+
+	getPartialCookie := func(loginPath, username, password, twoFactorPath string) string {
+		loginCookie, csrfToken, err := getCSRFTokenMock(loginPath, defaultRemoteAddr)
+		assert.NoError(t, err)
+		form := getLoginForm(username, password, csrfToken)
+		req, err := http.NewRequest(http.MethodPost, loginPath, bytes.NewBuffer([]byte(form.Encode())))
+		assert.NoError(t, err)
+		req.RemoteAddr = defaultRemoteAddr
+		setLoginCookie(req, loginCookie)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr := executeRequest(req)
+		assert.Equal(t, http.StatusFound, rr.Code)
+		assert.Equal(t, twoFactorPath, rr.Header().Get("Location"))
+		cookie, err := getCookieFromResponse(rr)
+		assert.NoError(t, err)
+		return cookie
+	}
+	postSecondFactor := func(urlPath, cookie, field, value string) *httptest.ResponseRecorder {
+		csrfToken, err := getCSRFTokenFromInternalPageMock(urlPath, cookie)
+		assert.NoError(t, err)
+		form := make(url.Values)
+		form.Set(csrfFormToken, csrfToken)
+		form.Set(field, value)
+		req, err := http.NewRequest(http.MethodPost, urlPath, bytes.NewBuffer([]byte(form.Encode())))
+		assert.NoError(t, err)
+		setJWTCookieForReq(req, cookie)
+		req.RemoteAddr = defaultRemoteAddr
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return executeRequest(req)
+	}
+	// the password step succeeds, then the accounts are disabled before the second factor
+	adminPasscodeCookie := getPartialCookie(webLoginPath, altAdminUsername, altAdminPassword, webAdminTwoFactorPath)
+	adminRecoveryCookie := getPartialCookie(webLoginPath, altAdminUsername, altAdminPassword, webAdminTwoFactorPath)
+	userPasscodeCookie := getPartialCookie(webClientLoginPath, defaultUsername, defaultPassword, webClientTwoFactorPath)
+	userRecoveryCookie := getPartialCookie(webClientLoginPath, defaultUsername, defaultPassword, webClientTwoFactorPath)
+
+	admin, _, err = httpdtest.GetAdminByUsername(altAdminUsername, http.StatusOK)
+	assert.NoError(t, err)
+	admin.Status = 0
+	_, _, err = httpdtest.UpdateAdmin(admin, http.StatusOK)
+	assert.NoError(t, err)
+	user.Status = 0
+	_, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+
+	passcode, err := generateTOTPPasscode(adminKey.Secret())
+	assert.NoError(t, err)
+	rr = postSecondFactor(webAdminTwoFactorPath, adminPasscodeCookie, "passcode", passcode)
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidCredentials)
+	rr = postSecondFactor(webAdminTwoFactorRecoveryPath, adminRecoveryCookie, "recovery_code", adminRecCodes[0].Code)
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidCredentials)
+
+	passcode, err = generateTOTPPasscode(userKey.Secret())
+	assert.NoError(t, err)
+	rr = postSecondFactor(webClientTwoFactorPath, userPasscodeCookie, "passcode", passcode)
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), util.I18nError403Message)
+	rr = postSecondFactor(webClientTwoFactorRecoveryPath, userRecoveryCookie, "recovery_code", userRecCodes[0].Code)
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Body.String(), util.I18nError403Message)
+
+	_, err = httpdtest.RemoveAdmin(admin, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestWebUserTwoFactorLogin(t *testing.T) {
 	u := getTestUser()
 	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
