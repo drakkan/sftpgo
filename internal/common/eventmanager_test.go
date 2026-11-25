@@ -25,13 +25,16 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/textproto"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -2917,4 +2920,72 @@ func TestEventSchedulerRecover(t *testing.T) {
 	require.NoError(t, err)
 	assert.Eventually(t, ran.Load, 3*time.Second, 50*time.Millisecond)
 	eventScheduler.Remove(id)
+}
+
+func TestSyncActionStopOnFailureSkipsAsyncActions(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path == "/check" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	getCalls := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
+	}
+	newAction := func(name, urlPath string, options dataprovider.EventActionOptions) dataprovider.EventAction {
+		action := dataprovider.EventAction{
+			BaseEventAction: dataprovider.BaseEventAction{
+				Name: name,
+				Type: dataprovider.ActionTypeHTTP,
+				Options: dataprovider.BaseEventActionOptions{
+					HTTPConfig: dataprovider.EventActionHTTPConfig{
+						Endpoint: server.URL + urlPath,
+						Method:   http.MethodGet,
+						Timeout:  5,
+					},
+				},
+			},
+			Options: options,
+		}
+		action.BaseEventAction.Options.SetEmptySecretsIfNil()
+		return action
+	}
+	rule := dataprovider.EventRule{
+		Name: "sync stop on failure",
+		Actions: []dataprovider.EventAction{
+			newAction("check", "/check", dataprovider.EventActionOptions{ExecuteSync: true, StopOnFailure: true}),
+			newAction("next", "/next", dataprovider.EventActionOptions{}),
+			newAction("failure", "/failure", dataprovider.EventActionOptions{IsFailureAction: true}),
+		},
+	}
+	err := executeSyncRulesActions([]dataprovider.EventRule{rule}, EventParams{})
+	assert.Error(t, err)
+	// failure actions are executed after the async ones, so once the failure
+	// action is executed the async actions, if any, were already executed
+	assert.Eventually(t, func() bool {
+		return slices.Contains(getCalls(), "/failure")
+	}, 3*time.Second, 50*time.Millisecond)
+	assert.Equal(t, []string{"/check", "/failure"}, getCalls())
+
+	// without "stop on failure" the async action must be executed
+	rule.Actions[0].Options.StopOnFailure = false
+	mu.Lock()
+	calls = nil
+	mu.Unlock()
+	err = executeSyncRulesActions([]dataprovider.EventRule{rule}, EventParams{})
+	assert.Error(t, err)
+	assert.Eventually(t, func() bool {
+		return slices.Contains(getCalls(), "/failure")
+	}, 3*time.Second, 50*time.Millisecond)
+	assert.Equal(t, []string{"/check", "/next", "/failure"}, getCalls())
 }

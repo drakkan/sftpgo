@@ -2827,7 +2827,7 @@ func executeIDPAccountCheckRule(rule dataprovider.EventRule, params EventParams)
 					action.Name, rule.Name, time.Since(startTime))
 			}
 			// execute async actions if any, including failure actions
-			go executeRuleAsyncActions(rule, paramsCopy, failedActions)
+			go executeRuleAsyncActions(rule, paramsCopy, failedActions, err != nil && action.Options.StopOnFailure)
 			return user, admin, err
 		}
 	}
@@ -2840,6 +2840,7 @@ func executeSyncRulesActions(rules []dataprovider.EventRule, params EventParams)
 
 	for _, rule := range rules {
 		var failedActions []string
+		var stopped bool
 		paramsCopy := params.getACopy()
 		for _, action := range rule.Actions {
 			if !action.Options.IsFailureAction && action.Options.ExecuteSync {
@@ -2851,6 +2852,7 @@ func executeSyncRulesActions(rules []dataprovider.EventRule, params EventParams)
 					// we return the last error, it is ok for now
 					errRes = err
 					if action.Options.StopOnFailure {
+						stopped = true
 						break
 					}
 				} else {
@@ -2860,7 +2862,7 @@ func executeSyncRulesActions(rules []dataprovider.EventRule, params EventParams)
 			}
 		}
 		// execute async actions if any, including failure actions
-		go executeRuleAsyncActions(rule, paramsCopy, failedActions)
+		go executeRuleAsyncActions(rule, paramsCopy, failedActions, stopped)
 	}
 
 	return errRes
@@ -2872,13 +2874,15 @@ func executeAsyncRulesActions(rules []dataprovider.EventRule, params EventParams
 
 	params.addUID()
 	for _, rule := range rules {
-		executeRuleAsyncActions(rule, params.getACopy(), nil)
+		executeRuleAsyncActions(rule, params.getACopy(), nil, false)
 	}
 }
 
-func executeRuleAsyncActions(rule dataprovider.EventRule, params *EventParams, failedActions []string) {
+func executeRuleAsyncActions(rule dataprovider.EventRule, params *EventParams, failedActions []string,
+	skipActions bool,
+) {
 	for _, action := range rule.Actions {
-		if !action.Options.IsFailureAction && !action.Options.ExecuteSync {
+		if !skipActions && !action.Options.IsFailureAction && !action.Options.ExecuteSync {
 			startTime := time.Now()
 			if err := executeRuleAction(action.BaseEventAction, params, rule.Conditions.Options); err != nil {
 				eventManagerLog(logger.LevelError, "unable to execute action %q for rule %q, elapsed %s, err: %v",
