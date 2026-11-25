@@ -2620,6 +2620,16 @@ func TestActionRuleRelations(t *testing.T) {
 		assert.Equal(t, 2, rule2.Actions[1].Order)
 		assert.True(t, rule2.Actions[1].Options.IsFailureAction)
 	}
+	// actions must be sorted by order also after an update
+	rule1, _, err = httpdtest.UpdateEventRule(r1, http.StatusOK)
+	assert.NoError(t, err)
+	if assert.Len(t, rule1.Actions, 2) {
+		assert.Equal(t, action1.Name, rule1.Actions[0].Name)
+		assert.Equal(t, 1, rule1.Actions[0].Order)
+		assert.Equal(t, action3.Name, rule1.Actions[1].Name)
+		assert.Equal(t, 2, rule1.Actions[1].Order)
+		assert.True(t, rule1.Actions[1].Options.IsFailureAction)
+	}
 	// check the references
 	action1, _, err = httpdtest.GetEventActionByName(action1.Name, http.StatusOK)
 	assert.NoError(t, err)

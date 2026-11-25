@@ -2441,6 +2441,10 @@ func (p *BoltProvider) getRecentlyUpdatedRules(after int64) ([]EventRule, error)
 				action.BaseEventAction = baseAction
 				actions = append(actions, *action)
 			}
+			// rules updated by previous versions may have unsorted actions
+			sort.Slice(actions, func(i, j int) bool {
+				return actions[i].Order < actions[j].Order
+			})
 			rule.Actions = actions
 			rules = append(rules, rule)
 		}
@@ -2550,13 +2554,13 @@ func (p *BoltProvider) updateEventRule(rule *EventRule) error {
 		rule.ID = oldRule.ID
 		rule.CreatedAt = oldRule.CreatedAt
 		rule.UpdatedAt = util.GetTimeAsMsSinceEpoch(time.Now())
+		sort.Slice(rule.Actions, func(i, j int) bool {
+			return rule.Actions[i].Order < rule.Actions[j].Order
+		})
 		buf, err := json.Marshal(rule)
 		if err != nil {
 			return err
 		}
-		sort.Slice(rule.Actions, func(i, j int) bool {
-			return rule.Actions[i].Order < rule.Actions[j].Order
-		})
 		err = bucket.Put([]byte(rule.Name), buf)
 		if err == nil {
 			setLastRuleUpdate()
@@ -3331,6 +3335,10 @@ func (p *BoltProvider) joinRuleAndActions(r []byte, actionsBucket *bolt.Bucket) 
 		action.BaseEventAction = baseAction
 		actions = append(actions, *action)
 	}
+	// rules updated by previous versions may have unsorted actions
+	sort.Slice(actions, func(i, j int) bool {
+		return actions[i].Order < actions[j].Order
+	})
 	rule.Actions = actions
 	return rule, nil
 }
