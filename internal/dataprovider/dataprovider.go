@@ -4570,15 +4570,14 @@ func ExecutePostLoginHook(user *User, loginMethod, ip, protocol string, err erro
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 
-		cmd := exec.CommandContext(ctx, config.PostLoginHook, args...)
-		cmd.Env = append(env,
-			fmt.Sprintf("SFTPGO_LOGIND_USER=%s", userAsJSON),
+		env = append(env,
+			fmt.Sprintf("SFTPGO_LOGIND_USERNAME=%s", user.Username),
 			fmt.Sprintf("SFTPGO_LOGIND_IP=%s", ip),
 			fmt.Sprintf("SFTPGO_LOGIND_METHOD=%s", loginMethod),
 			fmt.Sprintf("SFTPGO_LOGIND_STATUS=%s", status),
 			fmt.Sprintf("SFTPGO_LOGIND_PROTOCOL=%s", protocol))
 		startTime := time.Now()
-		err = cmd.Run()
+		err = runHookWithObject(ctx, config.PostLoginHook, args, env, "SFTPGO_LOGIND_USER", userAsJSON)
 		providerLog(logger.LevelDebug, "post login hook executed for user %q, ip %v, protocol %v, elapsed %v err: %v",
 			user.Username, ip, protocol, time.Since(startTime), err)
 	}(user.getACopy())

@@ -17,12 +17,14 @@ package dataprovider
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sftpgo/sdk/plugin/notifier"
@@ -140,20 +142,36 @@ func executeNotificationCommand(operation, executor, ip, objectType, objectName,
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, config.Actions.Hook, args...)
-	cmd.Env = append(env,
+	env = append(env,
 		fmt.Sprintf("SFTPGO_PROVIDER_ACTION=%s", operation),
 		fmt.Sprintf("SFTPGO_PROVIDER_OBJECT_TYPE=%s", objectType),
 		fmt.Sprintf("SFTPGO_PROVIDER_OBJECT_NAME=%s", objectName),
 		fmt.Sprintf("SFTPGO_PROVIDER_USERNAME=%s", executor),
 		fmt.Sprintf("SFTPGO_PROVIDER_IP=%s", ip),
 		fmt.Sprintf("SFTPGO_PROVIDER_ROLE=%s", role),
-		fmt.Sprintf("SFTPGO_PROVIDER_TIMESTAMP=%d", util.GetTimeAsMsSinceEpoch(time.Now())),
-		fmt.Sprintf("SFTPGO_PROVIDER_OBJECT=%s", objectAsJSON))
+		fmt.Sprintf("SFTPGO_PROVIDER_TIMESTAMP=%d", util.GetTimeAsMsSinceEpoch(time.Now())))
 
 	startTime := time.Now()
-	err := cmd.Run()
+	err := runHookWithObject(ctx, config.Actions.Hook, args, env, "SFTPGO_PROVIDER_OBJECT", objectAsJSON)
 	providerLog(logger.LevelDebug, "executed command %q, elapsed: %s, error: %v", config.Actions.Hook,
 		time.Since(startTime), err)
 	return err
+}
+
+// runHookWithObject executes the specified hook with the object in the
+// specified environment variable. If the hook cannot be started because the
+// environment exceeds the operating system limits, it is executed again with an
+// empty object
+func runHookWithObject(ctx context.Context, hook string, args, env []string, objectEnv string, object []byte) error {
+	cmd := exec.CommandContext(ctx, hook, args...)
+	cmd.Env = slices.Concat(env, []string{fmt.Sprintf("%s=%s", objectEnv, object)})
+	err := cmd.Run()
+	if !errors.Is(err, syscall.E2BIG) || len(object) == 0 {
+		return err
+	}
+	providerLog(logger.LevelWarn, "unable to start hook %q, size of %s: %d, retrying with an empty value: %v",
+		hook, objectEnv, len(object), err)
+	cmd = exec.CommandContext(ctx, hook, args...)
+	cmd.Env = slices.Concat(env, []string{objectEnv + "="})
+	return cmd.Run()
 }

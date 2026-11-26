@@ -23,6 +23,8 @@ import (
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
 	"github.com/sftpgo/sdk/plugin/notifier"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/drakkan/sftpgo/v2/internal/logger"
 )
@@ -204,7 +206,7 @@ func (p *notifierPlugin) sendFsEvent(ev *notifier.FsEvent) {
 }
 
 func (p *notifierPlugin) sendProviderEvent(ev *notifier.ProviderEvent, object Renderer) {
-	go func(event *notifier.ProviderEvent) {
+	go func(event notifier.ProviderEvent) {
 		Handler.addTask()
 		defer Handler.removeTask()
 
@@ -217,13 +219,20 @@ func (p *notifierPlugin) sendProviderEvent(ev *notifier.ProviderEvent, object Re
 			}
 		}
 
-		if err := p.notifier.NotifyProviderEvent(event); err != nil {
+		err := p.notifier.NotifyProviderEvent(&event)
+		if status.Code(err) == codes.ResourceExhausted && len(event.ObjectData) > 0 {
+			logger.Warn(logSender, "", "provider event for %s %q refused by plugin %v, size: %d, sending it without the object data: %v",
+				event.ObjectType, event.ObjectName, p.config.Cmd, len(event.ObjectData), err)
+			event.ObjectData = nil
+			err = p.notifier.NotifyProviderEvent(&event)
+		}
+		if err != nil {
 			logger.Warn(logSender, "", "unable to send user action notification to plugin %v: %v", p.config.Cmd, err)
 			if p.canQueueEvent(event.Timestamp) {
-				p.queueProviderEvent(event)
+				p.queueProviderEvent(&event)
 			}
 		}
-	}(ev)
+	}(*ev)
 }
 
 func (p *notifierPlugin) sendLogEvent(ev *notifier.LogEvent) {
