@@ -274,6 +274,62 @@ func TestTransfersCheckerDiskQuota(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestTransfersCheckerSingleConnection(t *testing.T) {
+	username := "transfers_check_single_connection"
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:  username,
+			Password:  "testpwd",
+			HomeDir:   filepath.Join(os.TempDir(), username),
+			Status:    1,
+			QuotaSize: 100,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&user, "", "", "")
+	assert.NoError(t, err)
+	user, err = dataprovider.GetUserWithGroupSettings(username, "")
+	assert.NoError(t, err)
+
+	connID := xid.New().String()
+	fsUser, err := user.GetFilesystemForPath("/file1", connID)
+	assert.NoError(t, err)
+	conn := NewBaseConnection(connID, ProtocolSFTP, "", "", user)
+	fakeConn := &fakeConnection{
+		BaseConnection: conn,
+	}
+	// a single connection, for example an SFTP session, can have several open transfers
+	transfer1 := NewBaseTransfer(nil, conn, nil, filepath.Join(user.HomeDir, "file1"), filepath.Join(user.HomeDir, "file1"),
+		"/file1", TransferUpload, 0, 0, 100, 0, true, fsUser, dataprovider.TransferQuota{})
+	transfer2 := NewBaseTransfer(nil, conn, nil, filepath.Join(user.HomeDir, "file2"), filepath.Join(user.HomeDir, "file2"),
+		"/file2", TransferUpload, 0, 0, 100, 0, true, fsUser, dataprovider.TransferQuota{})
+	err = Connections.Add(fakeConn)
+	assert.NoError(t, err)
+	waitForCheckerTransfers(t, username, 2)
+
+	transfer1.BytesReceived.Store(60)
+	transfer2.BytesReceived.Store(30)
+	Connections.checkTransfers()
+	assert.Nil(t, transfer1.errAbort)
+	assert.Nil(t, transfer2.errAbort)
+	transfer2.BytesReceived.Store(60)
+	Connections.checkTransfers()
+	assert.True(t, conn.IsQuotaExceededError(transfer1.errAbort), transfer1.errAbort)
+	assert.True(t, conn.IsQuotaExceededError(transfer2.errAbort), transfer2.errAbort)
+
+	_ = transfer1.Close()
+	_ = transfer2.Close()
+	Connections.Remove(fakeConn.GetID())
+	waitForCheckerTransfers(t, username, 0)
+
+	err = dataprovider.DeleteUser(user.Username, "", "", "")
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestTransferCheckerTransferQuota(t *testing.T) {
 	username := "transfers_check_transfer_quota_username"
 	user := dataprovider.User{

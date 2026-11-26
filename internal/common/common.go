@@ -1304,10 +1304,6 @@ func (conns *ActiveConnections) checkTransfers() {
 
 	conns.RLock()
 
-	if !dataprovider.IsSharedMode() && len(conns.connections) < 2 {
-		conns.RUnlock()
-		return
-	}
 	var wg sync.WaitGroup
 	hasSizeLimitedTransfer := false
 	logger.Debug(logSender, "", "start concurrent transfers check")
