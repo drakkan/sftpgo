@@ -200,6 +200,7 @@ func (fs *AzureBlobFs) Stat(name string) (os.FileInfo, error) {
 		info := NewFileInfo(name, isDir, util.GetIntFromPointer(attrs.ContentLength), lastModified, false)
 		if !isDir {
 			info.setMetadataFromPointerVal(attrs.Metadata)
+			info.setETag((*string)(attrs.ETag))
 		}
 		return info, nil
 	}
@@ -301,12 +302,16 @@ func (fs *AzureBlobFs) Create(name string, flag, checks int) (File, PipeWriter, 
 	if contentType != "" {
 		headers.BlobContentType = &contentType
 	}
+	var conditions *blob.AccessConditions
+	if flag != -1 {
+		conditions = fs.getWriteConditions(name)
+	}
 
 	go func() {
 		defer cancelFn()
 
 		blockBlob := fs.containerClient.NewBlockBlobClient(name)
-		err := fs.handleMultipartUpload(ctx, r, blockBlob, &headers, metadata)
+		err := fs.handleMultipartUpload(ctx, r, blockBlob, &headers, metadata, conditions)
 		r.CloseWithError(err)
 		p.Done(err)
 		fsLog(fs, logger.LevelDebug, "upload completed, path: %q, readed bytes: %v, err: %+v", name, r.GetReadedBytes(), err)
@@ -372,6 +377,7 @@ func (fs *AzureBlobFs) renameChecked(source, target string, checks int, onEntry 
 
 // Remove removes the named file or (empty) directory.
 func (fs *AzureBlobFs) Remove(name string, isDir bool) error {
+	var etag string
 	if isDir {
 		hasContents, err := fs.hasContents(name)
 		if err != nil {
@@ -380,18 +386,31 @@ func (fs *AzureBlobFs) Remove(name string, isDir bool) error {
 		if hasContents {
 			return fmt.Errorf("cannot remove non empty directory: %q", name)
 		}
+	} else {
+		attrs, err := fs.headObject(name)
+		if err == nil {
+			etag = util.GetStringFromPointer((*string)(attrs.ETag))
+		} else {
+			fsLog(fs, logger.LevelWarn, "unable to set precondition for deleting %q, stat err: %v", name, err)
+		}
 	}
+	return fs.removeInternal(name, isDir, etag)
+}
 
+func (fs *AzureBlobFs) removeInternal(name string, isDir bool, etag string) error {
 	ctx, cancelFn := context.WithDeadline(context.Background(), time.Now().Add(fs.ctxTimeout))
 	defer cancelFn()
 
 	blobBlock := fs.containerClient.NewBlockBlobClient(name)
 	var deletSnapshots blob.DeleteSnapshotsOptionType
+	var conditions *blob.AccessConditions
 	if !isDir {
 		deletSnapshots = blob.DeleteSnapshotsOptionTypeInclude
+		conditions = getAzureIfMatchConditions(etag)
 	}
 	_, err := blobBlock.Delete(ctx, &blob.DeleteOptions{
-		DeleteSnapshots: &deletSnapshots,
+		DeleteSnapshots:  &deletSnapshots,
+		AccessConditions: conditions,
 	})
 	if err != nil && isDir {
 		if fs.isBadRequestError(err) {
@@ -717,16 +736,18 @@ func (fs *AzureBlobFs) ResolvePath(virtualPath string) (string, error) {
 func (fs *AzureBlobFs) CopyFile(source, target string, srcInfo os.FileInfo) (int, int64, error) {
 	numFiles := 1
 	sizeDiff := srcInfo.Size()
+	conditions := getAzureIfNoneMatchConditions()
 	attrs, err := fs.headObject(target)
 	if err == nil {
 		sizeDiff -= util.GetIntFromPointer(attrs.ContentLength)
 		numFiles = 0
+		conditions = getAzureIfMatchConditions(util.GetStringFromPointer((*string)(attrs.ETag)))
 	} else {
 		if !fs.IsNotExist(err) {
 			return 0, 0, err
 		}
 	}
-	if err := fs.copyFileInternal(source, target, srcInfo, true); err != nil {
+	if err := fs.copyFileInternal(source, target, srcInfo, true, conditions); err != nil {
 		return 0, 0, err
 	}
 	return numFiles, sizeDiff, nil
@@ -809,13 +830,17 @@ func (fs *AzureBlobFs) setConfigDefaults() {
 	}
 }
 
-func (fs *AzureBlobFs) copyFileInternal(source, target string, srcInfo os.FileInfo, updateModTime bool) error {
+func (fs *AzureBlobFs) copyFileInternal(source, target string, srcInfo os.FileInfo, updateModTime bool,
+	conditions *blob.AccessConditions,
+) error {
 	ctx, cancelFn := context.WithDeadline(context.Background(), time.Now().Add(fs.ctxLongTimeout))
 	defer cancelFn()
 
 	srcBlob := fs.containerClient.NewBlockBlobClient(source)
 	dstBlob := fs.containerClient.NewBlockBlobClient(target)
-	resp, err := dstBlob.StartCopyFromURL(ctx, srcBlob.URL(), fs.getCopyOptions(srcInfo, updateModTime))
+	copyOptions := fs.getCopyOptions(srcInfo, updateModTime)
+	copyOptions.AccessConditions = conditions
+	resp, err := dstBlob.StartCopyFromURL(ctx, srcBlob.URL(), copyOptions)
 	if err != nil {
 		metric.AZCopyObjectCompleted(err)
 		return err
@@ -837,6 +862,12 @@ func (fs *AzureBlobFs) copyFileInternal(source, target string, srcInfo os.FileIn
 				return err
 			}
 		} else {
+			if id := util.GetStringFromPointer(resp.CopyID); copyID != "" && id != copyID {
+				err := fmt.Errorf("the copy to %q was replaced by another operation, copy id %q, expected %q",
+					target, id, copyID)
+				metric.AZCopyObjectCompleted(err)
+				return err
+			}
 			copyStatus = blob.CopyStatusType(util.GetStringFromPointer((*string)(resp.CopyStatus)))
 		}
 	}
@@ -890,13 +921,23 @@ func (fs *AzureBlobFs) renameInternal(source, target string, srcInfo os.FileInfo
 			}
 		}
 	} else {
-		if err := fs.copyFileInternal(source, target, srcInfo, updateModTime); err != nil {
+		var conditions *blob.AccessConditions
+		if recursion == 0 {
+			conditions = fs.getWriteConditions(target)
+		}
+		if err := fs.copyFileInternal(source, target, srcInfo, updateModTime, conditions); err != nil {
 			return numFiles, filesSize, err
 		}
 		numFiles++
 		filesSize += srcInfo.Size()
 	}
-	err := fs.skipNotExistErr(fs.Remove(source, srcInfo.IsDir()))
+	var err error
+	if srcInfo.IsDir() {
+		err = fs.Remove(source, true)
+	} else {
+		err = fs.removeInternal(source, false, getETag(srcInfo))
+	}
+	err = fs.skipNotExistErr(err)
 	if err != nil && !srcInfo.IsDir() {
 		numFiles--
 		filesSize -= srcInfo.Size()
@@ -1066,6 +1107,7 @@ func (fs *AzureBlobFs) handleMultipartDownload(ctx context.Context, blockBlob *b
 
 func (fs *AzureBlobFs) handleMultipartUpload(ctx context.Context, reader io.Reader,
 	blockBlob *blockblob.Client, httpHeaders *blob.HTTPHeaders, metadata map[string]*string,
+	conditions *blob.AccessConditions,
 ) error {
 	partSize := fs.config.UploadPartSize
 	guard := make(chan struct{}, fs.config.UploadConcurrency)
@@ -1164,8 +1206,9 @@ func (fs *AzureBlobFs) handleMultipartUpload(ctx context.Context, reader io.Read
 	}
 
 	commitOptions := blockblob.CommitBlockListOptions{
-		HTTPHeaders: httpHeaders,
-		Metadata:    metadata,
+		HTTPHeaders:      httpHeaders,
+		Metadata:         metadata,
+		AccessConditions: conditions,
 	}
 	if fs.config.AccessTier != "" {
 		commitOptions.Tier = (*blob.AccessTier)(&fs.config.AccessTier)
@@ -1173,6 +1216,31 @@ func (fs *AzureBlobFs) handleMultipartUpload(ctx context.Context, reader io.Read
 
 	_, err := blockBlob.CommitBlockList(ctx, blocks, &commitOptions)
 	return err
+}
+
+func (fs *AzureBlobFs) getWriteConditions(name string) *blob.AccessConditions {
+	attrs, err := fs.headObject(name)
+	if err == nil {
+		return getAzureIfMatchConditions(util.GetStringFromPointer((*string)(attrs.ETag)))
+	}
+	if fs.IsNotExist(err) {
+		return getAzureIfNoneMatchConditions()
+	}
+	fsLog(fs, logger.LevelWarn, "unable to set precondition for %q, stat err: %v", name, err)
+	return nil
+}
+
+func getAzureIfNoneMatchConditions() *blob.AccessConditions {
+	etag := azcore.ETagAny
+	return &blob.AccessConditions{ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfNoneMatch: &etag}}
+}
+
+func getAzureIfMatchConditions(value string) *blob.AccessConditions {
+	if value == "" {
+		return nil
+	}
+	etag := azcore.ETag(value)
+	return &blob.AccessConditions{ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfMatch: &etag}}
 }
 
 func (fs *AzureBlobFs) getCopyOptions(srcInfo os.FileInfo, updateModTime bool) *blob.StartCopyFromURLOptions {
@@ -1294,6 +1362,7 @@ func (l *azureBlobDirLister) Next(limit int) ([]os.FileInfo, error) {
 		size := int64(0)
 		isDir := false
 		var metadata map[string]*string
+		var etag *string
 		modTime := time.Unix(0, 0)
 		if blobItem.Properties != nil {
 			size = util.GetIntFromPointer(blobItem.Properties.ContentLength)
@@ -1308,6 +1377,7 @@ func (l *azureBlobDirLister) Next(limit int) ([]os.FileInfo, error) {
 				l.prefixes[name] = true
 			} else {
 				metadata = blobItem.Metadata
+				etag = (*string)(blobItem.Properties.ETag)
 			}
 			if val := getAzureLastModified(blobItem.Metadata); val > 0 {
 				modTime = util.GetTimeFromMsecSinceEpoch(val)
@@ -1315,6 +1385,7 @@ func (l *azureBlobDirLister) Next(limit int) ([]os.FileInfo, error) {
 		}
 		info := NewFileInfo(name, isDir, size, modTime, false)
 		info.setMetadataFromPointerVal(metadata)
+		info.setETag(etag)
 		l.cache = append(l.cache, info)
 	}
 

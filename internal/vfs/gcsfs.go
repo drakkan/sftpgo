@@ -861,6 +861,18 @@ func (fs *GCSFs) copyFileInternal(source, target string, conditions *storage.Con
 	return err
 }
 
+func (fs *GCSFs) getWriteConditions(name string) *storage.Conditions {
+	attrs, err := fs.headObject(name)
+	if err == nil {
+		return &storage.Conditions{GenerationMatch: attrs.Generation}
+	}
+	if fs.IsNotExist(err) {
+		return &storage.Conditions{DoesNotExist: true}
+	}
+	fsLog(fs, logger.LevelWarn, "unable to set precondition for %q, stat err: %v", name, err)
+	return nil
+}
+
 func (fs *GCSFs) renameInternal(source, target string, srcInfo os.FileInfo,
 	onEntry EntryCheckFn, recursion int, updateModTime bool,
 ) (int, int64, error) {
@@ -889,7 +901,11 @@ func (fs *GCSFs) renameInternal(source, target string, srcInfo os.FileInfo,
 			}
 		}
 	} else {
-		if err := fs.copyFileInternal(source, target, nil, srcInfo, updateModTime); err != nil {
+		var conditions *storage.Conditions
+		if recursion == 0 {
+			conditions = fs.getWriteConditions(target)
+		}
+		if err := fs.copyFileInternal(source, target, conditions, srcInfo, updateModTime); err != nil {
 			return numFiles, filesSize, err
 		}
 		numFiles++

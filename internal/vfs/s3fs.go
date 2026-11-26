@@ -183,6 +183,7 @@ func (fs *S3Fs) Stat(name string) (os.FileInfo, error) {
 	obj, err := fs.headObject(name)
 	if err == nil {
 		info := NewFileInfo(name, isS3DirObject(obj), util.GetIntFromPointer(obj.ContentLength), util.GetTimeFromPointer(obj.LastModified), false)
+		info.setETag(obj.ETag)
 		return info, nil
 	}
 	if !fs.IsNotExist(err) {
@@ -293,6 +294,10 @@ func (fs *S3Fs) Create(name string, flag, checks int) (File, PipeWriter, func(),
 	} else {
 		p = NewPipeWriter(w)
 	}
+	var conditions s3WriteConditions
+	if flag != -1 && fs.supportsConditionalWrites() {
+		conditions = fs.getWriteConditions(name)
+	}
 	ctx, cancelFn := context.WithCancel(context.Background())
 
 	go func() {
@@ -304,7 +309,7 @@ func (fs *S3Fs) Create(name string, flag, checks int) (File, PipeWriter, func(),
 		} else {
 			contentType = mime.TypeByExtension(path.Ext(name))
 		}
-		err := fs.handleUpload(ctx, r, name, contentType)
+		err := fs.handleUpload(ctx, r, name, contentType, conditions)
 		r.CloseWithError(err)
 		p.Done(err)
 		fsLog(fs, logger.LevelDebug, "upload completed, path: %q, acl: %q, readed bytes: %d, err: %+v",
@@ -654,16 +659,21 @@ func (fs *S3Fs) ResolvePath(virtualPath string) (string, error) {
 func (fs *S3Fs) CopyFile(source, target string, srcInfo os.FileInfo) (int, int64, error) {
 	numFiles := 1
 	sizeDiff := srcInfo.Size()
+	conditions := s3WriteConditions{ifNoneMatch: aws.String("*")}
 	attrs, err := fs.headObject(target)
 	if err == nil {
 		sizeDiff -= util.GetIntFromPointer(attrs.ContentLength)
 		numFiles = 0
+		conditions = s3WriteConditions{ifMatch: attrs.ETag}
 	} else {
 		if !fs.IsNotExist(err) {
 			return 0, 0, err
 		}
 	}
-	if err := fs.copyFileInternal(source, target, srcInfo); err != nil {
+	if !fs.supportsConditionalWrites() {
+		conditions = s3WriteConditions{}
+	}
+	if err := fs.copyFileInternal(source, target, srcInfo, conditions); err != nil {
 		return 0, 0, err
 	}
 	return numFiles, sizeDiff, nil
@@ -704,14 +714,18 @@ func (fs *S3Fs) setConfigDefaults() {
 	}
 }
 
-func (fs *S3Fs) copyFileInternal(source, target string, srcInfo os.FileInfo) error {
+func (fs *S3Fs) copyFileInternal(source, target string, srcInfo os.FileInfo, conditions s3WriteConditions) error {
 	contentType := mime.TypeByExtension(path.Ext(source))
 	copySource := pathEscape(fs.Join(fs.config.Bucket, source))
+	var srcETag *string
+	if fs.supportsConditionalWrites() {
+		srcETag = util.NilIfEmpty(getETag(srcInfo))
+	}
 
 	if srcInfo.Size() > s3CopyObjectThreshold {
 		fsLog(fs, logger.LevelDebug, "renaming file %q with size %d using multipart copy",
 			source, srcInfo.Size())
-		err := fs.doMultipartCopy(copySource, target, contentType, srcInfo.Size())
+		err := fs.doMultipartCopy(copySource, target, contentType, srcInfo.Size(), conditions, srcETag)
 		metric.S3CopyObjectCompleted(err)
 		return err
 	}
@@ -731,6 +745,9 @@ func (fs *S3Fs) copyFileInternal(source, target string, srcInfo os.FileInfo) err
 		SSECustomerKey:                 util.NilIfEmpty(fs.sseCustomerKey),
 		SSECustomerAlgorithm:           util.NilIfEmpty(fs.sseCustomerAlgo),
 		SSECustomerKeyMD5:              util.NilIfEmpty(fs.sseCustomerKeyMD5),
+		CopySourceIfMatch:              srcETag,
+		IfMatch:                        conditions.ifMatch,
+		IfNoneMatch:                    conditions.ifNoneMatch,
 	}
 
 	_, err := fs.svc.CopyObject(ctx, copyObject)
@@ -767,7 +784,11 @@ func (fs *S3Fs) renameInternal(source, target string, srcInfo os.FileInfo,
 			}
 		}
 	} else {
-		if err := fs.copyFileInternal(source, target, srcInfo); err != nil {
+		var conditions s3WriteConditions
+		if recursion == 0 && fs.supportsConditionalWrites() {
+			conditions = fs.getWriteConditions(target)
+		}
+		if err := fs.copyFileInternal(source, target, srcInfo, conditions); err != nil {
 			return numFiles, filesSize, err
 		}
 		numFiles++
@@ -979,7 +1000,9 @@ func (fs *S3Fs) uploadPart(ctx context.Context, name, uploadID string, partNumbe
 	return resp.ETag, nil
 }
 
-func (fs *S3Fs) completeMultipartUpload(ctx context.Context, name, uploadID string, completedParts []types.CompletedPart) error {
+func (fs *S3Fs) completeMultipartUpload(ctx context.Context, name, uploadID string, completedParts []types.CompletedPart,
+	conditions s3WriteConditions,
+) error {
 	ctx, cancelFn := context.WithDeadline(ctx, time.Now().Add(fs.ctxTimeout))
 	defer cancelFn()
 
@@ -990,6 +1013,8 @@ func (fs *S3Fs) completeMultipartUpload(ctx context.Context, name, uploadID stri
 		MultipartUpload: &types.CompletedMultipartUpload{
 			Parts: completedParts,
 		},
+		IfMatch:     conditions.ifMatch,
+		IfNoneMatch: conditions.ifNoneMatch,
 	})
 	return err
 }
@@ -1006,7 +1031,9 @@ func (fs *S3Fs) abortMultipartUpload(name, uploadID string) error {
 	return err
 }
 
-func (fs *S3Fs) singlePartUpload(ctx context.Context, name, contentType string, data []byte) error {
+func (fs *S3Fs) singlePartUpload(ctx context.Context, name, contentType string, data []byte,
+	conditions s3WriteConditions,
+) error {
 	timeout := time.Duration(fs.config.UploadPartSize/(1024*1024)) * time.Minute
 	if fs.config.UploadPartMaxTime > 0 {
 		timeout = time.Duration(fs.config.UploadPartMaxTime) * time.Second
@@ -1026,18 +1053,22 @@ func (fs *S3Fs) singlePartUpload(ctx context.Context, name, contentType string, 
 		SSECustomerAlgorithm: util.NilIfEmpty(fs.sseCustomerAlgo),
 		SSECustomerKeyMD5:    util.NilIfEmpty(fs.sseCustomerKeyMD5),
 		StorageClass:         types.StorageClass(fs.config.StorageClass),
+		IfMatch:              conditions.ifMatch,
+		IfNoneMatch:          conditions.ifNoneMatch,
 	})
 	return err
 }
 
-func (fs *S3Fs) handleUpload(ctx context.Context, reader io.Reader, name, contentType string) error {
+func (fs *S3Fs) handleUpload(ctx context.Context, reader io.Reader, name, contentType string,
+	conditions s3WriteConditions,
+) error {
 	pool := newBufferAllocator(int(fs.config.UploadPartSize))
 	defer pool.free()
 
 	firstBuf := pool.getBuffer()
 	firstReadSize, err := readFill(reader, firstBuf)
 	if err == io.EOF {
-		return fs.singlePartUpload(ctx, name, contentType, firstBuf[:firstReadSize])
+		return fs.singlePartUpload(ctx, name, contentType, firstBuf[:firstReadSize], conditions)
 	}
 	if err != nil {
 		return err
@@ -1144,10 +1175,18 @@ func (fs *S3Fs) handleUpload(ctx context.Context, reader io.Reader, name, conten
 		return getPartNumber(completedParts[i].PartNumber) < getPartNumber(completedParts[j].PartNumber)
 	})
 
-	return fs.completeMultipartUpload(ctx, name, uploadID, completedParts)
+	err = fs.completeMultipartUpload(ctx, name, uploadID, completedParts, conditions)
+	if err != nil {
+		if errAbort := fs.abortMultipartUpload(name, uploadID); errAbort != nil {
+			fsLog(fs, logger.LevelError, "unable to abort multipart upload after complete failure, name %q, error: %v", name, errAbort)
+		}
+	}
+	return err
 }
 
-func (fs *S3Fs) doMultipartCopy(source, target, contentType string, fileSize int64) error {
+func (fs *S3Fs) doMultipartCopy(source, target, contentType string, fileSize int64, conditions s3WriteConditions,
+	srcETag *string,
+) error {
 	ctx, cancelFn := context.WithDeadline(context.Background(), time.Now().Add(fs.ctxTimeout))
 	defer cancelFn()
 
@@ -1220,6 +1259,7 @@ func (fs *S3Fs) doMultipartCopy(source, target, contentType string, fileSize int
 				PartNumber:                     &partNum,
 				UploadId:                       aws.String(uploadID),
 				CopySourceRange:                aws.String(fmt.Sprintf("bytes=%d-%d", partStart, partEnd-1)),
+				CopySourceIfMatch:              srcETag,
 				CopySourceSSECustomerKey:       util.NilIfEmpty(fs.sseCustomerKey),
 				CopySourceSSECustomerAlgorithm: util.NilIfEmpty(fs.sseCustomerAlgo),
 				CopySourceSSECustomerKeyMD5:    util.NilIfEmpty(fs.sseCustomerKeyMD5),
@@ -1280,11 +1320,45 @@ func (fs *S3Fs) doMultipartCopy(source, target, contentType string, fileSize int
 		MultipartUpload: &types.CompletedMultipartUpload{
 			Parts: completedParts,
 		},
+		IfMatch:     conditions.ifMatch,
+		IfNoneMatch: conditions.ifNoneMatch,
 	})
 	if err != nil {
+		if errAbort := fs.abortMultipartUpload(target, uploadID); errAbort != nil {
+			fsLog(fs, logger.LevelError, "unable to abort multipart copy after complete failure, target %q, error: %v", target, errAbort)
+		}
 		return fmt.Errorf("unable to complete multipart upload: %w", err)
 	}
 	return nil
+}
+
+// S3 compatible providers may ignore or mishandle the conditional headers
+func (fs *S3Fs) supportsConditionalWrites() bool {
+	if fs.config.Endpoint == "" {
+		return true
+	}
+	u, err := url.Parse(fs.config.Endpoint)
+	if err != nil {
+		return false
+	}
+	return strings.HasSuffix(u.Hostname(), ".amazonaws.com")
+}
+
+func (fs *S3Fs) getWriteConditions(name string) s3WriteConditions {
+	obj, err := fs.headObject(name)
+	if err == nil {
+		return s3WriteConditions{ifMatch: obj.ETag}
+	}
+	if fs.IsNotExist(err) {
+		return s3WriteConditions{ifNoneMatch: aws.String("*")}
+	}
+	fsLog(fs, logger.LevelWarn, "unable to set precondition for %q, stat err: %v", name, err)
+	return s3WriteConditions{}
+}
+
+type s3WriteConditions struct {
+	ifMatch     *string
+	ifNoneMatch *string
 }
 
 func (fs *S3Fs) getPrefix(name string) string {
@@ -1418,7 +1492,9 @@ func (l *s3DirLister) Next(limit int) ([]os.FileInfo, error) {
 			l.prefixes[name] = true
 		}
 
-		l.cache = append(l.cache, NewFileInfo(name, (isDir && objectSize == 0), objectSize, objectModTime, false))
+		info := NewFileInfo(name, (isDir && objectSize == 0), objectSize, objectModTime, false)
+		info.setETag(fileObject.ETag)
+		l.cache = append(l.cache, info)
 	}
 	return l.returnFromCache(limit), nil
 }

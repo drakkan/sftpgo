@@ -29,6 +29,7 @@ type FileInfo struct {
 	modTime     time.Time
 	mode        os.FileMode
 	metadata    map[string]string
+	etag        string
 }
 
 // NewFileInfo creates file info.
@@ -87,6 +88,17 @@ func (fi *FileInfo) Sys() any {
 
 func (fi *FileInfo) setMetadata(value map[string]string) {
 	fi.metadata = value
+}
+
+func (fi *FileInfo) setETag(etag *string) {
+	fi.etag = util.GetStringFromPointer(etag)
+}
+
+func getETag(fi os.FileInfo) string {
+	if info, ok := fi.(*FileInfo); ok {
+		return info.etag
+	}
+	return ""
 }
 
 func (fi *FileInfo) setMetadataFromPointerVal(value map[string]*string) {
