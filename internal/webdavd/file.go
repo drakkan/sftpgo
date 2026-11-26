@@ -222,8 +222,10 @@ func (f *webDavFile) Read(p []byte) (n int, err error) {
 
 	n, err = f.reader.Read(p)
 	f.BytesSent.Add(int64(n))
-	if err == nil {
-		err = f.CheckRead()
+	if err == nil || err == io.EOF {
+		if errCheck := f.CheckRead(); errCheck != nil {
+			err = errCheck
+		}
 	}
 	if err != nil && err != io.EOF {
 		f.TransferError(err)

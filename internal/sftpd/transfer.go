@@ -111,8 +111,10 @@ func (t *transfer) ReadAt(p []byte, off int64) (n int, err error) {
 	n, err = t.readerAt.ReadAt(p, off)
 	t.BytesSent.Add(int64(n))
 
-	if err == nil {
-		err = t.CheckRead()
+	if err == nil || err == io.EOF {
+		if errCheck := t.CheckRead(); errCheck != nil {
+			err = errCheck
+		}
 	}
 	if err != nil && err != io.EOF {
 		if t.GetType() == common.TransferDownload {

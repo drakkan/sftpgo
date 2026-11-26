@@ -2751,3 +2751,33 @@ func TestStatVFSNegativeUsedQuota(t *testing.T) {
 		assert.LessOrEqual(t, stat.Ffree, stat.Files)
 	}
 }
+
+func TestTransferReadQuotaAtEOF(t *testing.T) {
+	testfile := "testfile_read_eof"
+	err := os.WriteFile(testfile, []byte("test data"), 0666)
+	assert.NoError(t, err)
+	file, err := os.Open(testfile)
+	require.NoError(t, err)
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "testuser",
+		},
+	}
+	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
+	conn := common.NewBaseConnection("", common.ProtocolSFTP, "", "", user)
+	baseTransfer := common.NewBaseTransfer(file, conn, nil, file.Name(), file.Name(), testfile,
+		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedDLSize: 4})
+	transfer := newTransfer(baseTransfer, nil, nil, nil)
+	// the read reaches the end of the file and returns the data together with io.EOF
+	_, err = transfer.ReadAt(make([]byte, 32), 0)
+	if assert.Error(t, err) {
+		assert.ErrorIs(t, err, sftp.ErrSSHFxFailure)
+		assert.ErrorIs(t, err, common.ErrReadQuotaExceeded)
+	}
+	assert.ErrorIs(t, transfer.ErrTransfer, common.ErrReadQuotaExceeded)
+	err = transfer.Close()
+	assert.Error(t, err)
+
+	err = os.Remove(testfile)
+	assert.NoError(t, err)
+}

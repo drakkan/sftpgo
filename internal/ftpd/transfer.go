@@ -61,8 +61,10 @@ func (t *transfer) Read(p []byte) (n int, err error) {
 	n, err = t.reader.Read(p)
 	t.BytesSent.Add(int64(n))
 
-	if err == nil {
-		err = t.CheckRead()
+	if err == nil || err == io.EOF {
+		if errCheck := t.CheckRead(); errCheck != nil {
+			err = errCheck
+		}
 	}
 	if err != nil && err != io.EOF {
 		t.TransferError(err)
