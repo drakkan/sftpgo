@@ -104,8 +104,8 @@ func (q *quotaUpdater) updateUserQuota(username string, files int, size int64) {
 	defer q.Unlock()
 
 	obj := q.pendingUserQuotaUpdates[username]
-	obj.size += size
-	obj.files += files
+	obj.size = saturatingAdd(obj.size, size)
+	obj.files = saturatingAddInt(obj.files, files)
 	if obj.files == 0 && obj.size == 0 {
 		delete(q.pendingUserQuotaUpdates, username)
 		return
@@ -134,8 +134,8 @@ func (q *quotaUpdater) updateFolderQuota(name string, files int, size int64) {
 	defer q.Unlock()
 
 	obj := q.pendingFolderQuotaUpdates[name]
-	obj.size += size
-	obj.files += files
+	obj.size = saturatingAdd(obj.size, size)
+	obj.files = saturatingAddInt(obj.files, files)
 	if obj.files == 0 && obj.size == 0 {
 		delete(q.pendingFolderQuotaUpdates, name)
 		return
@@ -164,8 +164,8 @@ func (q *quotaUpdater) updateUserTransferQuota(username string, ulSize, dlSize i
 	defer q.Unlock()
 
 	obj := q.pendingTransferQuotaUpdates[username]
-	obj.ulSize += ulSize
-	obj.dlSize += dlSize
+	obj.ulSize = saturatingAdd(obj.ulSize, ulSize)
+	obj.dlSize = saturatingAdd(obj.dlSize, dlSize)
 	if obj.ulSize == 0 && obj.dlSize == 0 {
 		delete(q.pendingTransferQuotaUpdates, username)
 		return

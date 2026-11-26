@@ -6355,6 +6355,15 @@ func TestUpdateUserTransferQuotaUsage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, usedUploadDataTransfer+1, user.UsedUploadDataTransfer)
 	assert.Equal(t, usedDownloadDataTransfer+1, user.UsedDownloadDataTransfer)
+	// the counters must not overflow
+	u.UsedUploadDataTransfer = math.MaxInt64
+	u.UsedDownloadDataTransfer = math.MaxInt64
+	_, err = httpdtest.UpdateTransferQuotaUsage(u, "add", http.StatusOK)
+	assert.NoError(t, err)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(math.MaxInt64), user.UsedUploadDataTransfer)
+	assert.Equal(t, int64(math.MaxInt64), user.UsedDownloadDataTransfer)
 
 	token, err := getJWTAPITokenFromTestServer(defaultTokenAuthUser, defaultTokenAuthPass)
 	assert.NoError(t, err)
@@ -6404,6 +6413,16 @@ func TestUpdateUserQuotaUsage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 2*usedQuotaFiles, user.UsedQuotaFiles)
 	assert.Equal(t, 2*usedQuotaSize, user.UsedQuotaSize)
+	// the counters must not overflow
+	u.UsedQuotaSize = math.MaxInt64
+	u.UsedQuotaFiles = math.MaxInt
+	_, err = httpdtest.UpdateQuotaUsage(u, "add", http.StatusOK)
+	assert.NoError(t, err)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(math.MaxInt64), user.UsedQuotaSize)
+	assert.Equal(t, math.MaxInt, user.UsedQuotaFiles)
+	u.UsedQuotaSize = usedQuotaSize
 	u.UsedQuotaFiles = -1
 	_, err = httpdtest.UpdateQuotaUsage(u, "", http.StatusBadRequest)
 	assert.NoError(t, err)
@@ -7576,6 +7595,16 @@ func TestUpdateFolderQuotaUsage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 2*usedQuotaFiles, folder.UsedQuotaFiles)
 	assert.Equal(t, 2*usedQuotaSize, folder.UsedQuotaSize)
+	// the counters must not overflow
+	f.UsedQuotaSize = math.MaxInt64
+	f.UsedQuotaFiles = math.MaxInt
+	_, err = httpdtest.UpdateFolderQuotaUsage(f, "add", http.StatusOK)
+	assert.NoError(t, err)
+	folder, _, err = httpdtest.GetFolderByName(f.Name, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(math.MaxInt64), folder.UsedQuotaSize)
+	assert.Equal(t, math.MaxInt, folder.UsedQuotaFiles)
+	f.UsedQuotaFiles = usedQuotaFiles
 	f.UsedQuotaSize = -1
 	_, err = httpdtest.UpdateFolderQuotaUsage(f, "", http.StatusBadRequest)
 	assert.NoError(t, err)

@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -3556,6 +3557,26 @@ func hashUserPassword(user *User) error {
 	user.Password = hashedPwd
 	user.LastPasswordChange = util.GetTimeAsMsSinceEpoch(time.Now())
 	return nil
+}
+
+func saturatingAdd(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return math.MinInt64
+	}
+	return a + b
+}
+
+func saturatingAddInt(a, b int) int {
+	if b > 0 && a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	if b < 0 && a < math.MinInt-b {
+		return math.MinInt
+	}
+	return a + b
 }
 
 // ValidateFolder returns an error if the folder is not valid

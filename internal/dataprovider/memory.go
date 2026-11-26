@@ -294,8 +294,8 @@ func (p *MemoryProvider) updateTransferQuota(username string, uploadSize, downlo
 		user.UsedUploadDataTransfer = uploadSize
 		user.UsedDownloadDataTransfer = downloadSize
 	} else {
-		user.UsedUploadDataTransfer += uploadSize
-		user.UsedDownloadDataTransfer += downloadSize
+		user.UsedUploadDataTransfer = saturatingAdd(user.UsedUploadDataTransfer, uploadSize)
+		user.UsedDownloadDataTransfer = saturatingAdd(user.UsedDownloadDataTransfer, downloadSize)
 	}
 	user.LastQuotaUpdate = util.GetTimeAsMsSinceEpoch(time.Now())
 	providerLog(logger.LevelDebug, "transfer quota updated for user %q, ul increment: %v dl increment: %v is reset? %v",
@@ -319,8 +319,8 @@ func (p *MemoryProvider) updateQuota(username string, filesAdd int, sizeAdd int6
 		user.UsedQuotaSize = sizeAdd
 		user.UsedQuotaFiles = filesAdd
 	} else {
-		user.UsedQuotaSize += sizeAdd
-		user.UsedQuotaFiles += filesAdd
+		user.UsedQuotaSize = saturatingAdd(user.UsedQuotaSize, sizeAdd)
+		user.UsedQuotaFiles = saturatingAddInt(user.UsedQuotaFiles, filesAdd)
 	}
 	user.LastQuotaUpdate = util.GetTimeAsMsSinceEpoch(time.Now())
 	providerLog(logger.LevelDebug, "quota updated for user %q, files increment: %v size increment: %v is reset? %v",
@@ -964,8 +964,8 @@ func (p *MemoryProvider) updateFolderQuota(name string, filesAdd int, sizeAdd in
 		folder.UsedQuotaSize = sizeAdd
 		folder.UsedQuotaFiles = filesAdd
 	} else {
-		folder.UsedQuotaSize += sizeAdd
-		folder.UsedQuotaFiles += filesAdd
+		folder.UsedQuotaSize = saturatingAdd(folder.UsedQuotaSize, sizeAdd)
+		folder.UsedQuotaFiles = saturatingAddInt(folder.UsedQuotaFiles, filesAdd)
 	}
 	folder.LastQuotaUpdate = util.GetTimeAsMsSinceEpoch(time.Now())
 	p.dbHandle.vfolders[name] = folder
