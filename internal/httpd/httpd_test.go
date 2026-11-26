@@ -19839,6 +19839,104 @@ func (r *abortingReader) Read(p []byte) (int, error) {
 	return 0, errors.New("simulated client abort")
 }
 
+func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	data := func(size int) []byte {
+		b := make([]byte, size)
+		_, err := rand.Read(b)
+		require.NoError(t, err)
+		return b
+	}
+	getDiskUsage := func(root string) (int64, int) {
+		var size int64
+		var files int
+		err := filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.Mode().IsRegular() {
+				size += info.Size()
+				files++
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		return size, files
+	}
+	upload := func(t *testing.T, token string, name string, content []byte) {
+		req, err := http.NewRequest(http.MethodPost, userUploadFilePath+"?path="+name, bytes.NewBuffer(content))
+		require.NoError(t, err)
+		setBearerForReq(req, token)
+		rr := executeRequest(req)
+		checkResponseCode(t, http.StatusCreated, rr)
+	}
+
+	testCases := []struct {
+		name  string
+		sizes []int
+	}{
+		{"new file", []int{65535}},
+		{"empty file", []int{0}},
+		{"overwrite with a smaller file", []int{10000, 100}},
+		{"overwrite with a larger file", []int{100, 10000}},
+	}
+
+	for _, uploadMode := range []int{common.UploadModeStandard, common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		for _, quota := range []struct {
+			size  int64
+			files int
+			crypt bool
+		}{
+			{size: 100 * 1024 * 1024},
+			{files: 1000},
+			{size: 100 * 1024 * 1024, crypt: true},
+		} {
+			u := getTestUser()
+			if quota.crypt {
+				u.FsConfig.Provider = sdk.CryptedFilesystemProvider
+				u.FsConfig.CryptConfig.Passphrase = kms.NewPlainSecret("testPassphrase")
+			}
+			u.QuotaSize = quota.size
+			u.QuotaFiles = quota.files
+			user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+			require.NoError(t, err)
+			token, err := getJWTAPIUserTokenFromTestServer(user.Username, defaultPassword)
+			require.NoError(t, err)
+			for idx, tc := range testCases {
+				desc := fmt.Sprintf("upload mode %d, quota size %d, files %d, crypt %t, case %q", uploadMode,
+					quota.size, quota.files, quota.crypt, tc.name)
+				// each case starts from a quota usage matching the disk
+				_, err = httpdtest.StartQuotaScan(user, http.StatusAccepted)
+				require.NoError(t, err)
+				assert.Eventually(t, func() bool {
+					scans, _, err := httpdtest.GetQuotaScans(http.StatusOK)
+					return err == nil && len(scans) == 0
+				}, 2*time.Second, 50*time.Millisecond)
+				name := fmt.Sprintf("file%d.dat", idx)
+				for _, size := range tc.sizes {
+					upload(t, token, name, data(size))
+				}
+				diskSize, diskFiles := getDiskUsage(user.GetHomeDir())
+				assert.Eventually(t, func() bool {
+					user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+					return err == nil && user.UsedQuotaSize == diskSize && user.UsedQuotaFiles == diskFiles
+				}, 2*time.Second, 50*time.Millisecond, desc)
+				if user.UsedQuotaSize != diskSize || user.UsedQuotaFiles != diskFiles {
+					t.Logf("%s: quota size %d files %d, disk size %d files %d", desc, user.UsedQuotaSize,
+						user.UsedQuotaFiles, diskSize, diskFiles)
+				}
+			}
+			_, err = httpdtest.RemoveUser(user, http.StatusOK)
+			assert.NoError(t, err)
+			err = os.RemoveAll(user.GetHomeDir())
+			assert.NoError(t, err)
+		}
+	}
+}
+
 func TestWebUploadSingleFile(t *testing.T) {
 	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
 	assert.NoError(t, err)

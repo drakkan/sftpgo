@@ -61,7 +61,10 @@ type BaseTransfer struct {
 	mTime           time.Time
 	transferQuota   dataprovider.TransferQuota
 	metadata        map[string]string
-	finalInfo       fs.FileInfo
+	// end offset of the farthest write since the transfer start or the last truncate
+	writeExtent atomic.Int64
+	// set if the uploaded file was removed by the transfer itself
+	fileRemoved bool
 	sync.Mutex
 	errAbort    error
 	ErrTransfer error
@@ -135,6 +138,22 @@ func (t *BaseTransfer) GetDownloadedSize() int64 {
 // GetUploadedSize returns the transferred size
 func (t *BaseTransfer) GetUploadedSize() int64 {
 	return t.BytesReceived.Load()
+}
+
+// TrackWrite records that n bytes were written at the specified offset
+func (t *BaseTransfer) TrackWrite(off int64, n int) {
+	if n > 0 {
+		t.updateWriteExtent(off + int64(n))
+	}
+}
+
+func (t *BaseTransfer) updateWriteExtent(end int64) {
+	for {
+		current := t.writeExtent.Load()
+		if end <= current || t.writeExtent.CompareAndSwap(current, end) {
+			return
+		}
+	}
 }
 
 // GetStartTime returns the start time
@@ -322,6 +341,7 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 					fsPath, size, t.MaxWriteSize, initialSize, err)
 				return initialSize, err
 			}
+			writeExtent := t.writeExtent.Swap(0)
 			err := t.File.Truncate(size)
 			if err == nil {
 				t.Lock()
@@ -350,6 +370,8 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 					t.BytesSent.Store(0)
 				}
 				t.Unlock()
+			} else {
+				t.updateWriteExtent(writeExtent)
 			}
 			t.Connection.Log(logger.LevelDebug, "file %q truncated to size %v max write size %v new initial size %v err: %v",
 				fsPath, size, t.MaxWriteSize, t.InitialSize, err)
@@ -400,42 +422,24 @@ func (t *BaseTransfer) TransferError(err error) {
 		t.BytesReceived.Load(), elapsed)
 }
 
-func (t *BaseTransfer) getUploadFileSize() (int64, int, error) {
-	var fileSize int64
-	var deletedFiles int
+func (t *BaseTransfer) getUploadFileSize() int64 {
+	if t.fileRemoved {
+		return 0
+	}
+	return vfs.GetStoredSize(t.Fs, max(t.InitialSize-t.truncatedSize, t.writeExtent.Load()))
+}
 
-	switch dataprovider.GetQuotaTracking() {
-	case 0:
-		return fileSize, deletedFiles, errors.New("quota tracking disabled")
-	case 2:
-		if !t.Connection.User.HasQuotaRestrictions() {
-			vfolder, err := t.Connection.User.GetVirtualFolderForPath(path.Dir(t.requestPath))
-			if err != nil {
-				return fileSize, deletedFiles, errors.New("quota tracking disabled for this user")
-			}
-			if vfolder.IsIncludedInUserQuota() {
-				return fileSize, deletedFiles, errors.New("quota tracking disabled for this user and folder included in user quota")
-			}
-		}
+func (t *BaseTransfer) removePartialCryptFile() {
+	if t.ErrTransfer == nil || t.fileRemoved || !vfs.IsCryptOsFs(t.Fs) {
+		return
 	}
-
-	info, err := t.Fs.Stat(t.fsPath)
-	if err == nil {
-		fileSize = info.Size()
-		t.finalInfo = info
+	if err := t.Fs.Remove(t.fsPath, false); err != nil {
+		t.Connection.Log(logger.LevelWarn, "error removing partial crypto file %q: %v", t.fsPath, err)
+		return
 	}
-	if t.ErrTransfer != nil && vfs.IsCryptOsFs(t.Fs) {
-		errDelete := t.Fs.Remove(t.fsPath, false)
-		if errDelete != nil {
-			t.Connection.Log(logger.LevelWarn, "error removing partial crypto file %q: %v", t.fsPath, errDelete)
-		} else {
-			fileSize = 0
-			deletedFiles = 1
-			t.BytesReceived.Store(0)
-			t.MinWriteOffset = 0
-		}
-	}
-	return fileSize, deletedFiles, err
+	t.fileRemoved = true
+	t.BytesReceived.Store(0)
+	t.MinWriteOffset = 0
 }
 
 // Close it is called when the transfer is completed.
@@ -459,6 +463,7 @@ func (t *BaseTransfer) Close() error {
 		// if quota is exceeded we try to remove the partial file for uploads to local filesystem
 		err = t.Fs.Remove(t.effectiveFsPath, false)
 		if err == nil {
+			t.fileRemoved = true
 			t.BytesReceived.Store(0)
 			t.MinWriteOffset = 0
 		}
@@ -477,6 +482,7 @@ func (t *BaseTransfer) Close() error {
 			t.Connection.Log(logger.LevelWarn, "atomic upload completed with error: \"%v\", delete temporary file: %q, deletion error: %v",
 				t.ErrTransfer, t.effectiveFsPath, err)
 			if err == nil {
+				t.fileRemoved = true
 				t.BytesReceived.Store(0)
 				t.MinWriteOffset = 0
 			}
@@ -491,19 +497,13 @@ func (t *BaseTransfer) Close() error {
 		_ = ExecuteActionNotification(t.Connection, operationDownload, t.fsPath, t.requestPath, "", "", "",
 			t.BytesSent.Load(), t.ErrTransfer, elapsed, t.metadata)
 	} else {
-		statSize, deletedFiles, errStat := t.getUploadFileSize()
-		if errStat == nil {
-			uploadFileSize = statSize
-		} else {
-			uploadFileSize = t.BytesReceived.Load() + t.MinWriteOffset
-			if t.Fs.IsNotExist(errStat) {
-				uploadFileSize = 0
-				numFiles--
-			}
+		t.removePartialCryptFile()
+		uploadFileSize = t.getUploadFileSize()
+		if t.fileRemoved {
+			numFiles--
 		}
-		numFiles -= deletedFiles
-		t.Connection.Log(logger.LevelDebug, "upload file size %d, num files %d, deleted files %d, fs path %q",
-			uploadFileSize, numFiles, deletedFiles, t.fsPath)
+		t.Connection.Log(logger.LevelDebug, "upload file size %d, num files %d, removed %t, fs path %q",
+			uploadFileSize, numFiles, t.fileRemoved, t.fsPath)
 		numFiles, uploadFileSize = t.executeUploadHook(numFiles, uploadFileSize, elapsed)
 		t.updateQuota(numFiles, uploadFileSize)
 		t.updateTimes()
@@ -512,7 +512,6 @@ func (t *BaseTransfer) Close() error {
 			t.ErrTransfer)
 	}
 	if t.ErrTransfer != nil {
-		t.finalInfo = nil
 		t.Connection.Log(logger.LevelError, "transfer error: %v, path: %q", t.ErrTransfer, t.fsPath)
 		if err == nil {
 			err = t.ErrTransfer
@@ -561,6 +560,7 @@ func (t *BaseTransfer) executeUploadHook(numFiles int, fileSize, elapsed int64) 
 		if err == nil {
 			numFiles--
 			fileSize = 0
+			t.fileRemoved = true
 			t.BytesReceived.Store(0)
 			t.MinWriteOffset = 0
 		} else {
@@ -583,16 +583,7 @@ func (t *BaseTransfer) updateTimes() {
 		err := t.Fs.Chtimes(t.fsPath, t.aTime, t.mTime, false)
 		t.Connection.Log(logger.LevelDebug, "set times for file %q, atime: %v, mtime: %v, err: %v",
 			t.fsPath, t.aTime, t.mTime, err)
-		if err == nil && t.finalInfo != nil {
-			t.finalInfo = vfs.NewFileInfo(t.finalInfo.Name(), false, t.finalInfo.Size(), t.mTime, true)
-		}
 	}
-}
-
-// GetFinalInfo returns information about the uploaded file, or nil if
-// unavailable
-func (t *BaseTransfer) GetFinalInfo() fs.FileInfo {
-	return t.finalInfo
 }
 
 func (t *BaseTransfer) updateQuota(numFiles int, fileSize int64) bool {

@@ -5933,6 +5933,358 @@ func TestQuotaRename(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func getDiskUsage(t *testing.T, root string) (int64, int) {
+	var size int64
+	var files int
+	err := filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() {
+			size += info.Size()
+			files++
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return size, files
+}
+
+func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	data := func(size int) []byte {
+		b := make([]byte, size)
+		_, err := rand.Read(b)
+		require.NoError(t, err)
+		return b
+	}
+	createFile := func(t *testing.T, client *sftp.Client, name string, size int) {
+		f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+		require.NoError(t, err)
+		_, err = f.Write(data(size))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+
+	testCases := []struct {
+		name       string
+		op         func(t *testing.T, client *sftp.Client, name string)
+		sequential bool
+	}{
+		{"sequential", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 65535)
+		}, true},
+		{"empty file", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 0)
+		}, true},
+		{"out of order", func(t *testing.T, client *sftp.Client, name string) {
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(4096), 4096)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(4096), 0)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		}, false},
+		{"sparse", func(t *testing.T, client *sftp.Client, name string) {
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(100), 1024*1024)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		}, false},
+		{"same block rewritten", func(t *testing.T, client *sftp.Client, name string) {
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			for range 5 {
+				_, err = f.WriteAt(data(4096), 0)
+				require.NoError(t, err)
+			}
+			require.NoError(t, f.Close())
+		}, false},
+		{"truncate handle", func(t *testing.T, client *sftp.Client, name string) {
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(10000), 0)
+			require.NoError(t, err)
+			require.NoError(t, f.Truncate(0))
+			_, err = f.WriteAt(data(500), 0)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		}, false},
+		{"truncate handle to a larger size", func(t *testing.T, client *sftp.Client, name string) {
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(1000), 0)
+			require.NoError(t, err)
+			require.NoError(t, f.Truncate(5000))
+			require.NoError(t, f.Close())
+		}, false},
+		{"resume without append", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 10000)
+			f, err := client.OpenFile(name, os.O_WRONLY)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(5000), 10000)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		}, false},
+		{"resume with append", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 10000)
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_APPEND)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(5000), 10000)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		}, false},
+		{"in place rewrite", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 10000)
+			f, err := client.OpenFile(name, os.O_WRONLY)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(100), 0)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+		}, false},
+		{"overwrite with a smaller file", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 10000)
+			createFile(t, client, name, 100)
+		}, true},
+		{"overwrite with a larger file", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 100)
+			createFile(t, client, name, 10000)
+		}, true},
+	}
+
+	for _, uploadMode := range []int{common.UploadModeStandard, common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		for _, quota := range []struct {
+			size  int64
+			files int
+			crypt bool
+		}{
+			{size: 100 * 1024 * 1024},
+			{files: 1000},
+			{size: 100 * 1024 * 1024, crypt: true},
+		} {
+			u := getTestUser(false)
+			if quota.crypt {
+				u = getTestUserWithCryptFs(false)
+			}
+			u.QuotaSize = quota.size
+			u.QuotaFiles = quota.files
+			user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+			require.NoError(t, err)
+			conn, client, err := getSftpClient(user, false)
+			if assert.NoError(t, err) {
+				for idx, tc := range testCases {
+					if quota.crypt && !tc.sequential {
+						// CryptFs supports sequential writes only
+						continue
+					}
+					desc := fmt.Sprintf("upload mode %d, quota size %d, files %d, crypt %t, case %q", uploadMode,
+						quota.size, quota.files, quota.crypt, tc.name)
+					// each case starts from a quota usage matching the disk
+					_, err = httpdtest.StartQuotaScan(user, http.StatusAccepted)
+					require.NoError(t, err)
+					assert.Eventually(t, func() bool {
+						scans, _, err := httpdtest.GetQuotaScans(http.StatusOK)
+						return err == nil && len(scans) == 0
+					}, 2*time.Second, 50*time.Millisecond)
+					tc.op(t, client, fmt.Sprintf("file%d.dat", idx))
+					diskSize, diskFiles := getDiskUsage(t, user.GetHomeDir())
+					assert.Eventually(t, func() bool {
+						user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+						return err == nil && user.UsedQuotaSize == diskSize && user.UsedQuotaFiles == diskFiles
+					}, 2*time.Second, 50*time.Millisecond, desc)
+					if user.UsedQuotaSize != diskSize || user.UsedQuotaFiles != diskFiles {
+						t.Logf("%s: quota size %d files %d, disk size %d files %d", desc, user.UsedQuotaSize,
+							user.UsedQuotaFiles, diskSize, diskFiles)
+					}
+				}
+				client.Close()
+				conn.Close()
+			}
+			_, err = httpdtest.RemoveUser(user, http.StatusOK)
+			assert.NoError(t, err)
+			err = os.RemoveAll(user.GetHomeDir())
+			assert.NoError(t, err)
+		}
+	}
+}
+
+func TestUploadQuotaConcurrentChanges(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	common.Config.UploadMode = common.UploadModeStandard
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	data := make([]byte, 65535)
+	_, err := rand.Read(data)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name   string
+		change func(t *testing.T, client *sftp.Client, name string)
+		exact  bool
+	}{
+		{"rename", func(t *testing.T, client *sftp.Client, name string) {
+			require.NoError(t, client.Rename(name, name+".renamed"))
+		}, true},
+		{"delete", func(t *testing.T, client *sftp.Client, name string) {
+			require.NoError(t, client.Remove(name))
+		}, false},
+		{"truncate", func(t *testing.T, client *sftp.Client, name string) {
+			require.NoError(t, client.Truncate(name, 10))
+		}, false},
+	}
+	for _, quota := range []struct {
+		size  int64
+		files int
+	}{
+		{size: 100 * 1024 * 1024},
+		{files: 1000},
+	} {
+		u := getTestUser(false)
+		u.QuotaSize = quota.size
+		u.QuotaFiles = quota.files
+		user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+		require.NoError(t, err)
+		conn, client, err := getSftpClient(user, false)
+		if assert.NoError(t, err) {
+			for idx, tc := range testCases {
+				desc := fmt.Sprintf("quota size %d, files %d, case %q", quota.size, quota.files, tc.name)
+				_, err = httpdtest.StartQuotaScan(user, http.StatusAccepted)
+				require.NoError(t, err)
+				assert.Eventually(t, func() bool {
+					scans, _, err := httpdtest.GetQuotaScans(http.StatusOK)
+					return err == nil && len(scans) == 0
+				}, 2*time.Second, 50*time.Millisecond)
+				name := fmt.Sprintf("file%d.dat", idx)
+				f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+				require.NoError(t, err)
+				_, err = f.WriteAt(data, 0)
+				require.NoError(t, err)
+				tc.change(t, client, name)
+				_, err = f.WriteAt(data, int64(len(data)))
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+
+				diskSize, diskFiles := getDiskUsage(t, user.GetHomeDir())
+				user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+				require.NoError(t, err)
+				if tc.exact {
+					assert.Equal(t, diskSize, user.UsedQuotaSize, desc)
+				} else {
+					// the bytes written after the change are charged
+					assert.GreaterOrEqual(t, user.UsedQuotaSize, diskSize, desc)
+				}
+				assert.Equal(t, diskFiles, user.UsedQuotaFiles, desc)
+			}
+			client.Close()
+			conn.Close()
+		}
+		_, err = httpdtest.RemoveUser(user, http.StatusOK)
+		assert.NoError(t, err)
+		err = os.RemoveAll(user.GetHomeDir())
+		assert.NoError(t, err)
+	}
+}
+
+func TestRenameAcrossRootsSourceNotRemoved(t *testing.T) {
+	if runtime.GOOS == osWindows || os.Geteuid() == 0 {
+		t.Skip("this test requires a non root user on a POSIX system")
+	}
+	usePubKey := false
+	mappedPath := filepath.Join(os.TempDir(), "vdir_move")
+	folderName := filepath.Base(mappedPath)
+	vdirPath := "/vdir"
+	u := getTestUser(usePubKey)
+	u.QuotaFiles = 100
+	u.VirtualFolders = append(u.VirtualFolders, vfs.VirtualFolder{
+		BaseVirtualFolder: vfs.BaseVirtualFolder{
+			Name: folderName,
+		},
+		VirtualPath: vdirPath,
+		QuotaFiles:  100,
+		QuotaSize:   100 * 1024 * 1024,
+	})
+	f := vfs.BaseVirtualFolder{
+		Name:       folderName,
+		MappedPath: mappedPath,
+	}
+	_, _, err := httpdtest.AddFolder(f, http.StatusCreated)
+	require.NoError(t, err)
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	conn, client, err := getSftpClient(user, usePubKey)
+	if assert.NoError(t, err) {
+		defer conn.Close()
+		defer client.Close()
+
+		testFileSize := int64(65535)
+		require.NoError(t, client.Mkdir("src"))
+		require.NoError(t, writeSFTPFile("src/file", testFileSize, client))
+		// the source directory does not allow to remove the file after the copy
+		require.NoError(t, client.Chmod("src", 0o555))
+		for _, name := range []string{"file1", "file2"} {
+			err = client.Rename("src/file", path.Join(vdirPath, name))
+			assert.ErrorIs(t, err, os.ErrPermission)
+		}
+		require.NoError(t, client.Chmod("src", 0o755))
+		// the source file is still there and the copies are charged to the folder
+		info, err := client.Stat("src/file")
+		if assert.NoError(t, err) {
+			assert.Equal(t, testFileSize, info.Size())
+		}
+		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, 1, user.UsedQuotaFiles)
+		assert.Equal(t, testFileSize, user.UsedQuotaSize)
+		folderSize, folderFiles := getDiskUsage(t, mappedPath)
+		assert.Equal(t, 2, folderFiles)
+		folder, _, err := httpdtest.GetFolderByName(folderName, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, folderFiles, folder.UsedQuotaFiles)
+		assert.Equal(t, folderSize, folder.UsedQuotaSize)
+		// directory trees: in tree1 the file is moved and then its directory cannot be
+		// removed, in tree2 the file is copied and then it cannot be removed
+		require.NoError(t, client.MkdirAll("tree1/sub/deep"))
+		require.NoError(t, writeSFTPFile("tree1/sub/deep/file", 4000, client))
+		require.NoError(t, client.MkdirAll("tree2/sub"))
+		require.NoError(t, writeSFTPFile("tree2/sub/file", 2000, client))
+		for _, name := range []string{"tree1", "tree2"} {
+			require.NoError(t, client.Chmod(path.Join(name, "sub"), 0o555))
+			err = client.Rename(name, path.Join(vdirPath, name))
+			assert.ErrorIs(t, err, os.ErrPermission)
+			require.NoError(t, client.Chmod(path.Join(name, "sub"), 0o755))
+		}
+		_, err = client.Stat("tree1/sub/deep/file")
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		_, err = client.Stat("tree2/sub/file")
+		assert.NoError(t, err)
+		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+		assert.NoError(t, err)
+		homeSize, homeFiles := getDiskUsage(t, user.GetHomeDir())
+		assert.Equal(t, 2, homeFiles)
+		assert.Equal(t, homeFiles, user.UsedQuotaFiles)
+		assert.Equal(t, homeSize, user.UsedQuotaSize)
+		folderSize, folderFiles = getDiskUsage(t, mappedPath)
+		assert.Equal(t, 4, folderFiles)
+		folder, _, err = httpdtest.GetFolderByName(folderName, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, folderFiles, folder.UsedQuotaFiles)
+		assert.Equal(t, folderSize, folder.UsedQuotaSize)
+	}
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveFolder(vfs.BaseVirtualFolder{Name: folderName}, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(mappedPath)
+	assert.NoError(t, err)
+}
+
 func TestQuotaScan(t *testing.T) {
 	usePubKey := false
 	user, _, err := httpdtest.AddUser(getTestUser(usePubKey), http.StatusCreated)
@@ -11621,6 +11973,75 @@ func TestSSHCommandMaxTransfers(t *testing.T) {
 }
 
 // Start SCP tests
+func TestSCPUploadQuotaMatchesDiskUsage(t *testing.T) {
+	if scpPath == "" {
+		t.Skip("scp command not found, unable to execute this test")
+	}
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	localPath := filepath.Join(homeBasePath, "scp_quota.dat")
+	upload := func(t *testing.T, user dataprovider.User, name string, size int64) {
+		require.NoError(t, createTestFile(localPath, size))
+		remotePath := fmt.Sprintf("%v@127.0.0.1:%v", user.Username, path.Join("/", name))
+		require.NoError(t, scpUpload(localPath, remotePath, false, false))
+	}
+	testCases := []struct {
+		name  string
+		sizes []int64
+	}{
+		{"new file", []int64{65535}},
+		{"overwrite with a smaller file", []int64{10000, 100}},
+		{"overwrite with a larger file", []int64{100, 10000}},
+	}
+
+	for _, uploadMode := range []int{common.UploadModeStandard, common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		for _, quota := range []struct {
+			size  int64
+			files int
+		}{
+			{size: 100 * 1024 * 1024},
+			{files: 1000},
+		} {
+			u := getTestUser(true)
+			u.QuotaSize = quota.size
+			u.QuotaFiles = quota.files
+			user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+			require.NoError(t, err)
+			for idx, tc := range testCases {
+				desc := fmt.Sprintf("upload mode %d, quota size %d, files %d, case %q", uploadMode, quota.size,
+					quota.files, tc.name)
+				// each case starts from a quota usage matching the disk
+				_, err = httpdtest.StartQuotaScan(user, http.StatusAccepted)
+				require.NoError(t, err)
+				assert.Eventually(t, func() bool {
+					scans, _, err := httpdtest.GetQuotaScans(http.StatusOK)
+					return err == nil && len(scans) == 0
+				}, 2*time.Second, 50*time.Millisecond)
+				name := fmt.Sprintf("file%d.dat", idx)
+				for _, size := range tc.sizes {
+					upload(t, user, name, size)
+				}
+				diskSize, diskFiles := getDiskUsage(t, user.GetHomeDir())
+				assert.Eventually(t, func() bool {
+					user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+					return err == nil && user.UsedQuotaSize == diskSize && user.UsedQuotaFiles == diskFiles
+				}, 2*time.Second, 50*time.Millisecond, desc)
+				if user.UsedQuotaSize != diskSize || user.UsedQuotaFiles != diskFiles {
+					t.Logf("%s: quota size %d files %d, disk size %d files %d", desc, user.UsedQuotaSize,
+						user.UsedQuotaFiles, diskSize, diskFiles)
+				}
+			}
+			_, err = httpdtest.RemoveUser(user, http.StatusOK)
+			assert.NoError(t, err)
+			err = os.RemoveAll(user.GetHomeDir())
+			assert.NoError(t, err)
+		}
+	}
+	assert.NoError(t, os.Remove(localPath))
+}
+
 func TestSCPBasicHandling(t *testing.T) {
 	if scpPath == "" {
 		t.Skip("scp command not found, unable to execute this test")

@@ -44,6 +44,7 @@ import (
 	"github.com/sftpgo/sdk"
 	sdkkms "github.com/sftpgo/sdk/kms"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/studio-b12/gowebdav"
 	"golang.org/x/crypto/ssh"
 
@@ -1139,6 +1140,9 @@ func TestUploadETag(t *testing.T) {
 	testFileSize := int64(65535)
 	err = createTestFile(testFilePath, testFileSize)
 	assert.NoError(t, err)
+	smallTestFilePath := filepath.Join(homeBasePath, "small_"+testFileName)
+	err = createTestFile(smallTestFilePath, 100)
+	assert.NoError(t, err)
 
 	for _, tc := range []struct {
 		user    dataprovider.User
@@ -1147,7 +1151,7 @@ func TestUploadETag(t *testing.T) {
 		{getTestUser(), true},
 		{getTestUserWithCryptFs(), true},
 		{cryptUserWithQuota, true},
-		{sftpUser, false},
+		{sftpUser, true},
 		{sftpUserWithQuota, true},
 	} {
 		user, _, err := httpdtest.AddUser(tc.user, http.StatusCreated)
@@ -1168,6 +1172,19 @@ func TestUploadETag(t *testing.T) {
 			headETag, err = getETagWithHead(testFileName, user.Username, defaultPassword)
 			assert.NoError(t, err, user.Username)
 			assert.Equal(t, etag, headETag, user.Username)
+			body, err = getPropfindResponse(testFileName, user.Username, defaultPassword)
+			assert.NoError(t, err, user.Username)
+			assert.Contains(t, body, strings.Trim(etag, `"`), user.Username)
+			// overwrite with a file of a different size
+			etag, err = uploadFileGetETag(smallTestFilePath, testFileName, user.Username, defaultPassword)
+			assert.NoError(t, err, user.Username)
+			assert.NotEmpty(t, etag, user.Username)
+			headETag, err = getETagWithHead(testFileName, user.Username, defaultPassword)
+			assert.NoError(t, err, user.Username)
+			assert.Equal(t, etag, headETag, user.Username)
+			body, err = getPropfindResponse(testFileName, user.Username, defaultPassword)
+			assert.NoError(t, err, user.Username)
+			assert.Contains(t, body, strings.Trim(etag, `"`), user.Username)
 		} else {
 			assert.Empty(t, etag, user.Username)
 		}
@@ -1182,6 +1199,8 @@ func TestUploadETag(t *testing.T) {
 	err = os.RemoveAll(localUser.GetHomeDir())
 	assert.NoError(t, err)
 	err = os.Remove(testFilePath)
+	assert.NoError(t, err)
+	err = os.Remove(smallTestFilePath)
 	assert.NoError(t, err)
 }
 
@@ -2302,6 +2321,99 @@ func TestDeniedProtocols(t *testing.T) {
 	assert.NoError(t, err)
 	err = os.RemoveAll(user.GetHomeDir())
 	assert.NoError(t, err)
+}
+
+func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	data := func(size int) []byte {
+		b := make([]byte, size)
+		_, err := rand.Read(b)
+		require.NoError(t, err)
+		return b
+	}
+	getDiskUsage := func(root string) (int64, int) {
+		var size int64
+		var files int
+		err := filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.Mode().IsRegular() {
+				size += info.Size()
+				files++
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		return size, files
+	}
+	upload := func(t *testing.T, client *gowebdav.Client, name string, content []byte) {
+		require.NoError(t, client.Write(name, content, os.ModePerm))
+	}
+
+	testCases := []struct {
+		name  string
+		sizes []int
+	}{
+		{"new file", []int{65535}},
+		{"empty file", []int{0}},
+		{"overwrite with a smaller file", []int{10000, 100}},
+		{"overwrite with a larger file", []int{100, 10000}},
+	}
+
+	for _, uploadMode := range []int{common.UploadModeStandard, common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		for _, quota := range []struct {
+			size  int64
+			files int
+			crypt bool
+		}{
+			{size: 100 * 1024 * 1024},
+			{files: 1000},
+			{size: 100 * 1024 * 1024, crypt: true},
+		} {
+			u := getTestUser()
+			if quota.crypt {
+				u.FsConfig.Provider = sdk.CryptedFilesystemProvider
+				u.FsConfig.CryptConfig.Passphrase = kms.NewPlainSecret("testPassphrase")
+			}
+			u.QuotaSize = quota.size
+			u.QuotaFiles = quota.files
+			user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+			require.NoError(t, err)
+			client := getWebDavClient(user, false, nil)
+			for idx, tc := range testCases {
+				desc := fmt.Sprintf("upload mode %d, quota size %d, files %d, crypt %t, case %q", uploadMode,
+					quota.size, quota.files, quota.crypt, tc.name)
+				// each case starts from a quota usage matching the disk
+				_, err = httpdtest.StartQuotaScan(user, http.StatusAccepted)
+				require.NoError(t, err)
+				assert.Eventually(t, func() bool {
+					scans, _, err := httpdtest.GetQuotaScans(http.StatusOK)
+					return err == nil && len(scans) == 0
+				}, 2*time.Second, 50*time.Millisecond)
+				name := fmt.Sprintf("file%d.dat", idx)
+				for _, size := range tc.sizes {
+					upload(t, client, name, data(size))
+				}
+				diskSize, diskFiles := getDiskUsage(user.GetHomeDir())
+				assert.Eventually(t, func() bool {
+					user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+					return err == nil && user.UsedQuotaSize == diskSize && user.UsedQuotaFiles == diskFiles
+				}, 2*time.Second, 50*time.Millisecond, desc)
+				if user.UsedQuotaSize != diskSize || user.UsedQuotaFiles != diskFiles {
+					t.Logf("%s: quota size %d files %d, disk size %d files %d", desc, user.UsedQuotaSize,
+						user.UsedQuotaFiles, diskSize, diskFiles)
+				}
+			}
+			_, err = httpdtest.RemoveUser(user, http.StatusOK)
+			assert.NoError(t, err)
+			err = os.RemoveAll(user.GetHomeDir())
+			assert.NoError(t, err)
+		}
+	}
 }
 
 func TestQuotaLimits(t *testing.T) {

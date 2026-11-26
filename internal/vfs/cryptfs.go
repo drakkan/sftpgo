@@ -364,6 +364,14 @@ func isZeroBytesDownload(f *os.File, offset int64) (bool, error) {
 	return false, nil
 }
 
+func cryptFsStoredSize(size int64) int64 {
+	encryptedSize, err := sio.EncryptedSize(uint64(size))
+	if err != nil {
+		return size
+	}
+	return headerV10Size + int64(encryptedSize)
+}
+
 func convertCryptFsInfo(info os.FileInfo) os.FileInfo {
 	if !info.Mode().IsRegular() {
 		return info

@@ -127,9 +127,10 @@ func TestBasicHTTPFsHandling(t *testing.T) {
 		assert.NoError(t, err)
 		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
 		assert.NoError(t, err)
-		assert.Equal(t, expectedQuotaFiles, user.UsedQuotaFiles)
-		assert.Equal(t, expectedQuotaSize, user.UsedQuotaSize)
-		// execute a quota scan
+		// the failed upload to the missing directory is charged
+		assert.Equal(t, expectedQuotaFiles+1, user.UsedQuotaFiles)
+		assert.Equal(t, expectedQuotaSize+testFileSize, user.UsedQuotaSize)
+		// a quota scan fixes the usage
 		_, err = httpdtest.StartQuotaScan(user, http.StatusAccepted)
 		assert.NoError(t, err)
 		assert.Eventually(t, func() bool {
@@ -139,6 +140,10 @@ func TestBasicHTTPFsHandling(t *testing.T) {
 			}
 			return false
 		}, 1*time.Second, 50*time.Millisecond)
+		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, expectedQuotaFiles, user.UsedQuotaFiles)
+		assert.Equal(t, expectedQuotaSize, user.UsedQuotaSize)
 
 		err = client.Remove(testFileName)
 		assert.NoError(t, err)

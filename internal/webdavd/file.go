@@ -17,7 +17,6 @@ package webdavd
 import (
 	"context"
 	"encoding/xml"
-	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -143,16 +142,9 @@ func (f *webDavFile) Stat() (os.FileInfo, error) {
 }
 
 func (f *webDavFile) statUploadedFile() (os.FileInfo, error) {
-	info := f.GetFinalInfo()
-	if info == nil {
-		if !vfs.IsLocalOrCryptoFs(f.Fs) {
-			return nil, errors.New("no info available for the uploaded file")
-		}
-		var err error
-		info, err = f.Fs.Stat(f.GetFsPath())
-		if err != nil {
-			return nil, f.Connection.GetFsError(f.Fs, err)
-		}
+	info, err := f.Fs.Stat(f.GetFsPath())
+	if err != nil {
+		return nil, f.Connection.GetFsError(f.Fs, err)
 	}
 	if vfs.IsCryptOsFs(f.Fs) {
 		info = f.Fs.(*vfs.CryptFs).ConvertFileInfo(info)
@@ -247,7 +239,7 @@ func (f *webDavFile) Write(p []byte) (n int, err error) {
 	f.Connection.UpdateLastActivity()
 
 	n, err = f.writer.Write(p)
-	f.BytesReceived.Add(int64(n))
+	f.TrackWrite(f.BytesReceived.Add(int64(n))-int64(n), n)
 
 	if err == nil {
 		err = f.CheckWrite()

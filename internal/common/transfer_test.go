@@ -160,6 +160,7 @@ func TestTruncate(t *testing.T) {
 	conn := NewBaseConnection(fs.ConnectionID(), ProtocolSFTP, "", "", u)
 	transfer := NewBaseTransfer(file, conn, nil, testFile, testFile, "/transfer_test_file", TransferUpload, 0, 5,
 		100, 0, false, fs, dataprovider.TransferQuota{})
+	transfer.TrackWrite(0, 5)
 
 	err = conn.SetStat("/transfer_test_file", &StatAttributes{
 		Size:  2,
@@ -167,6 +168,7 @@ func TestTruncate(t *testing.T) {
 	})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(103), transfer.MaxWriteSize)
+	assert.Equal(t, int64(0), transfer.writeExtent.Load())
 	err = transfer.Close()
 	assert.NoError(t, err)
 	err = file.Close()
@@ -178,12 +180,14 @@ func TestTruncate(t *testing.T) {
 
 	transfer = NewBaseTransfer(file, conn, nil, testFile, testFile, "/transfer_test_file", TransferUpload, 0, 0,
 		100, 0, true, fs, dataprovider.TransferQuota{})
+	transfer.TrackWrite(0, 7)
 	// file.Stat will fail on a closed file
 	err = conn.SetStat("/transfer_test_file", &StatAttributes{
 		Size:  2,
 		Flags: StatAttrSize,
 	})
 	assert.Error(t, err)
+	assert.Equal(t, int64(7), transfer.writeExtent.Load())
 	err = transfer.Close()
 	assert.NoError(t, err)
 
@@ -322,14 +326,15 @@ func TestRemovePartialCryptoFile(t *testing.T) {
 	transfer := NewBaseTransfer(nil, conn, nil, testFile, testFile, "/transfer_test_file", TransferUpload,
 		0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
 	transfer.ErrTransfer = errors.New("test error")
-	_, _, err = transfer.getUploadFileSize()
-	assert.Error(t, err)
+	transfer.removePartialCryptFile()
+	assert.False(t, transfer.fileRemoved)
 	err = os.WriteFile(testFile, []byte("test data"), os.ModePerm)
 	assert.NoError(t, err)
-	size, deletedFiles, err := transfer.getUploadFileSize()
-	assert.NoError(t, err)
-	assert.Equal(t, int64(0), size)
-	assert.Equal(t, 1, deletedFiles)
+	transfer.TrackWrite(0, 9)
+	assert.Equal(t, vfs.GetStoredSize(fs, 9), transfer.getUploadFileSize())
+	transfer.removePartialCryptFile()
+	assert.True(t, transfer.fileRemoved)
+	assert.Equal(t, int64(0), transfer.getUploadFileSize())
 	assert.NoFileExists(t, testFile)
 	err = transfer.Close()
 	assert.Error(t, err)

@@ -15,6 +15,7 @@
 package ftpd_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -2223,6 +2224,114 @@ func TestSFTPBuffered(t *testing.T) {
 	assert.NoError(t, err)
 	err = os.RemoveAll(sftpUser.GetHomeDir())
 	assert.NoError(t, err)
+}
+
+func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	data := func(size int) []byte {
+		b := make([]byte, size)
+		_, err := rand.Read(b)
+		require.NoError(t, err)
+		return b
+	}
+	getDiskUsage := func(root string) (int64, int) {
+		var size int64
+		var files int
+		err := filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.Mode().IsRegular() {
+				size += info.Size()
+				files++
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		return size, files
+	}
+
+	testCases := []struct {
+		name string
+		op   func(t *testing.T, client *ftp.ServerConn, name string)
+	}{
+		{"new file", func(t *testing.T, client *ftp.ServerConn, name string) {
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(65535))))
+		}},
+		{"overwrite with a smaller file", func(t *testing.T, client *ftp.ServerConn, name string) {
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(10000))))
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(100))))
+		}},
+		{"overwrite with a larger file", func(t *testing.T, client *ftp.ServerConn, name string) {
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(100))))
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(10000))))
+		}},
+		{"resume at the end", func(t *testing.T, client *ftp.ServerConn, name string) {
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(10000))))
+			require.NoError(t, client.StorFrom(name, bytes.NewReader(data(5000)), 10000))
+		}},
+		// a restart marker before the end of the file is undefined in RFC 3659, clients resume
+		// from the end, but the quota must still match the disk
+		{"restart marker before the end of the file", func(t *testing.T, client *ftp.ServerConn, name string) {
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(10000))))
+			require.NoError(t, client.StorFrom(name, bytes.NewReader(data(1000)), 5000))
+		}},
+		{"append", func(t *testing.T, client *ftp.ServerConn, name string) {
+			require.NoError(t, client.Stor(name, bytes.NewReader(data(10000))))
+			require.NoError(t, client.Append(name, bytes.NewReader(data(5000))))
+		}},
+		{"append to a new file", func(t *testing.T, client *ftp.ServerConn, name string) {
+			require.NoError(t, client.Append(name, bytes.NewReader(data(5000))))
+		}},
+	}
+
+	for _, uploadMode := range []int{common.UploadModeStandard, common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		for _, quota := range []struct {
+			size  int64
+			files int
+		}{
+			{size: 100 * 1024 * 1024},
+			{files: 1000},
+		} {
+			u := getTestUser()
+			u.QuotaSize = quota.size
+			u.QuotaFiles = quota.files
+			user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+			require.NoError(t, err)
+			client, err := getFTPClient(user, true, nil)
+			if assert.NoError(t, err) {
+				for idx, tc := range testCases {
+					desc := fmt.Sprintf("upload mode %d, quota size %d, files %d, case %q", uploadMode, quota.size,
+						quota.files, tc.name)
+					// each case starts from a quota usage matching the disk
+					_, err = httpdtest.StartQuotaScan(user, http.StatusAccepted)
+					require.NoError(t, err)
+					assert.Eventually(t, func() bool {
+						scans, _, err := httpdtest.GetQuotaScans(http.StatusOK)
+						return err == nil && len(scans) == 0
+					}, 2*time.Second, 50*time.Millisecond)
+					tc.op(t, client, fmt.Sprintf("file%d.dat", idx))
+					diskSize, diskFiles := getDiskUsage(user.GetHomeDir())
+					assert.Eventually(t, func() bool {
+						user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+						return err == nil && user.UsedQuotaSize == diskSize && user.UsedQuotaFiles == diskFiles
+					}, 2*time.Second, 50*time.Millisecond, desc)
+					if user.UsedQuotaSize != diskSize || user.UsedQuotaFiles != diskFiles {
+						t.Logf("%s: quota size %d files %d, disk size %d files %d", desc, user.UsedQuotaSize,
+							user.UsedQuotaFiles, diskSize, diskFiles)
+					}
+				}
+				assert.NoError(t, client.Quit())
+			}
+			_, err = httpdtest.RemoveUser(user, http.StatusOK)
+			assert.NoError(t, err)
+			err = os.RemoveAll(user.GetHomeDir())
+			assert.NoError(t, err)
+		}
+	}
 }
 
 func TestResume(t *testing.T) {

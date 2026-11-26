@@ -157,6 +157,7 @@ func (t *transfer) WriteAt(p []byte, off int64) (n int, err error) {
 
 	n, err = t.writerAt.WriteAt(p, off)
 	t.BytesReceived.Add(int64(n))
+	t.TrackWrite(off, n)
 
 	if err == nil {
 		err = t.CheckWrite()

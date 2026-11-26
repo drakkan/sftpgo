@@ -1132,6 +1132,15 @@ func IsCryptOsFs(fs Fs) bool {
 	return fs.Name() == cryptFsName
 }
 
+// GetStoredSize returns the size used on the storage to store a file of the
+// specified size
+func GetStoredSize(fs Fs, size int64) int64 {
+	if IsCryptOsFs(fs) {
+		return cryptFsStoredSize(size)
+	}
+	return size
+}
+
 // IsSFTPFs returns true if fs is an SFTP filesystem
 func IsSFTPFs(fs Fs) bool {
 	return strings.HasPrefix(fs.Name(), sftpFsName)
@@ -1450,7 +1459,36 @@ func doRecursiveRename(fs Fs, source, target string,
 func RenameAcrossRoots(fsSrc, fsDst Fs, source, target string, srcInfo os.FileInfo, checks, uid, gid int) (int, int64, error) {
 	roots := moveRoots{source: source, target: target}
 	numFiles, filesSize, _, err := moveAcrossRoots(fsSrc, fsDst, roots, source, target, srcInfo, checks, uid, gid, 0)
-	return numFiles, filesSize, err
+	if err != nil {
+		moveErr, ok := errors.AsType[*MoveError](err)
+		if !ok {
+			moveErr = &MoveError{Err: err}
+		}
+		moveErr.MovedFiles = numFiles
+		moveErr.MovedSize = filesSize
+		return 0, 0, moveErr
+	}
+	return numFiles, filesSize, nil
+}
+
+// MoveError is returned by RenameAcrossRoots and reports what was done
+// before the error
+type MoveError struct {
+	Err error
+	// files moved to the target and removed from the source
+	MovedFiles int
+	MovedSize  int64
+	// files copied to the target and not removed from the source
+	CopiedFiles int
+	CopiedSize  int64
+}
+
+func (e *MoveError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *MoveError) Unwrap() error {
+	return e.Err
 }
 
 // moveRoots holds the paths a move across roots was requested for.
@@ -1550,7 +1588,7 @@ func moveAcrossRoots(fsSrc, fsDst Fs, roots moveRoots, source, target string, in
 		size = fi.Size()
 	}
 	if err := fsSrc.Remove(source, info.IsDir()); err != nil {
-		return numFiles, filesSize, false, err
+		return numFiles, filesSize, false, &MoveError{Err: err, CopiedFiles: 1, CopiedSize: size}
 	}
 	return numFiles + 1, filesSize + size, false, nil
 }

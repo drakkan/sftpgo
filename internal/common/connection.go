@@ -1192,6 +1192,11 @@ func (c *BaseConnection) renameInternal(virtualSourcePath, virtualTargetPath str
 		}
 	}
 	if err != nil {
+		if moveErr, ok := errors.AsType[*vfs.MoveError](err); ok {
+			files, size = moveErr.MovedFiles, moveErr.MovedSize
+			c.updateQuotaAfterFailedMove(virtualTargetPath, initialSize, moveErr)
+			err = moveErr.Err
+		}
 		checkErr, isCheckErr := errors.AsType[*renameCheckError](err)
 		if isCheckErr {
 			c.Log(logger.LevelDebug, "rename %q -> %q denied on an entry, moved files: %d, size: %d, err: %v",
@@ -1926,6 +1931,20 @@ func (c *BaseConnection) updateQuotaMoveToVFolder(dstFolder *vfs.VirtualFolder, 
 	}
 	// we cannot have a directory here, initialSize != -1 only for files
 	dataprovider.UpdateUserFolderQuota(dstFolder, &c.User, 0, filesSize-initialSize, false)
+}
+
+func (c *BaseConnection) updateQuotaAfterFailedMove(virtualTargetPath string, initialSize int64, moveErr *vfs.MoveError) {
+	if moveErr.CopiedFiles == 0 {
+		return
+	}
+	c.Log(logger.LevelWarn, "move to %q failed, copied files not removed from the source: %d, size: %d",
+		virtualTargetPath, moveErr.CopiedFiles, moveErr.CopiedSize)
+	if initialSize != -1 {
+		// a file overwriting an existing one
+		updateUserQuotaAfterFileWrite(c, virtualTargetPath, 0, moveErr.CopiedSize-initialSize)
+		return
+	}
+	updateUserQuotaAfterFileWrite(c, virtualTargetPath, moveErr.CopiedFiles, moveErr.CopiedSize)
 }
 
 func (c *BaseConnection) updateQuotaAfterRename(fs vfs.Fs, virtualSourcePath, virtualTargetPath, targetPath string,

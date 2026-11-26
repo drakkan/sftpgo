@@ -71,7 +71,7 @@ func (f *httpdFile) Write(p []byte) (n int, err error) {
 	f.Connection.UpdateLastActivity()
 
 	n, err = f.writer.Write(p)
-	f.BytesReceived.Add(int64(n))
+	f.TrackWrite(f.BytesReceived.Add(int64(n))-int64(n), n)
 
 	if err == nil {
 		err = f.CheckWrite()

@@ -76,13 +76,19 @@ func (t *transfer) Read(p []byte) (n int, err error) {
 // Write writes the uploaded contents.
 func (t *transfer) Write(p []byte) (n int, err error) {
 	t.Connection.UpdateLastActivity()
-	if err := t.CheckWriteOffset(t.seekOffset+t.BytesReceived.Load(), int64(len(p))); err != nil {
+	off := t.seekOffset
+	if off == 0 {
+		off = t.MinWriteOffset
+	}
+	off += t.BytesReceived.Load()
+	if err := t.CheckWriteOffset(off, int64(len(p))); err != nil {
 		t.TransferError(err)
 		return 0, t.ConvertError(err)
 	}
 
 	n, err = t.writer.Write(p)
 	t.BytesReceived.Add(int64(n))
+	t.TrackWrite(off, n)
 
 	if err == nil {
 		err = t.CheckWrite()
