@@ -29,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
@@ -311,6 +312,7 @@ func (m *Manager) NotifyFsEvent(event *notifier.FsEvent) {
 	m.notifLock.RLock()
 	defer m.notifLock.RUnlock()
 
+	event = sanitizeFsEvent(event)
 	for _, n := range m.notifiers {
 		n.notifyFsAction(event)
 	}
@@ -361,6 +363,39 @@ func (m *Manager) NotifyLogEvent(event notifier.LogEventType, protocol, username
 
 func sanitizeLogText(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
+}
+
+func isValidText(s string) bool {
+	return utf8.ValidString(s) && strings.IndexByte(s, 0) == -1
+}
+
+// sanitizeFsEvent returns the event as is if all its texts can be sent to the
+// plugins, otherwise a copy with the invalid texts sanitized
+func sanitizeFsEvent(event *notifier.FsEvent) *notifier.FsEvent {
+	isValid := isValidText(event.Path) && isValidText(event.TargetPath) && isValidText(event.VirtualPath) &&
+		isValidText(event.VirtualTargetPath) && isValidText(event.SSHCmd)
+	for k, v := range event.Metadata {
+		if !isValid {
+			break
+		}
+		isValid = isValidText(k) && isValidText(v)
+	}
+	if isValid {
+		return event
+	}
+	ev := *event
+	ev.Path = sanitizeLogText(ev.Path)
+	ev.TargetPath = sanitizeLogText(ev.TargetPath)
+	ev.VirtualPath = sanitizeLogText(ev.VirtualPath)
+	ev.VirtualTargetPath = sanitizeLogText(ev.VirtualTargetPath)
+	ev.SSHCmd = sanitizeLogText(ev.SSHCmd)
+	if len(ev.Metadata) > 0 {
+		ev.Metadata = make(map[string]string, len(event.Metadata))
+		for k, v := range event.Metadata {
+			ev.Metadata[sanitizeLogText(k)] = sanitizeLogText(v)
+		}
+	}
+	return &ev
 }
 
 // HasSearcher returns true if an event searcher plugin is defined

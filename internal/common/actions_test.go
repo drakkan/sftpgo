@@ -15,6 +15,8 @@
 package common
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,6 +31,7 @@ import (
 	"github.com/sftpgo/sdk"
 	"github.com/sftpgo/sdk/plugin/notifier"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/drakkan/sftpgo/v2/internal/dataprovider"
 	"github.com/drakkan/sftpgo/v2/internal/plugin"
@@ -340,4 +343,44 @@ func TestInitializeActionHandler(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, handler.called)
 	assert.Equal(t, 1, status)
+}
+
+func TestHTTPHookEventBase64(t *testing.T) {
+	invalidName := "/file" + string([]byte{0xff}) + ".txt"
+	event := &notifier.FsEvent{
+		Action:            operationRename,
+		Path:              "/home/user" + invalidName,
+		TargetPath:        "/home/user/target.txt",
+		VirtualPath:       invalidName,
+		VirtualTargetPath: "/target.txt",
+	}
+	data, err := json.Marshal(newHTTPHookEvent(event))
+	require.NoError(t, err)
+	var res map[string]any
+	err = json.Unmarshal(data, &res)
+	require.NoError(t, err)
+	assert.Equal(t, operationRename, res["action"])
+	assert.Equal(t, "/target.txt", res["virtual_target_path"])
+	assert.Equal(t, "/file�.txt", res["virtual_path"])
+	for key, expected := range map[string]string{
+		"path_base64":         event.Path,
+		"virtual_path_base64": event.VirtualPath,
+	} {
+		val, ok := res[key].(string)
+		if assert.True(t, ok, key) {
+			decoded, err := base64.StdEncoding.DecodeString(val)
+			assert.NoError(t, err)
+			assert.Equal(t, expected, string(decoded))
+		}
+	}
+	assert.NotContains(t, res, "target_path_base64")
+	assert.NotContains(t, res, "virtual_target_path_base64")
+
+	event.Path = "/home/user/file.txt"
+	event.VirtualPath = "/file.txt"
+	data, err = json.Marshal(newHTTPHookEvent(event))
+	require.NoError(t, err)
+	expected, err := json.Marshal(event)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(expected), string(data))
 }

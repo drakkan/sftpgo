@@ -17,6 +17,7 @@ package common
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
@@ -868,8 +869,10 @@ func (p *EventParams) getStringReplacements(addObjectData bool, escapeMode int) 
 		"{{.Status}}", fmt.Sprintf("%d", p.Status),
 		"{{.VirtualPath}}", p.getStringReplacement(p.VirtualPath, escapeMode),
 		"{{.EscapedVirtualPath}}", escapedVirtualPath,
+		"{{.VirtualPathBase64}}", p.getStringReplacement(base64.StdEncoding.EncodeToString([]byte(p.VirtualPath)), escapeMode),
 		"{{.FsPath}}", p.getStringReplacement(p.FsPath, escapeMode),
 		"{{.VirtualTargetPath}}", p.getStringReplacement(p.VirtualTargetPath, escapeMode),
+		"{{.VirtualTargetPathBase64}}", p.getStringReplacement(base64.StdEncoding.EncodeToString([]byte(p.VirtualTargetPath)), escapeMode),
 		"{{.FsTargetPath}}", p.getStringReplacement(p.FsTargetPath, escapeMode),
 		"{{.ObjectName}}", p.getStringReplacement(p.ObjectName, escapeMode),
 		"{{.ObjectBaseName}}", p.getStringReplacement(p.getObjectBaseName(), escapeMode),

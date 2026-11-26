@@ -17,6 +17,7 @@ package common
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -2988,4 +2989,27 @@ func TestSyncActionStopOnFailureSkipsAsyncActions(t *testing.T) {
 		return slices.Contains(getCalls(), "/failure")
 	}, 3*time.Second, 50*time.Millisecond)
 	assert.Equal(t, []string{"/check", "/next", "/failure"}, getCalls())
+}
+
+func TestVirtualPathBase64Placeholders(t *testing.T) {
+	params := EventParams{
+		Event:             operationRename,
+		VirtualPath:       "/file" + string([]byte{0xff}) + "+.txt",
+		VirtualTargetPath: "/target dir/file.txt",
+	}
+	for _, escapeMode := range []int{0, 1, 2, 3, 4} {
+		replacer := strings.NewReplacer(params.getStringReplacements(false, escapeMode)...)
+		result := replacer.Replace("{{.VirtualPathBase64}}|{{.VirtualTargetPathBase64}}")
+		if escapeMode == 3 {
+			result, _ = url.QueryUnescape(result)
+		}
+		values := strings.Split(result, "|")
+		require.Len(t, values, 2)
+		decoded, err := base64.StdEncoding.DecodeString(values[0])
+		assert.NoError(t, err)
+		assert.Equal(t, params.VirtualPath, string(decoded))
+		decoded, err = base64.StdEncoding.DecodeString(values[1])
+		assert.NoError(t, err)
+		assert.Equal(t, params.VirtualTargetPath, string(decoded))
+	}
 }

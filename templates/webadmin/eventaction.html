@@ -910,6 +910,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     <span class="shortcut">{{`{{.EscapedVirtualPath}}`}}</span> => <span data-i18n="actions.placeholders_modal.escaped_virtual_path">HTTP query string encoded path, for example "%2Fadir%2Fafile.txt".</span>
                 </p>
                 <p>
+                    <span class="shortcut">{{`{{.VirtualPathBase64}}`}}</span> => <span data-i18n="actions.placeholders_modal.virtual_path_base64">Base64 encoded path, it preserves names that are not valid UTF-8.</span>
+                </p>
+                <p>
                     <span class="shortcut">{{`{{.VirtualDirPath}}`}}</span> => <span data-i18n="actions.placeholders_modal.virtual_dir_path">Parent directory for VirtualPath, for example if VirtualPath is "/adir/afile.txt", VirtualDirPath is "/adir".</span>
                 </p>
                 <p>
@@ -929,6 +932,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 </p>
                 <p>
                     <span class="shortcut">{{`{{.VirtualTargetPath}}`}}</span> => <span data-i18n="actions.placeholders_modal.virtual_target_path">Virtual target path for renames.</span>
+                </p>
+                <p>
+                    <span class="shortcut">{{`{{.VirtualTargetPathBase64}}`}}</span> => <span data-i18n="actions.placeholders_modal.virtual_target_path_base64">Base64 encoded virtual target path.</span>
                 </p>
                 <p>
                     <span class="shortcut">{{`{{.VirtualTargetDirPath}}`}}</span> => <span data-i18n="actions.placeholders_modal.virtual_target_dir_path">Parent directory for VirtualTargetPath.</span>
