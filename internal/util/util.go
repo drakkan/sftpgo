@@ -49,6 +49,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/google/uuid"
@@ -245,7 +246,7 @@ func FoldASCII(s string) string {
 // newline-like codepoints, are rejected to prevent invisible, visually
 // confusable names and log injection.
 func IsNameValid(name string) bool {
-	if name == "" {
+	if name == "" || !utf8.ValidString(name) {
 		return false
 	}
 	if len(name) > MaxNameLength {

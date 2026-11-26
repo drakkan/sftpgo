@@ -29984,6 +29984,8 @@ func TestIsNameValid(t *testing.T) {
 		{"dot inside", "ab.cd.ef", true},
 		{"unicode that ends with dot", "你好.", false},
 		{"unicode that ends with space", "你好 ", false},
+		{"invalid UTF-8", "user\xff", false},
+		{"replacement character allowed", "user\uFFFD", true},
 	}
 
 	for _, tt := range tests {
