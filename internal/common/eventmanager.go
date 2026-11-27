@@ -441,6 +441,13 @@ func (r *eventRulesContainer) handleIDPLoginEvent(params EventParams, customFiel
 	var rulesWithSyncActions, rulesAsync []dataprovider.EventRule
 	for _, rule := range r.IPDLoginEvents {
 		if r.checkIPDLoginEventMatch(&rule.Conditions, &params) {
+			if removed := rule.RemoveUnsupportedIDPLoginActions(objectType); len(removed) > 0 {
+				eventManagerLog(logger.LevelWarn, "rule %q, actions %v skipped for event %q",
+					rule.Name, removed, params.Event)
+				if len(rule.Actions) == 0 {
+					continue
+				}
+			}
 			if err := rule.CheckActionsConsistency(objectType); err != nil {
 				eventManagerLog(logger.LevelWarn, "rule %q skipped: %v, event %q",
 					rule.Name, err, params.Event)

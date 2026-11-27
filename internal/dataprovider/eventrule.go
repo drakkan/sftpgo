@@ -1793,21 +1793,34 @@ var userSpecificActionTypes = []int{ActionTypeUserQuotaReset, ActionTypeTransfer
 	ActionTypeDataRetentionCheck, ActionTypeFilesystem,
 	ActionTypePasswordExpirationCheck, ActionTypeUserExpirationCheck}
 
-// checkIDPLoginActions checks the actions for an IDP login, objectType is the type
-// of the account logging in. User specific actions can be executed only for the
-// user logging in
-func (r *EventRule) checkIDPLoginActions(objectType string) error {
-	for _, action := range r.Actions {
-		if slices.Contains(userSpecificActionTypes, action.Type) && objectType != actionObjectUser {
-			return fmt.Errorf("action %q, type %q is only supported for user logins",
-				action.Name, getActionTypeAsString(action.Type))
-		}
+// idpLoginUserActionTypes defines the actions executed for the user logging in,
+// they are not supported for admin logins
+var idpLoginUserActionTypes = []int{ActionTypeUserQuotaReset, ActionTypeTransferQuotaReset,
+	ActionTypeDataRetentionCheck, ActionTypeFilesystem, ActionTypePasswordExpirationCheck,
+	ActionTypeUserExpirationCheck, ActionTypeUserInactivityCheck}
+
+// RemoveUnsupportedIDPLoginActions removes the actions that cannot be executed
+// for an IDP login of the specified account type and returns their names
+func (r *EventRule) RemoveUnsupportedIDPLoginActions(objectType string) []string {
+	isSupported := func(action EventAction) bool {
 		if action.Type == ActionTypeFolderQuotaReset {
-			return fmt.Errorf("action %q, type %q is not supported for event trigger %q",
-				action.Name, getActionTypeAsString(action.Type), getTriggerTypeAsString(r.Trigger))
+			return false
+		}
+		return objectType == actionObjectUser || !slices.Contains(idpLoginUserActionTypes, action.Type)
+	}
+	var removed []string
+	actions := make([]EventAction, 0, len(r.Actions))
+	for _, action := range r.Actions {
+		if isSupported(action) {
+			actions = append(actions, action)
+		} else {
+			removed = append(removed, action.Name)
 		}
 	}
-	return nil
+	if len(removed) > 0 {
+		r.Actions = actions
+	}
+	return removed
 }
 
 func (r *EventRule) checkProviderEventActions(providerObjectType string) error {
@@ -1893,10 +1906,6 @@ func (r *EventRule) CheckActionsConsistency(providerObjectType string) error {
 		}
 	case EventTriggerIPBlocked, EventTriggerCertificate:
 		if err := r.checkIPBlockedAndCertificateActions(); err != nil {
-			return err
-		}
-	case EventTriggerIDPLogin:
-		if err := r.checkIDPLoginActions(providerObjectType); err != nil {
 			return err
 		}
 	}

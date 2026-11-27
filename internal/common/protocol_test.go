@@ -7769,6 +7769,34 @@ func TestEventRuleIDPLoginUserActions(t *testing.T) {
 	}
 	action1, _, err := httpdtest.AddEventAction(a1, http.StatusCreated)
 	assert.NoError(t, err)
+	userTmpl, err := json.Marshal(map[string]any{
+		"username": "{{.Name}}",
+		"status":   1,
+		"home_dir": filepath.Join(os.TempDir(), "{{.Name}}"),
+		"permissions": map[string][]string{
+			"/": {dataprovider.PermAny},
+		},
+	})
+	require.NoError(t, err)
+	adminTmpl, err := json.Marshal(map[string]any{
+		"username":    "{{.Name}}",
+		"status":      1,
+		"permissions": []string{dataprovider.PermAdminAny},
+	})
+	require.NoError(t, err)
+	a2 := dataprovider.BaseEventAction{
+		Name: "a2",
+		Type: dataprovider.ActionTypeIDPAccountCheck,
+		Options: dataprovider.BaseEventActionOptions{
+			IDPConfig: dataprovider.EventActionIDPAccountCheck{
+				Mode:          1,
+				TemplateUser:  string(userTmpl),
+				TemplateAdmin: string(adminTmpl),
+			},
+		},
+	}
+	action2, _, err := httpdtest.AddEventAction(a2, http.StatusCreated)
+	assert.NoError(t, err)
 	r1 := dataprovider.EventRule{
 		Name:    "test rule IDP login user actions",
 		Status:  1,
@@ -7779,9 +7807,18 @@ func TestEventRuleIDPLoginUserActions(t *testing.T) {
 		Actions: []dataprovider.EventAction{
 			{
 				BaseEventAction: dataprovider.BaseEventAction{
-					Name: action1.Name,
+					Name: action2.Name,
 				},
 				Order: 1,
+				Options: dataprovider.EventActionOptions{
+					ExecuteSync: true,
+				},
+			},
+			{
+				BaseEventAction: dataprovider.BaseEventAction{
+					Name: action1.Name,
+				},
+				Order: 2,
 			},
 		},
 	}
@@ -7799,16 +7836,32 @@ func TestEventRuleIDPLoginUserActions(t *testing.T) {
 		_, err := os.Stat(filepath.Join(user1.GetHomeDir(), dirName))
 		return err == nil
 	}, 2*time.Second, 50*time.Millisecond)
-	// user specific actions are not executed for admins
-	_, _, err = common.HandleIDPLoginEvent(common.EventParams{
+	// user specific actions are not executed for admins, the other actions are
+	_, admin, err := common.HandleIDPLoginEvent(common.EventParams{
 		Name:   user2.Username,
 		Event:  common.IDPLoginAdmin,
 		Status: 1,
 	}, nil)
 	assert.NoError(t, err)
+	if assert.NotNil(t, admin) {
+		assert.Equal(t, user2.Username, admin.Username)
+		_, err = httpdtest.RemoveAdmin(*admin, http.StatusOK)
+		assert.NoError(t, err)
+	}
 	time.Sleep(300 * time.Millisecond)
 	assert.NoDirExists(t, filepath.Join(user2.GetHomeDir(), dirName))
 	assert.NoDirExists(t, filepath.Join(user2.GetHomeDir(), "idp_"+user2.Username))
+	// the cached rule is not modified
+	_, _, err = common.HandleIDPLoginEvent(common.EventParams{
+		Name:   user2.Username,
+		Event:  common.IDPLoginUser,
+		Status: 1,
+	}, nil)
+	assert.NoError(t, err)
+	assert.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(user2.GetHomeDir(), "idp_"+user2.Username))
+		return err == nil
+	}, 2*time.Second, 50*time.Millisecond)
 	// reserved usernames are not allowed
 	_, _, err = common.HandleIDPLoginEvent(common.EventParams{
 		Name:   dataprovider.ActionExecutorSystem,
@@ -7821,8 +7874,10 @@ func TestEventRuleIDPLoginUserActions(t *testing.T) {
 
 	_, err = httpdtest.RemoveEventRule(rule1, http.StatusOK)
 	assert.NoError(t, err)
-	_, err = httpdtest.RemoveEventAction(action1, http.StatusOK)
-	assert.NoError(t, err)
+	for _, action := range []dataprovider.BaseEventAction{action1, action2} {
+		_, err = httpdtest.RemoveEventAction(action, http.StatusOK)
+		assert.NoError(t, err)
+	}
 	for _, user := range []dataprovider.User{user1, user2} {
 		_, err = httpdtest.RemoveUser(user, http.StatusOK)
 		assert.NoError(t, err)
