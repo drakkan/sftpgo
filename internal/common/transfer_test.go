@@ -17,6 +17,7 @@ package common
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,13 +60,13 @@ func TestTransferUpdateQuota(t *testing.T) {
 	transfer.ErrTransfer = nil
 	transfer.BytesReceived.Store(1)
 	transfer.requestPath = "/vdir/file"
-	assert.True(t, transfer.updateQuota(1, 0))
+	assert.True(t, transfer.updateQuota(1, 0, transfer.isUploadDiscarded()))
 	err = transfer.Close()
 	assert.NoError(t, err)
 
 	transfer.ErrTransfer = errFake
 	transfer.Fs = newMockOsFs(true, "", "", "S3Fs fake")
-	assert.False(t, transfer.updateQuota(1, 0))
+	assert.False(t, transfer.updateQuota(1, 0, transfer.isUploadDiscarded()))
 }
 
 func TestTransferThrottling(t *testing.T) {
@@ -463,7 +464,8 @@ func TestCheckWriteOffset(t *testing.T) {
 	// no size limit
 	transfer := NewBaseTransfer(nil, conn, nil, "file.txt", "file.txt", "/file.txt", TransferUpload,
 		0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
-	assert.NoError(t, transfer.CheckWriteOffset(1<<40, 1))
+	assert.NoError(t, transfer.CheckWriteOffset(maxHoleSize, 1))
+	assert.ErrorIs(t, transfer.CheckWriteOffset(1<<40, 1), conn.GetOpUnsupportedError())
 	conn.RemoveTransfer(transfer)
 	// new file, 100 bytes allowed
 	transfer = NewBaseTransfer(nil, conn, nil, "file.txt", "file.txt", "/file.txt", TransferUpload,
@@ -550,4 +552,142 @@ func TestTransferAbortSignalGates(t *testing.T) {
 	assert.True(t, conn.IsQuotaExceededError(download.CheckRead()))
 	assert.True(t, conn.IsQuotaExceededError(download.CheckWrite()))
 	conn.RemoveTransfer(download)
+}
+
+func TestMaxHoleSize(t *testing.T) {
+	testFile := filepath.Join(os.TempDir(), "hole_test_file")
+	u := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "user",
+			HomeDir:  os.TempDir(),
+		},
+	}
+	u.Permissions = make(map[string][]string)
+	u.Permissions["/"] = []string{dataprovider.PermAny}
+	fs := vfs.NewOsFs("123", os.TempDir(), "", nil)
+	conn := NewBaseConnection(fs.ConnectionID(), ProtocolSFTP, "", "", u)
+	newTransfer := func() (*BaseTransfer, *os.File) {
+		file, err := os.Create(testFile)
+		require.NoError(t, err)
+		return NewBaseTransfer(file, conn, nil, testFile, testFile, "/hole_test_file", TransferUpload, 0, 0, 0, 0,
+			true, fs, dataprovider.TransferQuota{}), file
+	}
+	write := func(transfer *BaseTransfer, file *os.File, off int64, size int) {
+		n, err := file.WriteAt(make([]byte, size), off)
+		require.NoError(t, err)
+		transfer.TrackWrite(off, n)
+	}
+	// writes far beyond the written data are refused while uploading
+	transfer, file := newTransfer()
+	assert.NoError(t, transfer.CheckWriteOffset(maxHoleSize, 10))
+	assert.ErrorIs(t, transfer.CheckWriteOffset(maxHoleSize+1, 10), conn.GetOpUnsupportedError())
+	assert.ErrorIs(t, transfer.CheckWriteOffset(math.MaxInt64-1, 1), conn.GetOpUnsupportedError())
+	write(transfer, file, 0, 100)
+	assert.NoError(t, transfer.CheckWriteOffset(maxHoleSize+100, 10))
+	// holes filled before the close are allowed
+	write(transfer, file, 200, 100)
+	write(transfer, file, 100, 100)
+	assert.NoError(t, file.Close())
+	assert.NoError(t, transfer.Close())
+	assert.FileExists(t, testFile)
+	// a hole left at the close, the file is removed
+	transfer, file = newTransfer()
+	write(transfer, file, 1000, 10)
+	assert.NoError(t, file.Close())
+	assert.ErrorIs(t, transfer.Close(), conn.GetOpUnsupportedError())
+	assert.NoFileExists(t, testFile)
+	// a truncate to a larger size, the file is removed
+	transfer, file = newTransfer()
+	write(transfer, file, 0, 10)
+	_, err := transfer.Truncate(testFile, maxHoleSize+11)
+	assert.ErrorIs(t, err, conn.GetOpUnsupportedError())
+	_, err = transfer.Truncate(testFile, maxHoleSize+10)
+	assert.NoError(t, err)
+	_, err = transfer.Truncate(testFile, 1000)
+	assert.NoError(t, err)
+	assert.NoError(t, file.Close())
+	assert.ErrorIs(t, transfer.Close(), conn.GetOpUnsupportedError())
+	assert.NoFileExists(t, testFile)
+	// a truncate by path to a larger size is refused
+	err = os.WriteFile(testFile, make([]byte, 100), 0666)
+	require.NoError(t, err)
+	err = conn.SetStat("/hole_test_file", &StatAttributes{
+		Size:  101,
+		Flags: StatAttrSize,
+	})
+	assert.Error(t, err)
+	err = conn.SetStat("/hole_test_file", &StatAttributes{
+		Size:  50,
+		Flags: StatAttrSize,
+	})
+	assert.NoError(t, err)
+	fi, err := os.Stat(testFile)
+	if assert.NoError(t, err) {
+		assert.Equal(t, int64(50), fi.Size())
+	}
+	assert.NoError(t, os.Remove(testFile))
+	assert.Len(t, conn.GetTransfers(), 0)
+}
+
+func TestUnpaidHolesDiscardedUpload(t *testing.T) {
+	username := "discarded_upload_user"
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:  username,
+			Password:  "testpwd",
+			HomeDir:   filepath.Join(os.TempDir(), username),
+			Status:    1,
+			QuotaSize: 1000,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&user, "", "", "")
+	require.NoError(t, err)
+	user, err = dataprovider.GetUserWithGroupSettings(username, "")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(user.HomeDir, os.ModePerm))
+	testFile := filepath.Join(user.HomeDir, "file")
+	fs := newMockOsFs(false, "123", user.HomeDir, "S3Fs")
+	conn := NewBaseConnection(fs.ConnectionID(), ProtocolSFTP, "", "", user)
+	checkQuota := func(files int, size int64) {
+		usedFiles, usedSize, _, _, err := dataprovider.GetUsedQuota(username)
+		assert.NoError(t, err)
+		assert.Equal(t, files, usedFiles)
+		assert.Equal(t, size, usedSize)
+	}
+	newOverwrite := func() *BaseTransfer {
+		err := os.WriteFile(testFile, []byte("original"), 0666)
+		require.NoError(t, err)
+		err = dataprovider.UpdateUserQuota(&user, 1, 8, true)
+		require.NoError(t, err)
+		transfer := NewBaseTransfer(nil, conn, nil, testFile, testFile, "/file", TransferUpload, 0, 8, 0, 8,
+			false, fs, dataprovider.TransferQuota{})
+		transfer.TrackWrite(20, 10)
+		return transfer
+	}
+	// aborted upload, nothing was uploaded and the original object is kept
+	transfer := newOverwrite()
+	transfer.TransferError(errors.New("aborted"))
+	assert.Error(t, transfer.Close())
+	data, err := os.ReadFile(testFile)
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("original"), data)
+	checkQuota(1, 8)
+	// completed upload with holes, the object is removed
+	transfer = newOverwrite()
+	assert.ErrorIs(t, transfer.Close(), conn.GetOpUnsupportedError())
+	assert.NoFileExists(t, testFile)
+	checkQuota(0, 0)
+	// completed upload with holes, the removal fails and the size is charged
+	transfer = newOverwrite()
+	require.NoError(t, os.Remove(testFile))
+	assert.Error(t, transfer.Close())
+	checkQuota(1, 30)
+
+	assert.Len(t, conn.GetTransfers(), 0)
+	err = dataprovider.DeleteUser(username, "", "", "")
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(user.HomeDir))
 }

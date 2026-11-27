@@ -144,7 +144,7 @@ func (r *transferReader) Read(p []byte) (int, error) {
 // It handles upload bandwidth throttling too
 func (t *transfer) WriteAt(p []byte, off int64) (n int, err error) {
 	t.Connection.UpdateLastActivity()
-	if err := t.GetTransferError(); err != nil {
+	if err := t.GetTransferError(); err != nil && !t.CanFillHoles(off, int64(len(p))) {
 		return 0, t.ConvertError(err)
 	}
 	if off < t.MinWriteOffset {

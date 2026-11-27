@@ -345,7 +345,7 @@ func (c *Connection) GetHandle(name string, flags int, offset int64) (ftpserver.
 	}
 
 	if flags&os.O_WRONLY != 0 {
-		return c.uploadFile(fs, p, name, flags)
+		return c.uploadFile(fs, p, name, flags, offset)
 	}
 	return c.downloadFile(fs, p, name, offset)
 }
@@ -384,7 +384,7 @@ func (c *Connection) downloadFile(fs vfs.Fs, fsPath, ftpPath string, offset int6
 	return t, nil
 }
 
-func (c *Connection) uploadFile(fs vfs.Fs, fsPath, ftpPath string, flags int) (ftpserver.FileTransfer, error) {
+func (c *Connection) uploadFile(fs vfs.Fs, fsPath, ftpPath string, flags int, offset int64) (ftpserver.FileTransfer, error) {
 	if ok, _ := c.User.IsFileAllowed(ftpPath); !ok {
 		c.Log(logger.LevelWarn, "writing file %q is not allowed", ftpPath)
 		return nil, ftpserver.ErrFileNameNotAllowed
@@ -399,6 +399,9 @@ func (c *Connection) uploadFile(fs vfs.Fs, fsPath, ftpPath string, flags int) (f
 	if (statErr == nil && stat.Mode()&os.ModeSymlink != 0) || fs.IsNotExist(statErr) {
 		if !c.User.HasPerm(dataprovider.PermUpload, path.Dir(ftpPath)) {
 			return nil, fmt.Errorf("%w, no upload permission", ftpserver.ErrFileNameNotAllowed)
+		}
+		if err := c.checkRestartOffset(ftpPath, offset, 0); err != nil {
+			return nil, err
 		}
 		return c.handleFTPUploadToNewFile(fs, flags, fsPath, filePath, ftpPath)
 	}
@@ -417,8 +420,19 @@ func (c *Connection) uploadFile(fs vfs.Fs, fsPath, ftpPath string, flags int) (f
 	if !c.User.HasPerm(dataprovider.PermOverwrite, path.Dir(ftpPath)) {
 		return nil, fmt.Errorf("%w, no overwrite permission", ftpserver.ErrFileNameNotAllowed)
 	}
+	if err := c.checkRestartOffset(ftpPath, offset, stat.Size()); err != nil {
+		return nil, err
+	}
 
 	return c.handleFTPUploadToExistingFile(fs, flags, fsPath, filePath, stat.Size(), ftpPath)
+}
+
+func (c *Connection) checkRestartOffset(ftpPath string, offset, size int64) error {
+	if offset < 0 || offset > size {
+		c.Log(logger.LevelInfo, "denying upload of %q, restart offset %d, file size %d", ftpPath, offset, size)
+		return c.GetOpUnsupportedError()
+	}
+	return nil
 }
 
 func (c *Connection) handleFTPUploadToNewFile(fs vfs.Fs, flags int, resolvedPath, filePath, requestPath string) (ftpserver.FileTransfer, error) {

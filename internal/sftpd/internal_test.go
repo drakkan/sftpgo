@@ -2781,3 +2781,75 @@ func TestTransferReadQuotaAtEOF(t *testing.T) {
 	err = os.Remove(testfile)
 	assert.NoError(t, err)
 }
+
+func TestUploadWriteAfterError(t *testing.T) {
+	testfile := filepath.Join(os.TempDir(), "testfile_after_error")
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "testuser",
+			HomeDir:  os.TempDir(),
+		},
+	}
+	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
+	conn := common.NewBaseConnection("", common.ProtocolSFTP, "", "", user)
+	data := []byte("1234567890")
+	newResume := func() *transfer {
+		err := os.WriteFile(testfile, data, 0666)
+		require.NoError(t, err)
+		file, err := os.OpenFile(testfile, os.O_WRONLY, 0666)
+		require.NoError(t, err)
+		baseTransfer := common.NewBaseTransfer(file, conn, nil, testfile, testfile, "/testfile_after_error",
+			common.TransferUpload, 10, 10, 0, 0, false, fs, dataprovider.TransferQuota{})
+		return newTransfer(baseTransfer, nil, nil, nil)
+	}
+	// the writes in flight when the transfer is aborted fill the holes
+	tr := newResume()
+	tr.SignalClose(common.ErrTransferAborted)
+	n, err := tr.WriteAt(data, 30)
+	assert.Error(t, err)
+	assert.Equal(t, 10, n)
+	n, err = tr.WriteAt(data, 20)
+	assert.Error(t, err)
+	assert.Equal(t, 10, n)
+	n, err = tr.WriteAt(data, 10)
+	assert.Error(t, err)
+	assert.Equal(t, 10, n)
+	n, err = tr.WriteAt(data, 20)
+	assert.Error(t, err)
+	assert.Equal(t, 0, n)
+	n, err = tr.WriteAt(data, 40)
+	assert.Error(t, err)
+	assert.Equal(t, 0, n)
+	assert.Error(t, tr.Close())
+	content, err := os.ReadFile(testfile)
+	assert.NoError(t, err)
+	assert.Equal(t, bytes.Repeat(data, 4), content)
+	// without holes nothing is accepted after the error
+	tr = newResume()
+	tr.SignalClose(common.ErrTransferAborted)
+	n, err = tr.WriteAt(data, 10)
+	assert.Error(t, err)
+	assert.Equal(t, 10, n)
+	n, err = tr.WriteAt(data, 10)
+	assert.Error(t, err)
+	assert.Equal(t, 0, n)
+	n, err = tr.WriteAt(data, 0)
+	assert.Error(t, err)
+	assert.Equal(t, 0, n)
+	assert.Error(t, tr.Close())
+	content, err = os.ReadFile(testfile)
+	assert.NoError(t, err)
+	assert.Equal(t, bytes.Repeat(data, 2), content)
+	// a hole left at the close, the file is removed
+	tr = newResume()
+	tr.SignalClose(common.ErrTransferAborted)
+	n, err = tr.WriteAt(data, 20)
+	assert.Error(t, err)
+	assert.Equal(t, 10, n)
+	n, err = tr.WriteAt(data, 30)
+	assert.Error(t, err)
+	assert.Equal(t, 0, n)
+	assert.Error(t, tr.Close())
+	assert.NoFileExists(t, testfile)
+	assert.Len(t, conn.GetTransfers(), 0)
+}

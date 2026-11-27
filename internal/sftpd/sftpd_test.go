@@ -5993,7 +5993,7 @@ func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
 			require.NoError(t, err)
 			_, err = f.WriteAt(data(100), 1024*1024)
 			require.NoError(t, err)
-			require.NoError(t, f.Close())
+			assert.Error(t, f.Close())
 		}, false},
 		{"same block rewritten", func(t *testing.T, client *sftp.Client, name string) {
 			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
@@ -6020,7 +6020,7 @@ func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
 			_, err = f.WriteAt(data(1000), 0)
 			require.NoError(t, err)
 			require.NoError(t, f.Truncate(5000))
-			require.NoError(t, f.Close())
+			assert.Error(t, f.Close())
 		}, false},
 		{"resume without append", func(t *testing.T, client *sftp.Client, name string) {
 			createFile(t, client, name, 10000)

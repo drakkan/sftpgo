@@ -1412,18 +1412,6 @@ func (c *BaseConnection) SetStat(virtualPath string, attributes *StatAttributes)
 	return nil
 }
 
-func (c *BaseConnection) hasSpaceForTruncate(virtualPath string, fileSize, sizeDiff int64) bool {
-	diskQuota, _ := c.HasSpace(false, false, virtualPath)
-	if !diskQuota.HasSpace {
-		return false
-	}
-	maxWriteSize, err := c.GetMaxWriteSize(diskQuota, true, fileSize, true)
-	if err != nil {
-		return false
-	}
-	return maxWriteSize <= 0 || sizeDiff <= maxWriteSize
-}
-
 func (c *BaseConnection) truncateFile(fs vfs.Fs, fsPath, virtualPath string, size int64) error {
 	// check first if we have an open transfer for the given path and try to truncate the file already opened
 	// if we found no transfer we truncate by path.
@@ -1438,9 +1426,9 @@ func (c *BaseConnection) truncateFile(fs vfs.Fs, fsPath, virtualPath string, siz
 			return err
 		}
 		initialSize = info.Size()
-		if size > initialSize && !c.hasSpaceForTruncate(virtualPath, initialSize, size-initialSize) {
-			c.Log(logger.LevelInfo, "denying truncate of %q to size %d due to space limit", virtualPath, size)
-			return c.GetQuotaExceededError()
+		if size > initialSize {
+			c.Log(logger.LevelInfo, "denying truncate of %q from size %d to the larger size %d", virtualPath, initialSize, size)
+			return c.GetOpUnsupportedError()
 		}
 		err = fs.Truncate(fsPath, size)
 	}

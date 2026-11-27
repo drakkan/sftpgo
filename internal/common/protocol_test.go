@@ -1482,13 +1482,11 @@ func TestTruncateGrowLimits(t *testing.T) {
 		err = client.Truncate(testFileName, 101)
 		assert.Error(t, err)
 		err = client.Truncate(testFileName, 100)
-		assert.NoError(t, err)
+		assert.Error(t, err)
 		info, err := client.Stat(testFileName)
 		if assert.NoError(t, err) {
-			assert.Equal(t, int64(100), info.Size())
+			assert.Equal(t, int64(10), info.Size())
 		}
-		err = client.Truncate(testFileName, 101)
-		assert.Error(t, err)
 		err = client.Truncate(testFileName, 5)
 		assert.NoError(t, err)
 		err = client.Remove(testFileName)

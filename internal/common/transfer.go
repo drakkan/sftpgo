@@ -34,6 +34,8 @@ var (
 	ErrTransferClosed = errors.New("transfer already closed")
 )
 
+const maxHoleSize int64 = 256 * 1024 * 1024
+
 // BaseTransfer contains protocols common transfer details for an upload or a download.
 type BaseTransfer struct {
 	ID              int64
@@ -61,8 +63,9 @@ type BaseTransfer struct {
 	mTime           time.Time
 	transferQuota   dataprovider.TransferQuota
 	metadata        map[string]string
-	// end offset of the farthest write since the transfer start or the last truncate
-	writeExtent atomic.Int64
+	writeExtent     atomic.Int64
+	openSize        int64
+	writtenBytes    atomic.Int64
 	// set if the uploaded file was removed by the transfer itself
 	fileRemoved bool
 	sync.Mutex
@@ -91,6 +94,7 @@ func NewBaseTransfer(file vfs.File, conn *BaseConnection, cancelFn func(), fsPat
 		MaxWriteSize:    maxWriteSize,
 		hasWriteLimit:   maxWriteSize > 0,
 		truncatedSize:   truncatedSize,
+		openSize:        max(initialSize-truncatedSize, 0),
 		transferQuota:   transferQuota,
 		Fs:              fs,
 	}
@@ -143,6 +147,7 @@ func (t *BaseTransfer) GetUploadedSize() int64 {
 // TrackWrite records that n bytes were written at the specified offset
 func (t *BaseTransfer) TrackWrite(off int64, n int) {
 	if n > 0 {
+		t.writtenBytes.Add(int64(n))
 		t.updateWriteExtent(off + int64(n))
 	}
 }
@@ -301,7 +306,25 @@ func (t *BaseTransfer) CheckWriteOffset(off, size int64) error {
 	if t.hasWriteLimit && off > t.InitialSize-t.truncatedSize+t.MaxWriteSize-size {
 		return t.Connection.GetQuotaExceededError()
 	}
+	if t.isHoleTooLarge(off) {
+		return t.Connection.GetOpUnsupportedError()
+	}
 	return nil
+}
+
+func (t *BaseTransfer) isHoleTooLarge(offset int64) bool {
+	return offset-maxHoleSize > t.openSize+t.writtenBytes.Load()
+}
+
+// CanFillHoles returns true if the file still has holes not covered by the
+// written data and writing size bytes at offset does not extend it
+func (t *BaseTransfer) CanFillHoles(off, size int64) bool {
+	logicalSize := max(t.InitialSize-t.truncatedSize, t.writeExtent.Load())
+	return off >= 0 && size >= 0 && off+size <= logicalSize && logicalSize > t.openSize+t.writtenBytes.Load()
+}
+
+func (t *BaseTransfer) hasUnpaidHoles() bool {
+	return max(t.InitialSize-t.truncatedSize, t.writeExtent.Load()) > t.openSize+t.writtenBytes.Load()
 }
 
 func (t *BaseTransfer) checkTruncate(size int64) error {
@@ -340,6 +363,11 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 				t.Connection.Log(logger.LevelInfo, "denying truncate of %q to size %d, max write size %d initial size %d: %v",
 					fsPath, size, t.MaxWriteSize, initialSize, err)
 				return initialSize, err
+			}
+			if t.isHoleTooLarge(size) {
+				t.Connection.Log(logger.LevelInfo, "denying truncate of %q to size %d, it would leave a hole larger than %d bytes",
+					fsPath, size, maxHoleSize)
+				return initialSize, t.Connection.GetOpUnsupportedError()
 			}
 			writeExtent := t.writeExtent.Swap(0)
 			err := t.File.Truncate(size)
@@ -452,13 +480,26 @@ func (t *BaseTransfer) Close() error {
 
 	var err error
 	numFiles := t.getUploadedFiles()
+	uploadDiscarded := t.isUploadDiscarded()
 	metric.TransferCompleted(t.BytesSent.Load(), t.BytesReceived.Load(),
 		t.transferType, t.ErrTransfer, vfs.IsSFTPFs(t.Fs))
 	if t.transferQuota.HasSizeLimits() {
 		_ = dataprovider.UpdateUserTransferQuota(&t.Connection.User, t.BytesReceived.Load(),
 			t.BytesSent.Load(), false)
 	}
-	if t.transferType == TransferUpload && (t.File != nil || vfs.IsLocalOsFs(t.Fs)) &&
+	if t.transferType == TransferUpload && t.hasUnpaidHoles() && !uploadDiscarded {
+		if t.ErrTransfer == nil {
+			t.ErrTransfer = t.Connection.GetOpUnsupportedError()
+		}
+		err = t.Fs.Remove(t.effectiveFsPath, false)
+		if err == nil {
+			t.fileRemoved = true
+			t.BytesReceived.Store(0)
+			t.MinWriteOffset = 0
+		}
+		t.Connection.Log(logger.LevelWarn, "upload with holes not covered by the written data, delete file: %q, deletion error: %v",
+			t.effectiveFsPath, err)
+	} else if t.transferType == TransferUpload && (t.File != nil || vfs.IsLocalOsFs(t.Fs)) &&
 		t.Connection.IsQuotaExceededError(t.ErrTransfer) {
 		// if quota is exceeded we try to remove the partial file for uploads to local filesystem
 		err = t.Fs.Remove(t.effectiveFsPath, false)
@@ -505,7 +546,7 @@ func (t *BaseTransfer) Close() error {
 		t.Connection.Log(logger.LevelDebug, "upload file size %d, num files %d, removed %t, fs path %q",
 			uploadFileSize, numFiles, t.fileRemoved, t.fsPath)
 		numFiles, uploadFileSize = t.executeUploadHook(numFiles, uploadFileSize, elapsed)
-		t.updateQuota(numFiles, uploadFileSize)
+		t.updateQuota(numFiles, uploadFileSize, uploadDiscarded)
 		t.updateTimes()
 		logger.TransferLog(uploadLogSender, t.fsPath, t.requestPath, elapsed, t.BytesReceived.Load(), t.Connection.User.Username,
 			t.Connection.ID, t.Connection.protocol, t.Connection.localAddr, t.Connection.remoteAddr, t.ftpMode,
@@ -586,9 +627,13 @@ func (t *BaseTransfer) updateTimes() {
 	}
 }
 
-func (t *BaseTransfer) updateQuota(numFiles int, fileSize int64) bool {
+func (t *BaseTransfer) isUploadDiscarded() bool {
+	return t.File == nil && t.ErrTransfer != nil && vfs.HasImplicitAtomicUploads(t.Fs)
+}
+
+func (t *BaseTransfer) updateQuota(numFiles int, fileSize int64, uploadDiscarded bool) bool {
 	// Uploads on some filesystem (S3 and similar) are atomic, if there is an error nothing is uploaded
-	if t.File == nil && t.ErrTransfer != nil && vfs.HasImplicitAtomicUploads(t.Fs) {
+	if uploadDiscarded {
 		return false
 	}
 	sizeDiff := fileSize - t.InitialSize

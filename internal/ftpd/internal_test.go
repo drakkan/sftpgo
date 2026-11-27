@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -800,7 +801,7 @@ func TestUploadFileStatError(t *testing.T) {
 	assert.NoError(t, err)
 	err = os.Chmod(filepath.Dir(testFile), 0001)
 	assert.NoError(t, err)
-	_, err = connection.uploadFile(fs, testFile, "test", 0)
+	_, err = connection.uploadFile(fs, testFile, "test", 0, 0)
 	assert.Error(t, err)
 	err = os.Chmod(filepath.Dir(testFile), os.ModePerm)
 	assert.NoError(t, err)
@@ -971,15 +972,16 @@ func TestUploadSeekExceedsLimit(t *testing.T) {
 		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", user),
 	}
 	newUpload := func() *transfer {
-		file, err := os.Create(testfile)
+		err := os.WriteFile(testfile, []byte("12345"), 0666)
+		require.NoError(t, err)
+		file, err := os.OpenFile(testfile, os.O_WRONLY, 0666)
 		require.NoError(t, err)
 		baseTransfer := common.NewBaseTransfer(file, connection.BaseConnection, nil, testfile, testfile,
-			"/testfile_seek", common.TransferUpload, 0, 0, 10, 0, true, fs, dataprovider.TransferQuota{})
-		return newTransfer(baseTransfer, nil, nil, 0)
+			"/testfile_seek", common.TransferUpload, 5, 5, 5, 0, true, fs, dataprovider.TransferQuota{})
+		return newTransfer(baseTransfer, nil, nil, 5)
 	}
-	// the data written after the restart offset counts
 	tr := newUpload()
-	pos, err := tr.Seek(5, 0)
+	pos, err := tr.Seek(5, io.SeekStart)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(5), pos)
 	n, err := tr.Write([]byte("12345"))
@@ -994,19 +996,19 @@ func TestUploadSeekExceedsLimit(t *testing.T) {
 	}
 	assert.Error(t, tr.Close())
 	assert.NoFileExists(t, testfile)
-	// a restart offset beyond the allowed size
+	// seeking beyond the end of the file is not allowed
 	tr = newUpload()
-	_, err = tr.Seek(1<<30, 0)
+	_, err = tr.Seek(6, io.SeekStart)
+	assert.ErrorIs(t, err, common.ErrOpUnsupported)
+	_, err = tr.Seek(-1, io.SeekStart)
+	assert.ErrorIs(t, err, common.ErrOpUnsupported)
+	_, err = tr.Seek(0, io.SeekEnd)
+	assert.ErrorIs(t, err, common.ErrOpUnsupported)
+	assert.NoError(t, tr.Close())
+	data, err := os.ReadFile(testfile)
 	assert.NoError(t, err)
-	_, err = tr.Write([]byte("1"))
-	assert.Error(t, err)
-	assert.True(t, connection.IsQuotaExceededError(tr.ErrTransfer), "unexpected error: %v", tr.ErrTransfer)
-	info, err = os.Stat(testfile)
-	if assert.NoError(t, err) {
-		assert.Equal(t, int64(0), info.Size())
-	}
-	assert.Error(t, tr.Close())
-	assert.NoFileExists(t, testfile)
+	assert.Equal(t, []byte("12345"), data)
+	assert.NoError(t, os.Remove(testfile))
 	assert.Len(t, connection.GetTransfers(), 0)
 }
 
@@ -1379,4 +1381,16 @@ func TestPassivePortMultiplexingConfig(t *testing.T) {
 	settings, err := server.GetSettings()
 	require.NoError(t, err)
 	assert.True(t, settings.PassiveTransferPortMultiplexing)
+}
+
+func TestCheckRestartOffset(t *testing.T) {
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection("", common.ProtocolFTP, "", "", dataprovider.User{}),
+	}
+	assert.NoError(t, connection.checkRestartOffset("/file", 0, 0))
+	assert.NoError(t, connection.checkRestartOffset("/file", 10, 10))
+	assert.NoError(t, connection.checkRestartOffset("/file", 5, 10))
+	assert.ErrorIs(t, connection.checkRestartOffset("/file", 11, 10), common.ErrOpUnsupported)
+	assert.ErrorIs(t, connection.checkRestartOffset("/file", 1, 0), common.ErrOpUnsupported)
+	assert.ErrorIs(t, connection.checkRestartOffset("/file", -1, 10), common.ErrOpUnsupported)
 }
