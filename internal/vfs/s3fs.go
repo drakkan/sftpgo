@@ -80,6 +80,7 @@ type S3Fs struct {
 	sseCustomerKey    string
 	sseCustomerKeyMD5 string
 	sseCustomerAlgo   string
+	conditionalWrites bool
 }
 
 func init() {
@@ -159,6 +160,7 @@ func NewS3Fs(connectionID, localTempDir, mountPath string, s3Config S3FsConfig) 
 			o.BaseEndpoint = aws.String(fs.config.Endpoint)
 		}
 	})
+	fs.conditionalWrites = isAWSEndpoint(util.GetStringFromPointer(fs.svc.Options().BaseEndpoint))
 	return fs, nil
 }
 
@@ -1334,10 +1336,14 @@ func (fs *S3Fs) doMultipartCopy(source, target, contentType string, fileSize int
 
 // S3 compatible providers may ignore or mishandle the conditional headers
 func (fs *S3Fs) supportsConditionalWrites() bool {
-	if fs.config.Endpoint == "" {
+	return fs.conditionalWrites
+}
+
+func isAWSEndpoint(endpoint string) bool {
+	if endpoint == "" {
 		return true
 	}
-	u, err := url.Parse(fs.config.Endpoint)
+	u, err := url.Parse(endpoint)
 	if err != nil {
 		return false
 	}
