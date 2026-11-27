@@ -696,7 +696,7 @@ func (fs *OsFs) Walk(root string, walkFn filepath.WalkFunc) error {
 	if err != nil {
 		return err
 	}
-	return iofs.WalkDir(osRoot.FS(), filepath.ToSlash(rel), func(p string, d iofs.DirEntry, err error) error {
+	return iofs.WalkDir(rootWalkFS{osRoot}, filepath.ToSlash(rel), func(p string, d iofs.DirEntry, err error) error {
 		if len(p) > util.MaxPathLength {
 			return util.ErrRecursionTooDeep
 		}
@@ -707,6 +707,18 @@ func (fs *OsFs) Walk(root string, walkFn filepath.WalkFunc) error {
 		}
 		return walkFn(absPath, info, err)
 	})
+}
+
+type rootWalkFS struct {
+	root *os.Root
+}
+
+func (r rootWalkFS) Open(name string) (iofs.File, error) {
+	return r.root.Open(name)
+}
+
+func (r rootWalkFS) Stat(name string) (iofs.FileInfo, error) {
+	return r.root.Stat(name)
 }
 
 // Join joins any number of path elements into a single path

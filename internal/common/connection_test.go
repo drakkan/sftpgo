@@ -2428,3 +2428,32 @@ func TestPathLengthLimit(t *testing.T) {
 	assert.NoError(t, err)
 	assert.DirExists(t, filepath.Join(root, "a", "b", "c"))
 }
+
+func TestOsFsWalkNonUTF8Name(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	homeDir := t.TempDir()
+	dirPath := filepath.Join(homeDir, "\xff")
+	require.NoError(t, os.Mkdir(dirPath, os.ModePerm))
+	filePath := filepath.Join(dirPath, "f.txt")
+	require.NoError(t, os.WriteFile(filePath, []byte("content"), 0666))
+	fs := vfs.NewOsFs(xid.New().String(), homeDir, "", nil)
+	defer fs.Close()
+
+	var walked []string
+	err := fs.Walk(homeDir, func(fsPath string, _ os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		walked = append(walked, fsPath)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{homeDir, dirPath, filePath}, walked)
+
+	numFiles, size, err := fs.GetDirSize(homeDir)
+	require.NoError(t, err)
+	assert.Equal(t, 1, numFiles)
+	assert.Equal(t, int64(7), size)
+}
