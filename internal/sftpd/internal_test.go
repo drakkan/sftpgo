@@ -2853,3 +2853,34 @@ func TestUploadWriteAfterError(t *testing.T) {
 	assert.NoFileExists(t, testfile)
 	assert.Len(t, conn.GetTransfers(), 0)
 }
+
+func TestUploadReadAfterError(t *testing.T) {
+	testfile := filepath.Join(os.TempDir(), "testfile_read_after_error")
+	data := []byte("1234567890")
+	err := os.WriteFile(testfile, data, 0666)
+	require.NoError(t, err)
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "testuser",
+			HomeDir:  os.TempDir(),
+		},
+	}
+	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
+	conn := common.NewBaseConnection("", common.ProtocolSFTP, "", "", user)
+	file, err := os.OpenFile(testfile, os.O_RDWR, 0666)
+	require.NoError(t, err)
+	baseTransfer := common.NewBaseTransfer(file, conn, nil, testfile, testfile, "/testfile_read_after_error",
+		common.TransferUpload, 10, 10, 0, 0, false, fs, dataprovider.TransferQuota{})
+	tr := newTransfer(baseTransfer, nil, nil, nil)
+	buf := make([]byte, len(data))
+	n, err := tr.ReadAt(buf, 0)
+	assert.NoError(t, err)
+	assert.Equal(t, len(data), n)
+	tr.TransferError(errors.New("write error"))
+	n, err = tr.ReadAt(buf, 0)
+	assert.Error(t, err)
+	assert.Equal(t, 0, n)
+	assert.Error(t, tr.Close())
+	err = os.Remove(testfile)
+	assert.NoError(t, err)
+}

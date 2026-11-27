@@ -111,6 +111,9 @@ func newTransfer(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, p
 // It handles download bandwidth throttling too
 func (t *transfer) ReadAt(p []byte, off int64) (n int, err error) {
 	t.Connection.UpdateLastActivity()
+	if err := t.GetTransferError(); err != nil {
+		return 0, t.ConvertError(err)
+	}
 	if t.checkFirstRead != nil {
 		t.firstReadOnce.Do(func() {
 			t.firstReadErr = t.checkFirstRead()
