@@ -2280,7 +2280,7 @@ func TestEstimateZipSizeErrors(t *testing.T) {
 		assert.NoError(t, err)
 		err = os.Chmod(filepath.Join(u.HomeDir, "d1", "d2"), 0001)
 		assert.NoError(t, err)
-		size, err := estimateZipSize(conn, "/archive.zip", []string{"/d1"})
+		size, err := getZipSourcesSize(conn, "/archive.zip", []string{"/d1"})
 		assert.Error(t, err, "size %d", size)
 		err = os.Chmod(filepath.Join(u.HomeDir, "d1", "d2"), os.ModePerm)
 		assert.NoError(t, err)
@@ -3012,4 +3012,134 @@ func TestVirtualPathBase64Placeholders(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, params.VirtualTargetPath, string(decoded))
 	}
+}
+
+func TestZipReadLimits(t *testing.T) {
+	u := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:  "zip_limits_user",
+			HomeDir:   filepath.Join(os.TempDir(), "zip_limits_user"),
+			Status:    1,
+			QuotaSize: 10 * 1024 * 1024,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&u, "", "", "")
+	require.NoError(t, err)
+	u, err = dataprovider.GetUserWithGroupSettings(u.Username, "")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(u.GetHomeDir(), "src"), os.ModePerm))
+	data := make([]byte, 65536)
+	_, err = rand.Read(data)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(u.GetHomeDir(), "src", "a.bin"), data, 0666))
+	conn := NewBaseConnection("", protocolEventAction, "", "", u)
+	modTime := time.Now()
+	// the read budget is enforced
+	wr := &zipWriterWrapper{
+		Name:    "/archive.zip",
+		Writer:  zip.NewWriter(io.Discard),
+		Entries: map[string]bool{},
+		MaxSize: 1000,
+	}
+	err = addFileToZip(wr, conn, "/src/a.bin", "a.bin", modTime, int64(len(data)))
+	assert.ErrorContains(t, err, "exceed")
+	// an entry is read up to its listed size
+	buf := bytes.NewBuffer(nil)
+	wr = &zipWriterWrapper{
+		Name:    "/archive.zip",
+		Writer:  zip.NewWriter(buf),
+		Entries: map[string]bool{},
+		MaxSize: int64(len(data)),
+	}
+	err = addFileToZip(wr, conn, "/src/a.bin", "a.bin", modTime, 100)
+	assert.NoError(t, err)
+	assert.NoError(t, wr.Writer.Close())
+	assert.Equal(t, int64(100), wr.ReadSize)
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if assert.NoError(t, err) && assert.Len(t, zr.File, 1) {
+		assert.Equal(t, uint64(100), zr.File[0].UncompressedSize64)
+	}
+	// the archive itself, renamed into a source path, is read once and the
+	// archive stays within the budget
+	writer, numFiles, truncatedSize, cancelFn, err := getFileWriter(conn, "/src/z.bin", -1)
+	require.NoError(t, err)
+	defer cancelFn()
+	wr = &zipWriterWrapper{
+		Name:    "/archive.zip",
+		Writer:  zip.NewWriter(writer),
+		Entries: map[string]bool{},
+		MaxSize: 3 * int64(len(data)),
+	}
+	err = addZipEntry(wr, conn, "/src/a.bin", "/src", nil, 0)
+	assert.NoError(t, err)
+	assert.NoError(t, wr.Writer.Flush())
+	err = addZipEntry(wr, conn, "/src/z.bin", "/src", nil, 0)
+	assert.NoError(t, err)
+	assert.NoError(t, wr.Writer.Close())
+	err = closeWriterAndUpdateQuota(writer, conn, "/src/z.bin", "", numFiles, truncatedSize, nil, operationUpload, time.Now())
+	assert.NoError(t, err)
+	info, err := os.Stat(filepath.Join(u.GetHomeDir(), "src", "z.bin"))
+	if assert.NoError(t, err) {
+		assert.Less(t, info.Size(), 3*int64(len(data)))
+	}
+	assert.LessOrEqual(t, wr.ReadSize, wr.MaxSize)
+
+	err = dataprovider.DeleteUser(u.Username, "", "", "")
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(u.GetHomeDir()))
+}
+
+func TestFileWriterQuota(t *testing.T) {
+	u := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:  "file_writer_quota_user",
+			HomeDir:   filepath.Join(os.TempDir(), "file_writer_quota_user"),
+			Status:    1,
+			QuotaSize: 10 * 1024 * 1024,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&u, "", "", "")
+	require.NoError(t, err)
+	u, err = dataprovider.GetUserWithGroupSettings(u.Username, "")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(u.GetHomeDir(), os.ModePerm))
+	conn := NewBaseConnection("", protocolEventAction, "", "", u)
+	checkQuota := func(files int, size int64) {
+		usedFiles, usedSize, _, _, err := dataprovider.GetUsedQuota(u.Username)
+		assert.NoError(t, err)
+		assert.Equal(t, files, usedFiles)
+		assert.Equal(t, size, usedSize)
+	}
+	// the written bytes are charged even if the file is renamed before the close
+	writer, numFiles, truncatedSize, cancelFn, err := getFileWriter(conn, "/file.txt", -1)
+	require.NoError(t, err)
+	_, err = io.Copy(writer, bytes.NewReader(make([]byte, 100)))
+	assert.NoError(t, err)
+	err = os.Rename(filepath.Join(u.GetHomeDir(), "file.txt"), filepath.Join(u.GetHomeDir(), "renamed.txt"))
+	assert.NoError(t, err)
+	err = closeWriterAndUpdateQuota(writer, conn, "/file.txt", "", numFiles, truncatedSize, nil, operationUpload, time.Now())
+	assert.NoError(t, err)
+	cancelFn()
+	checkQuota(1, 100)
+	// a partial copy removed after an error is not charged
+	writer, numFiles, truncatedSize, cancelFn, err = getFileWriter(conn, "/copy.txt", -1)
+	require.NoError(t, err)
+	_, err = writer.Write(make([]byte, 50))
+	assert.NoError(t, err)
+	err = closeWriterAndUpdateQuota(writer, conn, "/renamed.txt", "/copy.txt", numFiles, truncatedSize,
+		errors.New("copy error"), operationCopy, time.Now())
+	assert.Error(t, err)
+	cancelFn()
+	assert.NoFileExists(t, filepath.Join(u.GetHomeDir(), "copy.txt"))
+	checkQuota(1, 100)
+
+	err = dataprovider.DeleteUser(u.Username, "", "", "")
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(u.GetHomeDir()))
 }

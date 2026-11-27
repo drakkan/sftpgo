@@ -955,13 +955,39 @@ func getCSVRetentionReport(results []folderRetentionCheckResult) ([]byte, error)
 	return b.Bytes(), err
 }
 
-func closeWriterAndUpdateQuota(w io.WriteCloser, conn *BaseConnection, virtualSourcePath, virtualTargetPath string,
+type fileWriter struct {
+	io.WriteCloser
+	fs      vfs.Fs
+	isPipe  bool
+	written int64
+}
+
+func (w *fileWriter) Write(p []byte) (int, error) {
+	n, err := w.WriteCloser.Write(p)
+	w.written += int64(n)
+	return n, err
+}
+
+func (w *fileWriter) ReadFrom(r io.Reader) (int64, error) {
+	var n int64
+	var err error
+	if rf, ok := w.WriteCloser.(io.ReaderFrom); ok {
+		n, err = rf.ReadFrom(r)
+	} else {
+		n, err = io.Copy(w.WriteCloser, r)
+	}
+	w.written += n
+	return n, err
+}
+
+func closeWriterAndUpdateQuota(w *fileWriter, conn *BaseConnection, virtualSourcePath, virtualTargetPath string,
 	numFiles int, truncatedSize int64, errTransfer error, operation string, startTime time.Time,
 ) error {
 	var fsDstPath string
 	var errDstFs error
 	errWrite := w.Close()
 	targetPath := virtualSourcePath
+	removed := false
 	if virtualTargetPath != "" {
 		targetPath = virtualTargetPath
 		var fsDst vfs.Fs
@@ -969,36 +995,34 @@ func closeWriterAndUpdateQuota(w io.WriteCloser, conn *BaseConnection, virtualSo
 		if errTransfer != nil && errDstFs == nil {
 			// try to remove a partial file on error. If this fails, we can't do anything
 			errRemove := fsDst.Remove(fsDstPath, false)
+			removed = errRemove == nil
 			conn.Log(logger.LevelDebug, "removing partial file %q after write error, result: %v", virtualTargetPath, errRemove)
 		}
 	}
-	info, err := conn.doStatInternal(targetPath, 0, false, false)
-	if err == nil {
-		updateUserQuotaAfterFileWrite(conn, targetPath, numFiles, info.Size()-truncatedSize)
-		var fsSrcPath string
-		var errSrcFs error
-		if virtualSourcePath != "" {
-			_, fsSrcPath, errSrcFs = conn.GetFsAndResolvedPath(virtualSourcePath)
-		}
-		if errSrcFs == nil && errDstFs == nil {
-			elapsed := time.Since(startTime).Nanoseconds() / 1000000
-			if errTransfer == nil {
-				errTransfer = errWrite
-			}
-			if operation == operationCopy {
-				logger.CommandLog(copyLogSender, fsSrcPath, fsDstPath, virtualSourcePath, virtualTargetPath,
-					conn.User.Username, "", conn.ID, conn.protocol, -1, -1, "", "", "", info.Size(),
-					conn.localAddr, conn.remoteAddr, elapsed)
-			}
-			_ = ExecuteActionNotification(conn, operation, fsSrcPath, virtualSourcePath, fsDstPath, virtualTargetPath, "", info.Size(), errTransfer, elapsed, nil)
-		}
-	} else {
-		eventManagerLog(logger.LevelWarn, "unable to update quota after writing %q: %v", targetPath, err)
+	if errTransfer == nil {
+		errTransfer = errWrite
 	}
-	if errTransfer != nil {
+	// with implicit atomic uploads nothing is stored if the upload fails
+	if removed || (errWrite != nil && w.isPipe && vfs.HasImplicitAtomicUploads(w.fs)) {
 		return errTransfer
 	}
-	return errWrite
+	size := vfs.GetStoredSize(w.fs, w.written)
+	updateUserQuotaAfterFileWrite(conn, targetPath, numFiles, size-truncatedSize)
+	var fsSrcPath string
+	var errSrcFs error
+	if virtualSourcePath != "" {
+		_, fsSrcPath, errSrcFs = conn.GetFsAndResolvedPath(virtualSourcePath)
+	}
+	if errSrcFs == nil && errDstFs == nil {
+		elapsed := time.Since(startTime).Nanoseconds() / 1000000
+		if operation == operationCopy {
+			logger.CommandLog(copyLogSender, fsSrcPath, fsDstPath, virtualSourcePath, virtualTargetPath,
+				conn.User.Username, "", conn.ID, conn.protocol, -1, -1, "", "", "", size,
+				conn.localAddr, conn.remoteAddr, elapsed)
+		}
+		_ = ExecuteActionNotification(conn, operation, fsSrcPath, virtualSourcePath, fsDstPath, virtualTargetPath, "", size, errTransfer, elapsed, nil)
+	}
+	return errTransfer
 }
 
 func updateUserQuotaAfterFileWrite(conn *BaseConnection, virtualPath string, numFiles int, fileSize int64) {
@@ -1036,7 +1060,7 @@ func checkWriterPermsAndQuota(conn *BaseConnection, virtualPath string, numFiles
 	return nil
 }
 
-func getFileWriter(conn *BaseConnection, virtualPath string, expectedSize int64) (io.WriteCloser, int, int64, func(), error) {
+func getFileWriter(conn *BaseConnection, virtualPath string, expectedSize int64) (*fileWriter, int, int64, func(), error) {
 	fs, fsPath, err := conn.GetFsAndResolvedPath(virtualPath)
 	if err != nil {
 		return nil, 0, 0, nil, err
@@ -1079,9 +1103,9 @@ func getFileWriter(conn *BaseConnection, virtualPath string, expectedSize int64)
 		cancelFn = func() {}
 	}
 	if f != nil {
-		return f, numFiles, truncatedSize, cancelFn, nil
+		return &fileWriter{WriteCloser: f, fs: fs}, numFiles, truncatedSize, cancelFn, nil
 	}
-	return w, numFiles, truncatedSize, cancelFn, nil
+	return &fileWriter{WriteCloser: w, fs: fs, isPipe: true}, numFiles, truncatedSize, cancelFn, nil
 }
 
 func addZipEntry(wr *zipWriterWrapper, conn *BaseConnection, entryPath, baseDir string, info os.FileInfo, recursion int) error {
@@ -1164,10 +1188,15 @@ func addZipEntry(wr *zipWriterWrapper, conn *BaseConnection, entryPath, baseDir 
 		return nil
 	}
 
-	return addFileToZip(wr, conn, entryPath, entryName, info.ModTime())
+	return addFileToZip(wr, conn, entryPath, entryName, info.ModTime(), info.Size())
 }
 
-func addFileToZip(wr *zipWriterWrapper, conn *BaseConnection, entryPath, entryName string, modTime time.Time) error {
+func addFileToZip(wr *zipWriterWrapper, conn *BaseConnection, entryPath, entryName string, modTime time.Time, size int64) error {
+	if size > wr.MaxSize-wr.ReadSize {
+		eventManagerLog(logger.LevelError, "unable to add zip entry %q, size %d, the files to compress exceed %d bytes",
+			entryPath, size, wr.MaxSize)
+		return fmt.Errorf("unable to add zip entry %q: the files to compress exceed %d bytes", entryPath, wr.MaxSize)
+	}
 	reader, cancelFn, err := getFileReader(conn, entryPath)
 	if err != nil {
 		eventManagerLog(logger.LevelError, "unable to add zip entry %q, cannot open file: %v", entryPath, err)
@@ -1185,7 +1214,8 @@ func addFileToZip(wr *zipWriterWrapper, conn *BaseConnection, entryPath, entryNa
 		eventManagerLog(logger.LevelError, "unable to create zip entry %q: %v", entryPath, err)
 		return fmt.Errorf("unable to create zip entry %q: %w", entryPath, err)
 	}
-	_, err = io.Copy(f, reader)
+	n, err := io.Copy(f, io.LimitReader(reader, size))
+	wr.ReadSize += n
 	return err
 }
 
@@ -2089,26 +2119,30 @@ func getSizeForPath(conn *BaseConnection, p string, info os.FileInfo, recursion 
 	return 0, nil
 }
 
-func estimateZipSize(conn *BaseConnection, zipPath string, paths []string) (int64, error) {
+func getZipSourcesSize(conn *BaseConnection, zipPath string, paths []string) (int64, error) {
+	var size int64
+	for _, item := range paths {
+		info, err := conn.DoStat(item, 1, false)
+		if err != nil {
+			return size, err
+		}
+		itemSize, err := getSizeForPath(conn, item, info, 0)
+		if err != nil {
+			return size, err
+		}
+		size += itemSize
+	}
+	eventManagerLog(logger.LevelDebug, "archive paths %v, archive name %q, size: %d", paths, zipPath, size)
+	return size, nil
+}
+
+func estimateZipSize(conn *BaseConnection, zipPath string, sourcesSize int64) int64 {
 	q, _ := conn.HasSpace(false, false, zipPath)
 	if q.HasSpace && q.GetRemainingSize() > 0 {
-		var size int64
-		for _, item := range paths {
-			info, err := conn.DoStat(item, 1, false)
-			if err != nil {
-				return size, err
-			}
-			itemSize, err := getSizeForPath(conn, item, info, 0)
-			if err != nil {
-				return size, err
-			}
-			size += itemSize
-		}
-		eventManagerLog(logger.LevelDebug, "archive paths %v, archive name %q, size: %d", paths, zipPath, size)
 		// we assume the zip size will be half of the real size
-		return size / 2, nil
+		return sourcesSize / 2
 	}
-	return -1, nil
+	return -1
 }
 
 func executeCompressFsActionForUser(c dataprovider.EventActionFsCompress, replacer *strings.Replacer,
@@ -2139,12 +2173,12 @@ func executeCompressFsActionForUser(c dataprovider.EventActionFsCompress, replac
 		paths = append(paths, p)
 	}
 	paths = util.RemoveDuplicates(paths, false)
-	estimatedSize, err := estimateZipSize(conn, name, paths)
+	sourcesSize, err := getZipSourcesSize(conn, name, paths)
 	if err != nil {
 		eventManagerLog(logger.LevelError, "unable to estimate size for archive %q: %v", name, err)
 		return fmt.Errorf("unable to estimate archive size: %w", err)
 	}
-	writer, numFiles, truncatedSize, cancelFn, err := getFileWriter(conn, name, estimatedSize)
+	writer, numFiles, truncatedSize, cancelFn, err := getFileWriter(conn, name, estimateZipSize(conn, name, sourcesSize))
 	if err != nil {
 		eventManagerLog(logger.LevelError, "unable to create archive %q: %v", name, err)
 		return fmt.Errorf("unable to create archive: %w", err)
@@ -2158,6 +2192,7 @@ func executeCompressFsActionForUser(c dataprovider.EventActionFsCompress, replac
 		Name:    name,
 		Writer:  zip.NewWriter(writer),
 		Entries: make(map[string]bool),
+		MaxSize: sourcesSize + max(sourcesSize/10, 1024*1024),
 	}
 	startTime := time.Now()
 	for _, item := range paths {
@@ -3051,9 +3086,11 @@ func RunOnDemandRule(name string) error {
 }
 
 type zipWriterWrapper struct {
-	Name    string
-	Entries map[string]bool
-	Writer  *zip.Writer
+	Name     string
+	Entries  map[string]bool
+	Writer   *zip.Writer
+	MaxSize  int64
+	ReadSize int64
 }
 
 func eventManagerLog(level logger.LogLevel, format string, v ...any) {
