@@ -3541,6 +3541,64 @@ func TestFsPermissionErrors(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestAtomicUploadOverwritePermission(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() {
+		common.Config.UploadMode = oldUploadMode
+	}()
+
+	u := getTestUser()
+	u.QuotaFiles = 1000
+	u.Permissions["/"] = []string{dataprovider.PermListItems, dataprovider.PermDownload, dataprovider.PermUpload}
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	for _, uploadMode := range []int{common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		conn, client, err := getSftpClient(user)
+		if assert.NoError(t, err) {
+			conn1, client1, err := getSftpClient(user)
+			if assert.NoError(t, err) {
+				f, err := client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE)
+				assert.NoError(t, err)
+				_, err = f.Write([]byte("first"))
+				assert.NoError(t, err)
+				f1, err := client1.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE)
+				assert.NoError(t, err)
+				_, err = f1.Write([]byte("second"))
+				assert.NoError(t, err)
+				assert.NoError(t, f1.Close())
+				assert.Error(t, f.Close())
+				content, err := os.ReadFile(filepath.Join(user.GetHomeDir(), testFileName))
+				assert.NoError(t, err)
+				assert.Equal(t, []byte("second"), content)
+				entries, err := os.ReadDir(user.GetHomeDir())
+				assert.NoError(t, err)
+				assert.Len(t, entries, 1)
+				user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+				assert.NoError(t, err)
+				assert.Equal(t, 1, user.UsedQuotaFiles)
+				assert.Equal(t, int64(6), user.UsedQuotaSize)
+				_, err = client1.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+				assert.Error(t, err)
+				err = os.Remove(filepath.Join(user.GetHomeDir(), testFileName))
+				assert.NoError(t, err)
+				user.UsedQuotaFiles = 0
+				user.UsedQuotaSize = 0
+				_, err = httpdtest.UpdateQuotaUsage(user, "", http.StatusOK)
+				assert.NoError(t, err)
+				conn1.Close()
+				client1.Close()
+			}
+			conn.Close()
+			client.Close()
+		}
+	}
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestAtomicUploadErrorReadOnlyHomeDir(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")

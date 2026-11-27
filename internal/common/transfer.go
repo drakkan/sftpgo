@@ -511,7 +511,16 @@ func (t *BaseTransfer) Close() error {
 		t.Connection.Log(logger.LevelWarn, "upload denied due to space limit, delete temporary file: %q, deletion error: %v",
 			t.effectiveFsPath, err)
 	} else if t.isAtomicUpload() {
-		if t.ErrTransfer == nil || Config.UploadMode&UploadModeAtomicWithResume != 0 {
+		rename := t.ErrTransfer == nil || Config.UploadMode&UploadModeAtomicWithResume != 0
+		if rename && t.isNewFile && isOverwriteDenied(t.Fs, &t.Connection.User, t.fsPath, t.requestPath) {
+			t.Connection.Log(logger.LevelInfo, "denying atomic upload to %q, the file exists and overwrite is not allowed",
+				t.requestPath)
+			rename = false
+			if t.ErrTransfer == nil {
+				t.ErrTransfer = t.Connection.GetPermissionDeniedError()
+			}
+		}
+		if rename {
 			_, _, err = t.Fs.Rename(t.effectiveFsPath, t.fsPath, 0)
 			t.Connection.Log(logger.LevelDebug, "atomic upload completed, rename: %q -> %q, error: %v",
 				t.effectiveFsPath, t.fsPath, err)
@@ -560,6 +569,14 @@ func (t *BaseTransfer) Close() error {
 	}
 	t.updateTransferTimestamps(uploadFileSize, elapsed)
 	return err
+}
+
+func isOverwriteDenied(fs vfs.Fs, user *dataprovider.User, fsPath, requestPath string) bool {
+	if user.HasPerm(dataprovider.PermOverwrite, path.Dir(requestPath)) {
+		return false
+	}
+	_, err := fs.Lstat(fsPath)
+	return !fs.IsNotExist(err)
 }
 
 func (t *BaseTransfer) isAtomicUpload() bool {
