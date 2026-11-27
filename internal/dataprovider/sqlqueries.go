@@ -71,8 +71,12 @@ func getSelectEventRuleFields() string {
 
 // SQLite stores an overflowing integer sum as a REAL, so the sum is clamped to
 // the range of the Go type the value is read into
-func getQuotaIncrement(column, placeholder string, minValue, maxValue int64) string {
+func getQuotaIncrement(column, placeholder string, isInt bool) string {
 	if config.Driver == SQLiteDataProviderName {
+		minValue, maxValue := int64(math.MinInt64), int64(math.MaxInt64)
+		if isInt {
+			minValue, maxValue = math.MinInt, math.MaxInt
+		}
 		return fmt.Sprintf("MAX(MIN(%s + %s, %d), %d)", column, placeholder, maxValue, minValue)
 	}
 	return fmt.Sprintf("%s + %s", column, placeholder)
@@ -681,8 +685,8 @@ func getUpdateTransferQuotaQuery(reset bool) string {
 			WHERE username = %s`, sqlTableUsers, sqlPlaceholders[0], sqlPlaceholders[1], sqlPlaceholders[2], sqlPlaceholders[3])
 	}
 	return fmt.Sprintf(`UPDATE %s SET used_upload_data_transfer = %s,used_download_data_transfer = %s,last_quota_update = %s
-		WHERE username = %s`, sqlTableUsers, getQuotaIncrement("used_upload_data_transfer", sqlPlaceholders[0], math.MinInt64, math.MaxInt64),
-		getQuotaIncrement("used_download_data_transfer", sqlPlaceholders[1], math.MinInt64, math.MaxInt64), sqlPlaceholders[2], sqlPlaceholders[3])
+		WHERE username = %s`, sqlTableUsers, getQuotaIncrement("used_upload_data_transfer", sqlPlaceholders[0], false),
+		getQuotaIncrement("used_download_data_transfer", sqlPlaceholders[1], false), sqlPlaceholders[2], sqlPlaceholders[3])
 }
 
 func getUpdateQuotaQuery(reset bool) string {
@@ -691,8 +695,8 @@ func getUpdateQuotaQuery(reset bool) string {
 			WHERE username = %s`, sqlTableUsers, sqlPlaceholders[0], sqlPlaceholders[1], sqlPlaceholders[2], sqlPlaceholders[3])
 	}
 	return fmt.Sprintf(`UPDATE %s SET used_quota_size = %s,used_quota_files = %s,last_quota_update = %s
-		WHERE username = %s`, sqlTableUsers, getQuotaIncrement("used_quota_size", sqlPlaceholders[0], math.MinInt64, math.MaxInt64),
-		getQuotaIncrement("used_quota_files", sqlPlaceholders[1], math.MinInt, math.MaxInt), sqlPlaceholders[2], sqlPlaceholders[3])
+		WHERE username = %s`, sqlTableUsers, getQuotaIncrement("used_quota_size", sqlPlaceholders[0], false),
+		getQuotaIncrement("used_quota_files", sqlPlaceholders[1], true), sqlPlaceholders[2], sqlPlaceholders[3])
 }
 
 func getAdminSignatureQuery() string {
@@ -879,8 +883,8 @@ func getUpdateFolderQuotaQuery(reset bool) string {
 			WHERE name = %s`, sqlTableFolders, sqlPlaceholders[0], sqlPlaceholders[1], sqlPlaceholders[2], sqlPlaceholders[3])
 	}
 	return fmt.Sprintf(`UPDATE %s SET used_quota_size = %s,used_quota_files = %s,last_quota_update = %s
-		WHERE name = %s`, sqlTableFolders, getQuotaIncrement("used_quota_size", sqlPlaceholders[0], math.MinInt64, math.MaxInt64),
-		getQuotaIncrement("used_quota_files", sqlPlaceholders[1], math.MinInt, math.MaxInt), sqlPlaceholders[2], sqlPlaceholders[3])
+		WHERE name = %s`, sqlTableFolders, getQuotaIncrement("used_quota_size", sqlPlaceholders[0], false),
+		getQuotaIncrement("used_quota_files", sqlPlaceholders[1], true), sqlPlaceholders[2], sqlPlaceholders[3])
 }
 
 func getQuotaFolderQuery() string {

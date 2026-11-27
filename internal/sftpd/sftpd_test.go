@@ -4298,6 +4298,7 @@ func TestPreDownloadHook(t *testing.T) {
 	err = scpDownload(localDownloadPath, remoteSCPDownPath, false, false)
 	assert.Error(t, err)
 
+	waitNoSCPConnections(t)
 	common.Config.Actions.Hook = "http://127.0.0.1:8080/web/admin/login"
 
 	conn, client, err = getSftpClient(user, usePubKey)
@@ -4315,6 +4316,7 @@ func TestPreDownloadHook(t *testing.T) {
 	err = scpDownload(localDownloadPath, remoteSCPDownPath, false, false)
 	assert.NoError(t, err)
 
+	waitNoSCPConnections(t)
 	common.Config.Actions.Hook = "http://127.0.0.1:8080/"
 
 	conn, client, err = getSftpClient(user, usePubKey)
@@ -4341,6 +4343,7 @@ func TestPreDownloadHook(t *testing.T) {
 	err = os.RemoveAll(user.GetHomeDir())
 	assert.NoError(t, err)
 
+	waitNoSCPConnections(t)
 	common.Config.Actions.ExecuteOn = oldExecuteOn
 	common.Config.Actions.Hook = oldHook
 }
@@ -13382,6 +13385,18 @@ func getTestGroup() dataprovider.Group {
 			Description: "test group description",
 		},
 	}
+}
+
+func waitNoSCPConnections(t *testing.T) {
+	t.Helper()
+	assert.Eventually(t, func() bool {
+		for _, stat := range common.Connections.GetStats("") {
+			if stat.Protocol == common.ProtocolSCP {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, 50*time.Millisecond)
 }
 
 func waitNoActiveConnections(t *testing.T) {

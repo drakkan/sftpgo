@@ -444,7 +444,7 @@ func TestDefenderDelay(t *testing.T) {
 				EntriesHardLimit: 3,
 				LoginDelay: LoginDelay{
 					Success:        50,
-					PasswordFailed: 200,
+					PasswordFailed: 500,
 				},
 			},
 		},
@@ -452,12 +452,13 @@ func TestDefenderDelay(t *testing.T) {
 	startTime := time.Now()
 	d.DelayLogin(nil)
 	elapsed := time.Since(startTime)
-	assert.Less(t, elapsed, time.Millisecond*100)
+	assert.GreaterOrEqual(t, elapsed, 50*time.Millisecond)
+	assert.Less(t, elapsed, 500*time.Millisecond)
 
 	startTime = time.Now()
 	d.DelayLogin(ErrInternalFailure)
 	elapsed = time.Since(startTime)
-	assert.Greater(t, elapsed, time.Millisecond*150)
+	assert.GreaterOrEqual(t, elapsed, 500*time.Millisecond)
 }
 
 func TestDefenderConfig(t *testing.T) {
