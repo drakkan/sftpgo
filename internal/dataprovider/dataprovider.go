@@ -2282,6 +2282,7 @@ func DeleteUser(username, executor, ipAddress, role string) error {
 	if err == nil {
 		RemoveCachedWebDAVUser(user.Username)
 		delayedQuotaUpdater.resetUserQuota(user.Username)
+		delayedQuotaUpdater.resetUserTransferQuota(user.Username)
 		cachedUserPasswords.Remove(username)
 		executeAction(operationDelete, executor, ipAddress, actionObjectUser, user.Username, role, &user)
 	}
