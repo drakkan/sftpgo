@@ -4285,6 +4285,14 @@ func TestPreDownloadHook(t *testing.T) {
 		assert.NoError(t, err)
 		err = sftpDownloadFile(testFileName, localDownloadPath, testFileSize, client)
 		assert.ErrorIs(t, err, os.ErrPermission)
+		f, err := client.OpenFile(testFileName, os.O_RDWR)
+		if assert.NoError(t, err) {
+			_, err = f.WriteAt([]byte("a"), 0)
+			assert.NoError(t, err)
+			_, err = f.ReadAt(make([]byte, 10), 0)
+			assert.ErrorIs(t, err, os.ErrPermission)
+			assert.NoError(t, f.Close())
+		}
 	}
 
 	err = scpDownload(localDownloadPath, remoteSCPDownPath, false, false)
@@ -6489,6 +6497,16 @@ func TestTransferQuotaLimits(t *testing.T) {
 		if assert.Error(t, err) {
 			assert.Contains(t, err.Error(), common.ErrReadQuotaExceeded.Error())
 		}
+		f, err := client.OpenFile(testFileName, os.O_RDWR)
+		if assert.NoError(t, err) {
+			_, err = f.ReadAt(make([]byte, 10), 0)
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), common.ErrReadQuotaExceeded.Error())
+			}
+			_, err = f.WriteAt([]byte("a"), 0)
+			assert.NoError(t, err)
+			assert.NoError(t, f.Close())
+		}
 		// error while upload is active
 		err = sftpUploadFile(testFilePath, testFileName, testFileSize, client)
 		if assert.Error(t, err) {
@@ -6591,6 +6609,16 @@ func TestBandwidthAndConnections(t *testing.T) {
 		assert.NoError(t, err)
 		elapsed = time.Since(startTime).Nanoseconds() / 1000000
 		assert.GreaterOrEqual(t, elapsed, wantedDownloadElapsed, "download bandwidth throttling not respected")
+		startTime = time.Now()
+		f, err := client.OpenFile(testFileName, os.O_RDWR)
+		if assert.NoError(t, err) {
+			n, err := io.Copy(io.Discard, f)
+			assert.NoError(t, err)
+			assert.Equal(t, testFileSize, n)
+			assert.NoError(t, f.Close())
+		}
+		elapsed = time.Since(startTime).Nanoseconds() / 1000000
+		assert.GreaterOrEqual(t, elapsed, wantedDownloadElapsed, "download bandwidth throttling not respected on read/write handles")
 		// test disconnection
 		c = sftpUploadNonBlocking(testFilePath, testFileName+"_partial", testFileSize, client)
 		waitForActiveTransfers(t)

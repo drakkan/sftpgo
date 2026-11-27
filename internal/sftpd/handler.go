@@ -464,7 +464,7 @@ func (c *Connection) handleSFTPUploadToNewFile(fs vfs.Fs, pflags sftp.FileOpenFl
 
 	baseTransfer := common.NewBaseTransfer(file, c.BaseConnection, cancelFn, resolvedPath, filePath, requestPath,
 		common.TransferUpload, 0, 0, maxWriteSize, 0, true, fs, transferQuota)
-	t := newTransfer(baseTransfer, w, nil, errForRead)
+	t := c.newUploadTransfer(baseTransfer, w, pflags, transferQuota, errForRead, resolvedPath, requestPath)
 
 	return t, nil
 }
@@ -539,9 +539,29 @@ func (c *Connection) handleSFTPUploadToExistingFile(fs vfs.Fs, pflags sftp.FileO
 
 	baseTransfer := common.NewBaseTransfer(file, c.BaseConnection, cancelFn, resolvedPath, filePath, requestPath,
 		common.TransferUpload, minWriteOffset, initialSize, maxWriteSize, truncatedSize, false, fs, transferQuota)
-	t := newTransfer(baseTransfer, w, nil, errForRead)
+	t := c.newUploadTransfer(baseTransfer, w, pflags, transferQuota, errForRead, resolvedPath, requestPath)
 
 	return t, nil
+}
+
+func (c *Connection) newUploadTransfer(baseTransfer *common.BaseTransfer, w vfs.PipeWriter, pflags sftp.FileOpenFlags,
+	transferQuota dataprovider.TransferQuota, errForRead error, resolvedPath, requestPath string,
+) *transfer {
+	if errForRead == nil && pflags.Read && !transferQuota.HasDownloadSpace() {
+		c.Log(logger.LevelInfo, "denying file read due to quota limits")
+		errForRead = common.ErrReadQuotaExceeded
+	}
+	t := newTransfer(baseTransfer, w, nil, errForRead)
+	if errForRead == nil && pflags.Read {
+		t.checkFirstRead = func() error {
+			if _, err := common.ExecutePreAction(c.BaseConnection, common.OperationPreDownload, resolvedPath, requestPath, 0, 0); err != nil {
+				c.Log(logger.LevelDebug, "download for file %q denied by pre action: %v", requestPath, err)
+				return os.ErrPermission
+			}
+			return nil
+		}
+	}
+	return t
 }
 
 // Disconnect disconnects the client by closing the channel

@@ -17,6 +17,7 @@ package sftpd
 import (
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/pkg/sftp"
 
@@ -54,9 +55,12 @@ func (r *failingReader) Close() error {
 // It implements the io.ReaderAt and io.WriterAt interfaces to handle SFTP downloads and uploads
 type transfer struct {
 	*common.BaseTransfer
-	writerAt   writerAtCloser
-	readerAt   readerAtCloser
-	isFinished bool
+	writerAt       writerAtCloser
+	readerAt       readerAtCloser
+	isFinished     bool
+	checkFirstRead func() error
+	firstReadOnce  sync.Once
+	firstReadErr   error
 }
 
 func newTransfer(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, pipeReader vfs.PipeReader,
@@ -107,6 +111,14 @@ func newTransfer(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, p
 // It handles download bandwidth throttling too
 func (t *transfer) ReadAt(p []byte, off int64) (n int, err error) {
 	t.Connection.UpdateLastActivity()
+	if t.checkFirstRead != nil {
+		t.firstReadOnce.Do(func() {
+			t.firstReadErr = t.checkFirstRead()
+		})
+		if t.firstReadErr != nil {
+			return 0, t.ConvertError(t.firstReadErr)
+		}
+	}
 
 	n, err = t.readerAt.ReadAt(p, off)
 	t.BytesSent.Add(int64(n))

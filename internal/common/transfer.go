@@ -669,23 +669,25 @@ func (t *BaseTransfer) updateQuota(numFiles int, fileSize int64, uploadDiscarded
 
 // HandleThrottle manage bandwidth throttling
 func (t *BaseTransfer) HandleThrottle() {
-	var wantedBandwidth int64
-	var trasferredBytes int64
-	if t.transferType == TransferDownload {
-		wantedBandwidth = t.Connection.User.DownloadBandwidth
-		trasferredBytes = t.BytesSent.Load()
-	} else {
-		wantedBandwidth = t.Connection.User.UploadBandwidth
-		trasferredBytes = t.BytesReceived.Load()
+	uploadBandwidth := t.Connection.User.UploadBandwidth
+	downloadBandwidth := t.Connection.User.DownloadBandwidth
+	if uploadBandwidth <= 0 && downloadBandwidth <= 0 {
+		return
 	}
-	if wantedBandwidth > 0 {
-		// real and wanted elapsed as milliseconds, bytes as kilobytes
-		realElapsed := time.Since(t.start).Nanoseconds() / 1000000
-		// trasferredBytes / 1024 = KB/s, we multiply for 1000 to get milliseconds
-		wantedElapsed := 1000 * (trasferredBytes / 1024) / wantedBandwidth
-		if wantedElapsed > realElapsed {
-			toSleep := time.Duration(wantedElapsed - realElapsed)
-			time.Sleep(toSleep * time.Millisecond)
-		}
+	// wanted elapsed as milliseconds, bytes as kilobytes and bandwidth as KB/s
+	var wantedElapsed int64
+	if uploadBandwidth > 0 {
+		wantedElapsed = 1000 * (t.BytesReceived.Load() / 1024) / uploadBandwidth
+	}
+	if downloadBandwidth > 0 {
+		wantedElapsed = max(wantedElapsed, 1000*(t.BytesSent.Load()/1024)/downloadBandwidth)
+	}
+	if wantedElapsed <= 0 {
+		return
+	}
+	realElapsed := time.Since(t.start).Nanoseconds() / 1000000
+	if wantedElapsed > realElapsed {
+		toSleep := time.Duration(wantedElapsed - realElapsed)
+		time.Sleep(toSleep * time.Millisecond)
 	}
 }
