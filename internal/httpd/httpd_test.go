@@ -6421,7 +6421,7 @@ func TestUpdateUserQuotaUsage(t *testing.T) {
 	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(math.MaxInt64), user.UsedQuotaSize)
-	assert.Equal(t, math.MaxInt, user.UsedQuotaFiles)
+	assert.Equal(t, getMaxQuotaFiles(), user.UsedQuotaFiles)
 	u.UsedQuotaSize = usedQuotaSize
 	u.UsedQuotaFiles = -1
 	_, err = httpdtest.UpdateQuotaUsage(u, "", http.StatusBadRequest)
@@ -7603,7 +7603,7 @@ func TestUpdateFolderQuotaUsage(t *testing.T) {
 	folder, _, err = httpdtest.GetFolderByName(f.Name, http.StatusOK)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(math.MaxInt64), folder.UsedQuotaSize)
-	assert.Equal(t, math.MaxInt, folder.UsedQuotaFiles)
+	assert.Equal(t, getMaxQuotaFiles(), folder.UsedQuotaFiles)
 	f.UsedQuotaFiles = usedQuotaFiles
 	f.UsedQuotaSize = -1
 	_, err = httpdtest.UpdateFolderQuotaUsage(f, "", http.StatusBadRequest)
@@ -29390,6 +29390,9 @@ func TestUserResetPasswordLoginHook(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")
 	}
+	if config.GetProviderConf().Driver == dataprovider.MemoryDataProviderName {
+		t.Skip("this test is not supported with the memory provider")
+	}
 	smtpCfg := smtp.Config{
 		Host:          "127.0.0.1",
 		Port:          3525,
@@ -31142,4 +31145,12 @@ func TestSelfUpdateRefusesStaleSnapshot(t *testing.T) {
 	assert.NoError(t, err)
 	_, err = httpdtest.RemoveAdmin(admin, http.StatusOK)
 	assert.NoError(t, err)
+}
+
+func getMaxQuotaFiles() int {
+	switch config.GetProviderConf().Driver {
+	case dataprovider.MySQLDataProviderName, dataprovider.PGSQLDataProviderName:
+		return math.MaxInt32
+	}
+	return math.MaxInt
 }

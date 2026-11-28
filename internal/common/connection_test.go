@@ -2412,6 +2412,7 @@ func TestPathLengthLimit(t *testing.T) {
 			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
 		},
 	})
+	defer conn.CloseFS() //nolint:errcheck
 	longPath := strings.Repeat("/a", util.MaxPathLength/2+1)
 	err := conn.CheckParentDirs(longPath)
 	assert.ErrorIs(t, err, conn.GetPermissionDeniedError())
@@ -2430,8 +2431,8 @@ func TestPathLengthLimit(t *testing.T) {
 }
 
 func TestOsFsWalkNonUTF8Name(t *testing.T) {
-	if runtime.GOOS == osWindows {
-		t.Skip("this test is not available on Windows")
+	if runtime.GOOS == osWindows || runtime.GOOS == "darwin" {
+		t.Skip("non-UTF-8 names are not allowed by the filesystem")
 	}
 	homeDir := t.TempDir()
 	dirPath := filepath.Join(homeDir, "\xff")

@@ -70,14 +70,29 @@ func getSelectEventRuleFields() string {
 }
 
 func getQuotaIncrement(column, placeholder string, isInt bool) string {
-	if config.Driver == SQLiteDataProviderName {
-		maxValue := int64(math.MaxInt64)
+	maxValue := int64(math.MaxInt64)
+	switch config.Driver {
+	case SQLiteDataProviderName:
 		if isInt {
 			maxValue = math.MaxInt
 		}
 		return fmt.Sprintf("MAX(MIN(%s + %s, %d), 0)", column, placeholder, maxValue)
+	case MySQLDataProviderName:
+		if isInt {
+			maxValue = math.MaxInt32
+		}
+		return fmt.Sprintf("GREATEST(LEAST(CAST(%s AS DECIMAL(20,0)) + %s, %d), 0)", column, placeholder, maxValue)
+	default:
+		// integer is a 64-bit type on CockroachDB
+		if isInt {
+			maxValue = math.MaxInt32
+			if config.Driver == CockroachDataProviderName {
+				maxValue = math.MaxInt
+			}
+		}
+		return fmt.Sprintf("CAST(GREATEST(LEAST(CAST(%s AS NUMERIC) + %s, %d), 0) AS BIGINT)",
+			column, placeholder, maxValue)
 	}
-	return fmt.Sprintf("GREATEST(%s + %s, 0)", column, placeholder)
 }
 
 func getCoalesceDefaultForRole(role string) string {

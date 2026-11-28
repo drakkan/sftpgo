@@ -1525,10 +1525,12 @@ func TestSCPDownloadSizeAndName(t *testing.T) {
 	assert.NoError(t, err)
 
 	fs := vfs.NewOsFs("", testDir, "", nil)
+	defer fs.Close()
 	connection := &Connection{
 		BaseConnection: common.NewBaseConnection("", common.ProtocolSCP, "", "", dataprovider.User{
 			BaseUser: sdk.BaseUser{HomeDir: testDir}}),
 	}
+	defer connection.CloseFS() //nolint:errcheck
 	scpCommand := scpCommand{
 		sshCommand: sshCommand{
 			command:    "scp",

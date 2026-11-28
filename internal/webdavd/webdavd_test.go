@@ -579,7 +579,11 @@ func TestBasicHandling(t *testing.T) {
 		assert.Equal(t, expectedQuotaFiles, user.UsedQuotaFiles)
 		assert.Equal(t, expectedQuotaSize, user.UsedQuotaSize)
 		assert.Greater(t, user.FirstUpload, int64(0))
-		assert.Greater(t, user.FirstDownload, int64(0))
+		// the transfer is closed after the response is sent
+		assert.Eventually(t, func() bool {
+			u, _, err := httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && u.FirstDownload > 0
+		}, 2*time.Second, 50*time.Millisecond)
 		err = client.Rename(testFileName, testFileName+"1", false)
 		assert.NoError(t, err)
 		_, err = client.Stat(testFileName)

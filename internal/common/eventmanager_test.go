@@ -3087,6 +3087,7 @@ func TestZipReadLimits(t *testing.T) {
 	}
 	assert.LessOrEqual(t, wr.ReadSize, wr.MaxSize)
 
+	assert.NoError(t, conn.CloseFS())
 	err = dataprovider.DeleteUser(u.Username, "", "", "")
 	assert.NoError(t, err)
 	assert.NoError(t, os.RemoveAll(u.GetHomeDir()))
@@ -3139,6 +3140,7 @@ func TestFileWriterQuota(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(u.GetHomeDir(), "copy.txt"))
 	checkQuota(1, 100)
 
+	assert.NoError(t, conn.CloseFS())
 	err = dataprovider.DeleteUser(u.Username, "", "", "")
 	assert.NoError(t, err)
 	assert.NoError(t, os.RemoveAll(u.GetHomeDir()))

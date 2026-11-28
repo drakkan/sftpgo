@@ -687,6 +687,7 @@ func TestConnectionStatContentType(t *testing.T) {
 	connection := &Connection{
 		BaseConnection: common.NewBaseConnection("connID", common.ProtocolWebDAV, "", "", user),
 	}
+	defer connection.CloseFS() //nolint:errcheck
 	for name, expected := range map[string]string{
 		"file.unknownext": "application/octet-stream",
 		"file":            "application/octet-stream",

@@ -700,6 +700,8 @@ func TestUnpaidHolesDiscardedUpload(t *testing.T) {
 	checkQuota(1, 30)
 
 	assert.Len(t, conn.GetTransfers(), 0)
+	assert.NoError(t, fs.Close())
+	assert.NoError(t, conn.CloseFS())
 	err = dataprovider.DeleteUser(username, "", "", "")
 	assert.NoError(t, err)
 	assert.NoError(t, os.RemoveAll(user.HomeDir))
@@ -1017,6 +1019,8 @@ func TestUploadErrorPreviousContent(t *testing.T) {
 	assert.NoFileExists(t, tempPath)
 	checkQuota(1, int64(len(original)))
 
+	assert.NoError(t, fs.Close())
+	assert.NoError(t, conn.CloseFS())
 	err = dataprovider.DeleteUser(username, "", "", "")
 	assert.NoError(t, err)
 	assert.NoError(t, os.RemoveAll(user.HomeDir))
