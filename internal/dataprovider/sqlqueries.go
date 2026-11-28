@@ -69,17 +69,15 @@ func getSelectEventRuleFields() string {
 	return `id,name,description,created_at,updated_at,"trigger",conditions,deleted_at,status`
 }
 
-// SQLite stores an overflowing integer sum as a REAL, so the sum is clamped to
-// the range of the Go type the value is read into
 func getQuotaIncrement(column, placeholder string, isInt bool) string {
 	if config.Driver == SQLiteDataProviderName {
-		minValue, maxValue := int64(math.MinInt64), int64(math.MaxInt64)
+		maxValue := int64(math.MaxInt64)
 		if isInt {
-			minValue, maxValue = math.MinInt, math.MaxInt
+			maxValue = math.MaxInt
 		}
-		return fmt.Sprintf("MAX(MIN(%s + %s, %d), %d)", column, placeholder, maxValue, minValue)
+		return fmt.Sprintf("MAX(MIN(%s + %s, %d), 0)", column, placeholder, maxValue)
 	}
-	return fmt.Sprintf("%s + %s", column, placeholder)
+	return fmt.Sprintf("GREATEST(%s + %s, 0)", column, placeholder)
 }
 
 func getCoalesceDefaultForRole(role string) string {

@@ -2334,6 +2334,81 @@ func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
 	}
 }
 
+func TestAtomicUploadOverwrite(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	original := make([]byte, 2000)
+	_, err := rand.Read(original)
+	require.NoError(t, err)
+	newContent := make([]byte, 3000)
+	_, err = rand.Read(newContent)
+	require.NoError(t, err)
+	u := getTestUser()
+	u.QuotaSize = 4000
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	filePath := filepath.Join(user.GetHomeDir(), testFileName)
+	hardLink := filepath.Join(homeBasePath, "atomic_hardlink")
+
+	for _, uploadMode := range []int{common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		client, err := getFTPClient(user, true, nil)
+		require.NoError(t, err)
+		require.NoError(t, client.Stor(testFileName, bytes.NewReader(original)))
+		require.NoError(t, os.Link(filePath, hardLink))
+		pr, pw := io.Pipe()
+		written := make(chan struct{})
+		go func() {
+			_, err := pw.Write(newContent[:1000])
+			assert.NoError(t, err)
+			close(written)
+			_, _ = pw.Write(newContent)
+			_, _ = pw.Write(newContent)
+			pw.Close()
+		}()
+		storErr := make(chan error, 1)
+		go func() {
+			storErr <- client.Stor(testFileName, pr)
+		}()
+		<-written
+		content, err := os.ReadFile(filePath)
+		assert.NoError(t, err)
+		assert.Equal(t, original, content)
+		assert.Error(t, <-storErr)
+		pr.Close()
+		content, err = os.ReadFile(filePath)
+		assert.NoError(t, err)
+		assert.Equal(t, original, content)
+		assert.Eventually(t, func() bool {
+			user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && user.UsedQuotaSize == int64(len(original)) && user.UsedQuotaFiles == 1
+		}, 2*time.Second, 50*time.Millisecond)
+		entries, err := os.ReadDir(user.GetHomeDir())
+		assert.NoError(t, err)
+		assert.Len(t, entries, 1)
+
+		require.NoError(t, client.Stor(testFileName, bytes.NewReader(newContent)))
+		content, err = os.ReadFile(filePath)
+		assert.NoError(t, err)
+		assert.Equal(t, newContent, content)
+		content, err = os.ReadFile(hardLink)
+		assert.NoError(t, err)
+		assert.Equal(t, original, content)
+		assert.Eventually(t, func() bool {
+			user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && user.UsedQuotaSize == int64(len(newContent)) && user.UsedQuotaFiles == 1
+		}, 2*time.Second, 50*time.Millisecond)
+		assert.NoError(t, client.Delete(testFileName))
+		assert.NoError(t, os.Remove(hardLink))
+		assert.NoError(t, client.Quit())
+	}
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(user.GetHomeDir()))
+}
+
 func TestResume(t *testing.T) {
 	u := getTestUser()
 	localUser, _, err := httpdtest.AddUser(u, http.StatusCreated)

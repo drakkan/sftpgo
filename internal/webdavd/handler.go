@@ -320,15 +320,6 @@ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePat
 	// will return false in this case and we deny the upload before
 	maxWriteSize, _ := c.GetMaxWriteSize(diskQuota, false, fileSize, fs.IsUploadResumeSupported())
 
-	if common.Config.IsAtomicUploadEnabled() && fs.IsAtomicUploadSupported() {
-		_, _, err = fs.Rename(resolvedPath, filePath, 0)
-		if err != nil {
-			c.Log(logger.LevelError, "error renaming existing file for atomic upload, source: %q, dest: %q, err: %+v",
-				resolvedPath, filePath, err)
-			return nil, c.GetFsError(fs, err)
-		}
-	}
-
 	file, w, cancelFn, err := fs.Create(filePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, c.GetCreateChecks(requestPath, false, false))
 	if err != nil {
 		c.Log(logger.LevelError, "error creating file %q: %+v", resolvedPath, err)
@@ -336,15 +327,19 @@ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePat
 	}
 	initialSize := int64(0)
 	truncatedSize := int64(0) // bytes truncated and not included in quota
-	if vfs.HasTruncateSupport(fs) {
-		vfolder, err := c.User.GetVirtualFolderForPath(path.Dir(requestPath))
-		if err == nil {
-			dataprovider.UpdateUserFolderQuota(&vfolder, &c.User, 0, -fileSize, false)
+	if filePath == resolvedPath {
+		if vfs.HasTruncateSupport(fs) {
+			vfolder, err := c.User.GetVirtualFolderForPath(path.Dir(requestPath))
+			if err == nil {
+				dataprovider.UpdateUserFolderQuota(&vfolder, &c.User, 0, -fileSize, false)
+			} else {
+				_ = dataprovider.UpdateUserQuota(&c.User, 0, -fileSize, false)
+			}
 		} else {
-			_ = dataprovider.UpdateUserQuota(&c.User, 0, -fileSize, false)
+			initialSize = fileSize
+			truncatedSize = fileSize
 		}
 	} else {
-		initialSize = fileSize
 		truncatedSize = fileSize
 	}
 
@@ -352,6 +347,9 @@ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePat
 
 	baseTransfer := common.NewBaseTransfer(file, c.BaseConnection, cancelFn, resolvedPath, filePath, requestPath,
 		common.TransferUpload, 0, initialSize, maxWriteSize, truncatedSize, false, fs, transferQuota)
+	if filePath != resolvedPath {
+		baseTransfer.SetFreshTemp()
+	}
 	c.setModificationTimeFromHeader(requestPath)
 
 	return newWebDavFile(baseTransfer, w, nil), nil

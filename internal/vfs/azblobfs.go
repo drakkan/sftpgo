@@ -426,8 +426,7 @@ func (fs *AzureBlobFs) removeInternal(name string, isDir bool, etag string) erro
 
 // Mkdir creates a new directory with the specified name and default permissions
 func (fs *AzureBlobFs) Mkdir(name string) error {
-	_, err := fs.Stat(name)
-	if !fs.IsNotExist(err) {
+	if exists, err := checkMkdirTarget(fs, name); exists {
 		return err
 	}
 	return fs.mkdirInternal(name)

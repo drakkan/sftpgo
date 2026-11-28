@@ -338,8 +338,8 @@ func (p *BoltProvider) updateTransferQuota(username string, uploadSize, download
 			return err
 		}
 		if !reset {
-			user.UsedUploadDataTransfer = saturatingAdd(user.UsedUploadDataTransfer, uploadSize)
-			user.UsedDownloadDataTransfer = saturatingAdd(user.UsedDownloadDataTransfer, downloadSize)
+			user.UsedUploadDataTransfer = addToQuotaCounter(user.UsedUploadDataTransfer, uploadSize)
+			user.UsedDownloadDataTransfer = addToQuotaCounter(user.UsedDownloadDataTransfer, downloadSize)
 		} else {
 			user.UsedUploadDataTransfer = uploadSize
 			user.UsedDownloadDataTransfer = downloadSize
@@ -375,8 +375,8 @@ func (p *BoltProvider) updateQuota(username string, filesAdd int, sizeAdd int64,
 			user.UsedQuotaSize = sizeAdd
 			user.UsedQuotaFiles = filesAdd
 		} else {
-			user.UsedQuotaSize = saturatingAdd(user.UsedQuotaSize, sizeAdd)
-			user.UsedQuotaFiles = saturatingAddInt(user.UsedQuotaFiles, filesAdd)
+			user.UsedQuotaSize = addToQuotaCounter(user.UsedQuotaSize, sizeAdd)
+			user.UsedQuotaFiles = addToQuotaCounterInt(user.UsedQuotaFiles, filesAdd)
 		}
 		user.LastQuotaUpdate = util.GetTimeAsMsSinceEpoch(time.Now())
 		buf, err := json.Marshal(user)
@@ -1311,8 +1311,8 @@ func (p *BoltProvider) updateFolderQuota(name string, filesAdd int, sizeAdd int6
 			folder.UsedQuotaSize = sizeAdd
 			folder.UsedQuotaFiles = filesAdd
 		} else {
-			folder.UsedQuotaSize = saturatingAdd(folder.UsedQuotaSize, sizeAdd)
-			folder.UsedQuotaFiles = saturatingAddInt(folder.UsedQuotaFiles, filesAdd)
+			folder.UsedQuotaSize = addToQuotaCounter(folder.UsedQuotaSize, sizeAdd)
+			folder.UsedQuotaFiles = addToQuotaCounterInt(folder.UsedQuotaFiles, filesAdd)
 		}
 		folder.LastQuotaUpdate = util.GetTimeAsMsSinceEpoch(time.Now())
 		buf, err := json.Marshal(folder)

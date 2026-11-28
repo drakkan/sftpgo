@@ -1302,6 +1302,20 @@ func SetPathPermissions(fs Fs, path string, uid int, gid int) {
 	}
 }
 
+func checkMkdirTarget(fs Fs, name string) (bool, error) {
+	info, err := fs.Stat(name)
+	if err == nil {
+		if info.IsDir() {
+			return true, nil
+		}
+		return true, os.ErrExist
+	}
+	if fs.IsNotExist(err) {
+		return false, nil
+	}
+	return true, err
+}
+
 // IsUploadResumeSupported returns true if resuming uploads is supported
 func IsUploadResumeSupported(fs Fs, size int64) bool {
 	if fs.IsUploadResumeSupported() {

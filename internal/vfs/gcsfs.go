@@ -376,8 +376,7 @@ func (fs *GCSFs) Remove(name string, isDir bool) error {
 
 // Mkdir creates a new directory with the specified name and default permissions
 func (fs *GCSFs) Mkdir(name string) error {
-	_, err := fs.Stat(name)
-	if !fs.IsNotExist(err) {
+	if exists, err := checkMkdirTarget(fs, name); exists {
 		return err
 	}
 	return fs.mkdirInternal(name)

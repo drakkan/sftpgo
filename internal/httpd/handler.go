@@ -207,15 +207,6 @@ func (c *Connection) getFileWriter(name string) (io.WriteCloser, error) {
 		return nil, c.GetPermissionDeniedError()
 	}
 
-	if common.Config.IsAtomicUploadEnabled() && fs.IsAtomicUploadSupported() {
-		_, _, err = fs.Rename(p, filePath, 0)
-		if err != nil {
-			c.Log(logger.LevelError, "error renaming existing file for atomic upload, source: %q, dest: %q, err: %+v",
-				p, filePath, err)
-			return nil, c.GetFsError(fs, err)
-		}
-	}
-
 	return c.handleUploadFile(fs, p, filePath, name, false, stat.Size())
 }
 
@@ -245,7 +236,7 @@ func (c *Connection) handleUploadFile(fs vfs.Fs, resolvedPath, filePath, request
 
 	initialSize := int64(0)
 	truncatedSize := int64(0) // bytes truncated and not included in quota
-	if !isNewFile {
+	if !isNewFile && filePath == resolvedPath {
 		if vfs.HasTruncateSupport(fs) {
 			vfolder, err := c.User.GetVirtualFolderForPath(path.Dir(requestPath))
 			if err == nil {
@@ -257,12 +248,17 @@ func (c *Connection) handleUploadFile(fs vfs.Fs, resolvedPath, filePath, request
 			initialSize = fileSize
 			truncatedSize = fileSize
 		}
+	} else if !isNewFile {
+		truncatedSize = fileSize
 	}
 
 	vfs.SetPathPermissions(fs, filePath, c.User.GetUID(), c.User.GetGID())
 
 	baseTransfer := common.NewBaseTransfer(file, c.BaseConnection, cancelFn, resolvedPath, filePath, requestPath,
 		common.TransferUpload, 0, initialSize, maxWriteSize, truncatedSize, isNewFile, fs, transferQuota)
+	if !isNewFile && filePath != resolvedPath {
+		baseTransfer.SetFreshTemp()
+	}
 	return newHTTPDFile(baseTransfer, w, nil), nil
 }
 

@@ -479,6 +479,10 @@ func (c *Connection) handleSFTPUploadToExistingFile(fs vfs.Fs, pflags sftp.FileO
 	}
 
 	osFlags := getOSOpenFlags(pflags)
+	if osFlags&os.O_EXCL != 0 && (vfs.IsLocalOrCryptoFs(fs) || vfs.IsSFTPFs(fs)) {
+		c.Log(logger.LevelInfo, "exclusive open denied, the file %q exists", requestPath)
+		return nil, os.ErrExist
+	}
 	minWriteOffset := int64(0)
 	isTruncate := osFlags&os.O_TRUNC != 0
 	// for upload resumes OpenSSH sets the APPEND flag while WinSCP does not set it,
@@ -499,7 +503,7 @@ func (c *Connection) handleSFTPUploadToExistingFile(fs vfs.Fs, pflags sftp.FileO
 		return nil, c.GetPermissionDeniedError()
 	}
 
-	if common.Config.IsAtomicUploadEnabled() && fs.IsAtomicUploadSupported() {
+	if isResume && common.Config.IsAtomicUploadEnabled() && fs.IsAtomicUploadSupported() {
 		_, _, err = fs.Rename(resolvedPath, filePath, 0)
 		if err != nil {
 			c.Log(logger.LevelError, "error renaming existing file for atomic upload, source: %q, dest: %q, err: %+v",
@@ -508,7 +512,11 @@ func (c *Connection) handleSFTPUploadToExistingFile(fs vfs.Fs, pflags sftp.FileO
 		}
 	}
 
-	file, w, cancelFn, err := fs.Create(filePath, osFlags, c.GetCreateChecks(requestPath, false, isResume))
+	createFlags := osFlags
+	if !isResume && filePath != resolvedPath {
+		createFlags |= os.O_CREATE
+	}
+	file, w, cancelFn, err := fs.Create(filePath, createFlags, c.GetCreateChecks(requestPath, false, isResume))
 	if err != nil {
 		c.Log(logger.LevelError, "error opening existing file, os flags %v, pflags: %+v, source: %q, err: %+v",
 			osFlags, pflags, filePath, err)
@@ -526,19 +534,24 @@ func (c *Connection) handleSFTPUploadToExistingFile(fs vfs.Fs, pflags sftp.FileO
 			minWriteOffset = fileSize
 		}
 		initialSize = fileSize
-	} else {
+	} else if filePath == resolvedPath {
 		if isTruncate && vfs.HasTruncateSupport(fs) {
 			c.updateQuotaAfterTruncate(requestPath, fileSize)
 		} else {
 			initialSize = fileSize
 			truncatedSize = fileSize
 		}
+	} else {
+		truncatedSize = fileSize
 	}
 
 	vfs.SetPathPermissions(fs, filePath, c.User.GetUID(), c.User.GetGID())
 
 	baseTransfer := common.NewBaseTransfer(file, c.BaseConnection, cancelFn, resolvedPath, filePath, requestPath,
 		common.TransferUpload, minWriteOffset, initialSize, maxWriteSize, truncatedSize, false, fs, transferQuota)
+	if !isResume && filePath != resolvedPath {
+		baseTransfer.SetFreshTemp()
+	}
 	t := c.newUploadTransfer(baseTransfer, w, pflags, transferQuota, errForRead, resolvedPath, requestPath)
 
 	return t, nil

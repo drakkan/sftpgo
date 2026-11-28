@@ -6033,6 +6033,24 @@ func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
 			require.NoError(t, f.Truncate(5000))
 			assert.Error(t, f.Close())
 		}, false},
+		{"overwrite, truncate handle", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 10000)
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(5000), 0)
+			require.NoError(t, err)
+			require.NoError(t, f.Truncate(100))
+			require.NoError(t, f.Close())
+		}, false},
+		{"overwrite, truncate handle to a larger size", func(t *testing.T, client *sftp.Client, name string) {
+			createFile(t, client, name, 10000)
+			f, err := client.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.WriteAt(data(1000), 0)
+			require.NoError(t, err)
+			require.NoError(t, f.Truncate(5000))
+			assert.Error(t, f.Close())
+		}, false},
 		{"resume without append", func(t *testing.T, client *sftp.Client, name string) {
 			createFile(t, client, name, 10000)
 			f, err := client.OpenFile(name, os.O_WRONLY)
@@ -6122,6 +6140,145 @@ func TestUploadQuotaMatchesDiskUsage(t *testing.T) {
 			assert.NoError(t, err)
 		}
 	}
+}
+
+func TestAtomicUploadOverwrite(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	original := make([]byte, 2000)
+	_, err := rand.Read(original)
+	require.NoError(t, err)
+	newContent := make([]byte, 3000)
+	_, err = rand.Read(newContent)
+	require.NoError(t, err)
+	readFile := func(t *testing.T, user dataprovider.User, name string) ([]byte, error) {
+		conn, client, err := getSftpClient(user, false)
+		require.NoError(t, err)
+		defer conn.Close()
+		defer client.Close()
+		f, err := client.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return io.ReadAll(f)
+	}
+	hardLink := filepath.Join(homeBasePath, "atomic_hardlink")
+
+	u := getTestUser(false)
+	u.QuotaSize = 100 * 1024 * 1024
+	localUser, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	u = getTestUserWithCryptFs(false)
+	u.Username += "_crypt"
+	u.HomeDir += "_crypt"
+	u.QuotaSize = 100 * 1024 * 1024
+	cryptUser, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	u = getTestSFTPUser(false)
+	u.QuotaSize = 100 * 1024 * 1024
+	sftpUser, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+
+	for _, uploadMode := range []int{common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		for _, user := range []dataprovider.User{localUser, cryptUser, sftpUser} {
+			desc := fmt.Sprintf("upload mode %d, user %s", uploadMode, user.Username)
+			diskRoot := user.GetHomeDir()
+			if user.Username == sftpUser.Username {
+				diskRoot = localUser.GetHomeDir()
+			}
+			checkQuota := func() {
+				diskSize, diskFiles := getDiskUsage(t, diskRoot)
+				assert.Eventually(t, func() bool {
+					user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+					return err == nil && user.UsedQuotaSize == diskSize && user.UsedQuotaFiles == diskFiles
+				}, 2*time.Second, 50*time.Millisecond, desc)
+			}
+			_, err = httpdtest.UpdateQuotaUsage(dataprovider.User{BaseUser: sdk.BaseUser{Username: user.Username}},
+				"reset", http.StatusOK)
+			require.NoError(t, err)
+
+			conn, client, err := getSftpClient(user, false)
+			require.NoError(t, err)
+			f, err := client.Create(testFileName)
+			require.NoError(t, err)
+			_, err = f.Write(original)
+			assert.NoError(t, err)
+			require.NoError(t, f.Close())
+			if user.Username == localUser.Username {
+				require.NoError(t, os.Link(filepath.Join(diskRoot, testFileName), hardLink))
+			}
+			checkQuota()
+			// interrupted overwrite
+			f, err = client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.Write(newContent[:1000])
+			assert.NoError(t, err)
+			content, err := readFile(t, user, testFileName)
+			if assert.NoError(t, err, desc) {
+				assert.Equal(t, original, content, desc)
+			}
+			client.Close()
+			conn.Close()
+			assert.Eventually(t, func() bool {
+				for _, stat := range common.Connections.GetStats("") {
+					if len(stat.Transfers) > 0 {
+						return false
+					}
+				}
+				return true
+			}, 2*time.Second, 50*time.Millisecond)
+			content, err = readFile(t, user, testFileName)
+			switch {
+			case uploadMode == common.UploadModeAtomic || user.Username == cryptUser.Username:
+				if assert.NoError(t, err, desc) {
+					assert.Equal(t, original, content, desc)
+				}
+			default:
+				if assert.NoError(t, err, desc) {
+					assert.Equal(t, newContent[:1000], content, desc)
+				}
+			}
+			checkQuota()
+			// completed overwrite
+			conn, client, err = getSftpClient(user, false)
+			require.NoError(t, err)
+			f, err = client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			require.NoError(t, err)
+			_, err = f.Write(newContent)
+			assert.NoError(t, err)
+			assert.NoError(t, f.Close())
+			_, err = client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+			assert.Error(t, err, desc)
+			content, err = readFile(t, user, testFileName)
+			if assert.NoError(t, err, desc) {
+				assert.Equal(t, newContent, content, desc)
+			}
+			checkQuota()
+			if user.Username == localUser.Username {
+				content, err = os.ReadFile(hardLink)
+				if assert.NoError(t, err) {
+					assert.Equal(t, original, content)
+				}
+				assert.NoError(t, os.Remove(hardLink))
+			}
+			assert.NoError(t, client.Remove(testFileName))
+			client.Close()
+			conn.Close()
+		}
+	}
+
+	_, err = httpdtest.RemoveUser(sftpUser, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(cryptUser, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(localUser, http.StatusOK)
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(localUser.GetHomeDir()))
+	assert.NoError(t, os.RemoveAll(cryptUser.GetHomeDir()))
+	assert.NoError(t, os.RemoveAll(sftpUser.GetHomeDir()))
 }
 
 func TestUploadQuotaConcurrentChanges(t *testing.T) {
@@ -6437,8 +6594,10 @@ func TestQuotaLimits(t *testing.T) {
 			assert.NoError(t, err)
 			err = sftpUploadFile(testFilePath1, testFileName, testFileSize1, client)
 			assert.Error(t, err)
-			_, err := client.Stat(testFileName)
-			assert.Error(t, err)
+			info, err := client.Stat(testFileName)
+			if assert.NoError(t, err) {
+				assert.Equal(t, testFileSize2, info.Size())
+			}
 		}
 		if user.Username == defaultUsername {
 			// remove the user before the home dir so the connection
@@ -6450,6 +6609,8 @@ func TestQuotaLimits(t *testing.T) {
 			user.Password = defaultPassword
 			user.ID = 0
 			user.CreatedAt = 0
+			user.QuotaSize = 0
+			user.QuotaFiles = 0
 			_, resp, err := httpdtest.AddUser(user, http.StatusCreated)
 			assert.NoError(t, err, string(resp))
 		}
@@ -12073,6 +12234,69 @@ func TestSCPUploadQuotaMatchesDiskUsage(t *testing.T) {
 	assert.NoError(t, os.Remove(localPath))
 }
 
+func TestSCPAtomicUploadOverwrite(t *testing.T) {
+	if scpPath == "" {
+		t.Skip("scp command not found, unable to execute this test")
+	}
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+
+	u := getTestUser(true)
+	u.QuotaSize = 4000
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	localPath := filepath.Join(homeBasePath, "scp_atomic.dat")
+	filePath := filepath.Join(user.GetHomeDir(), testFileName)
+	hardLink := filepath.Join(homeBasePath, "atomic_hardlink")
+	remotePath := fmt.Sprintf("%v@127.0.0.1:%v", user.Username, path.Join("/", testFileName))
+
+	for _, uploadMode := range []int{common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		require.NoError(t, createTestFile(localPath, 2000))
+		original, err := os.ReadFile(localPath)
+		require.NoError(t, err)
+		require.NoError(t, scpUpload(localPath, remotePath, false, false))
+		require.NoError(t, os.Link(filePath, hardLink))
+		require.NoError(t, createTestFile(localPath, 6000))
+		assert.Error(t, scpUpload(localPath, remotePath, false, false))
+		content, err := os.ReadFile(filePath)
+		assert.NoError(t, err)
+		assert.Equal(t, original, content)
+		assert.Eventually(t, func() bool {
+			user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && user.UsedQuotaSize == 2000 && user.UsedQuotaFiles == 1
+		}, 2*time.Second, 50*time.Millisecond)
+		entries, err := os.ReadDir(user.GetHomeDir())
+		assert.NoError(t, err)
+		assert.Len(t, entries, 1)
+
+		require.NoError(t, createTestFile(localPath, 3000))
+		newContent, err := os.ReadFile(localPath)
+		require.NoError(t, err)
+		require.NoError(t, scpUpload(localPath, remotePath, false, false))
+		content, err = os.ReadFile(filePath)
+		assert.NoError(t, err)
+		assert.Equal(t, newContent, content)
+		content, err = os.ReadFile(hardLink)
+		assert.NoError(t, err)
+		assert.Equal(t, original, content)
+		assert.Eventually(t, func() bool {
+			user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && user.UsedQuotaSize == 3000 && user.UsedQuotaFiles == 1
+		}, 2*time.Second, 50*time.Millisecond)
+		assert.NoError(t, os.Remove(filePath))
+		assert.NoError(t, os.Remove(hardLink))
+		_, err = httpdtest.UpdateQuotaUsage(dataprovider.User{BaseUser: sdk.BaseUser{Username: user.Username}},
+			"reset", http.StatusOK)
+		require.NoError(t, err)
+	}
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(user.GetHomeDir()))
+	assert.NoError(t, os.Remove(localPath))
+}
+
 func TestSCPBasicHandling(t *testing.T) {
 	if scpPath == "" {
 		t.Skip("scp command not found, unable to execute this test")
@@ -14718,4 +14942,63 @@ func TestSSHCommandSessionSlots(t *testing.T) {
 	}
 	_, err = conn.NewSession()
 	assert.Error(t, err)
+}
+
+func TestResumeOverQuotaSFTPFs(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() {
+		common.Config.UploadMode = oldUploadMode
+	}()
+	localUser, _, err := httpdtest.AddUser(getTestUser(false), http.StatusCreated)
+	assert.NoError(t, err)
+	u := getTestSFTPUser(false)
+	u.QuotaSize = 3000
+	sftpUser, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	original := make([]byte, 2000)
+	_, err = rand.Read(original)
+	require.NoError(t, err)
+	added := make([]byte, 2000)
+	_, err = rand.Read(added)
+	require.NoError(t, err)
+
+	for _, uploadMode := range []int{common.UploadModeStandard, common.UploadModeAtomic, common.UploadModeAtomicWithResume} {
+		common.Config.UploadMode = uploadMode
+		conn, client, err := getSftpClient(sftpUser, false)
+		if assert.NoError(t, err) {
+			f, err := client.Create(testFileName)
+			require.NoError(t, err)
+			_, err = f.Write(original)
+			assert.NoError(t, err)
+			assert.NoError(t, f.Close())
+			f, err = client.OpenFile(testFileName, os.O_WRONLY|os.O_APPEND)
+			if assert.NoError(t, err) {
+				_, err = f.WriteAt(added[:500], int64(len(original)))
+				assert.NoError(t, err)
+				_, err = f.WriteAt(added, int64(len(original)+500))
+				assert.Error(t, err)
+				_ = f.Close()
+			}
+			content, err := os.ReadFile(filepath.Join(localUser.GetHomeDir(), testFileName))
+			if uploadMode == common.UploadModeAtomic {
+				assert.ErrorIs(t, err, fs.ErrNotExist)
+			} else {
+				if assert.NoError(t, err, "upload mode %d", uploadMode) {
+					assert.Equal(t, append(slices.Clone(original), added[:500]...), content)
+				}
+				assert.NoError(t, client.Remove(testFileName))
+			}
+			client.Close()
+			conn.Close()
+		}
+	}
+
+	_, err = httpdtest.RemoveUser(sftpUser, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(localUser, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(localUser.GetHomeDir())
+	assert.NoError(t, err)
+	err = os.RemoveAll(sftpUser.GetHomeDir())
+	assert.NoError(t, err)
 }

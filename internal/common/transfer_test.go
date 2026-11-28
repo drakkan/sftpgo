@@ -20,6 +20,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -339,6 +340,18 @@ func TestRemovePartialCryptoFile(t *testing.T) {
 	assert.NoFileExists(t, testFile)
 	err = transfer.Close()
 	assert.Error(t, err)
+	// with atomic uploads the target is not the uploaded file
+	err = os.WriteFile(testFile, []byte("test data"), os.ModePerm)
+	assert.NoError(t, err)
+	transfer = NewBaseTransfer(nil, conn, nil, testFile, testFile+".tmp", "/transfer_test_file", TransferUpload,
+		0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
+	transfer.ErrTransfer = errors.New("test error")
+	transfer.removePartialCryptFile()
+	assert.False(t, transfer.fileRemoved)
+	assert.FileExists(t, testFile)
+	err = transfer.Close()
+	assert.Error(t, err)
+	assert.NoError(t, os.Remove(testFile))
 	assert.Len(t, conn.GetTransfers(), 0)
 }
 
@@ -690,4 +703,370 @@ func TestUnpaidHolesDiscardedUpload(t *testing.T) {
 	err = dataprovider.DeleteUser(username, "", "", "")
 	assert.NoError(t, err)
 	assert.NoError(t, os.RemoveAll(user.HomeDir))
+}
+
+func TestUploadErrorPreviousContent(t *testing.T) {
+	username := "previous_content_user"
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:   username,
+			Password:   "testpwd",
+			HomeDir:    filepath.Join(os.TempDir(), username),
+			Status:     1,
+			QuotaFiles: 1000,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&user, "", "", "")
+	require.NoError(t, err)
+	user, err = dataprovider.GetUserWithGroupSettings(username, "")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(user.HomeDir, os.ModePerm))
+	oldUploadMode := Config.UploadMode
+	defer func() {
+		Config.UploadMode = oldUploadMode
+	}()
+
+	original := []byte("0123456789")
+	added := []byte("abcde")
+	fsPath := filepath.Join(user.HomeDir, "file")
+	tempPath := filepath.Join(user.HomeDir, ".sftpgo-upload.file")
+	fs := vfs.NewOsFs("", user.HomeDir, "", nil)
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", user)
+	checkQuota := func(files int, size int64) {
+		t.Helper()
+		usedFiles, usedSize, _, _, err := dataprovider.GetUsedQuota(username)
+		assert.NoError(t, err)
+		assert.Equal(t, files, usedFiles)
+		assert.Equal(t, size, usedSize)
+	}
+	newUpload := func(uploadMode int, resume bool) (*BaseTransfer, *os.File) {
+		t.Helper()
+		Config.UploadMode = uploadMode
+		require.NoError(t, os.RemoveAll(fsPath))
+		require.NoError(t, os.RemoveAll(tempPath))
+		require.NoError(t, os.WriteFile(fsPath, original, 0666))
+		require.NoError(t, dataprovider.UpdateUserQuota(&user, 1, int64(len(original)), true))
+		effectivePath := fsPath
+		if uploadMode != 0 {
+			effectivePath = tempPath
+		}
+		var initialSize, truncatedSize, minWriteOffset int64
+		var file *os.File
+		var err error
+		switch {
+		case resume:
+			if uploadMode != 0 {
+				require.NoError(t, os.Rename(fsPath, tempPath))
+			}
+			initialSize = int64(len(original))
+			minWriteOffset = initialSize
+			file, err = os.OpenFile(effectivePath, os.O_WRONLY, 0666)
+		case uploadMode != 0:
+			truncatedSize = int64(len(original))
+			file, err = os.OpenFile(effectivePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666)
+		default:
+			require.NoError(t, dataprovider.UpdateUserQuota(&user, 0, -int64(len(original)), false))
+			file, err = os.OpenFile(effectivePath, os.O_WRONLY|os.O_TRUNC, 0666)
+		}
+		require.NoError(t, err)
+		transfer := NewBaseTransfer(file, conn, nil, fsPath, effectivePath, "/file", TransferUpload,
+			minWriteOffset, initialSize, 100, truncatedSize, false, fs, dataprovider.TransferQuota{})
+		if !resume && uploadMode != 0 {
+			transfer.SetFreshTemp()
+		}
+		return transfer, file
+	}
+	write := func(transfer *BaseTransfer, file *os.File, off int64, data []byte) {
+		t.Helper()
+		n, err := file.WriteAt(data, off)
+		require.NoError(t, err)
+		transfer.BytesReceived.Add(int64(n))
+		transfer.TrackWrite(off, n)
+	}
+	closeUpload := func(transfer *BaseTransfer, file *os.File, errTransfer error) error {
+		t.Helper()
+		if errTransfer != nil {
+			transfer.TransferError(errTransfer)
+		}
+		assert.NoError(t, file.Close())
+		return transfer.Close()
+	}
+	checkFile := func(name string, expected []byte) {
+		t.Helper()
+		content, err := os.ReadFile(name)
+		if assert.NoError(t, err, name) {
+			assert.Equal(t, expected, content, name)
+		}
+	}
+	appended := []byte("0123456789abcde")
+
+	for _, uploadMode := range []int{0, UploadModeAtomicWithResume} {
+		// quota exceeded while resuming, the file is kept
+		transfer, file := newUpload(uploadMode, true)
+		write(transfer, file, int64(len(original)), added)
+		assert.Error(t, closeUpload(transfer, file, conn.GetQuotaExceededError()))
+		checkFile(fsPath, appended)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(1, int64(len(appended)))
+		// a hole beyond the previous content, the added content is removed
+		transfer, file = newUpload(uploadMode, true)
+		write(transfer, file, int64(len(original))+100, added)
+		assert.Error(t, closeUpload(transfer, file, nil))
+		checkFile(fsPath, original)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(1, int64(len(original)+100+len(added)))
+	}
+	// quota exceeded on an overwrite: the partial file is removed and, with
+	// atomic uploads, the original stays
+	transfer, file := newUpload(0, false)
+	write(transfer, file, 0, added)
+	assert.Error(t, closeUpload(transfer, file, conn.GetQuotaExceededError()))
+	assert.NoFileExists(t, fsPath)
+	checkQuota(0, 0)
+	for _, uploadMode := range []int{UploadModeAtomic, UploadModeAtomicWithResume} {
+		transfer, file = newUpload(uploadMode, false)
+		write(transfer, file, 0, added)
+		assert.Error(t, closeUpload(transfer, file, conn.GetQuotaExceededError()))
+		checkFile(fsPath, original)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(1, int64(len(original)))
+	}
+	// a failed resume with atomic uploads and no resume support is removed
+	for _, errTransfer := range []error{ErrTransferAborted, conn.GetQuotaExceededError()} {
+		transfer, file = newUpload(UploadModeAtomic, true)
+		write(transfer, file, int64(len(original)), added)
+		assert.Error(t, closeUpload(transfer, file, errTransfer))
+		assert.NoFileExists(t, fsPath)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(0, 0)
+	}
+	transfer, file = newUpload(UploadModeAtomic, true)
+	write(transfer, file, int64(len(original))+100, added)
+	assert.Error(t, closeUpload(transfer, file, nil))
+	assert.NoFileExists(t, fsPath)
+	assert.NoFileExists(t, tempPath)
+	checkQuota(0, 0)
+	// overwrite written to a fresh temporary file, the transfers checker gets
+	// the size of the file it replaces
+	checker, ok := transfersChecker.(*transfersCheckerMem)
+	require.True(t, ok)
+	for _, uploadMode := range []int{UploadModeAtomic, UploadModeAtomicWithResume} {
+		transfer, file = newUpload(uploadMode, false)
+		assert.Equal(t, int64(0), transfer.GetTruncatedSize())
+		assert.Eventually(t, func() bool {
+			checker.RLock()
+			defer checker.RUnlock()
+
+			for _, tr := range checker.transfers {
+				if tr.Username == username && tr.ID == transfer.GetID() {
+					return tr.TruncatedSize == int64(len(original))
+				}
+			}
+			return false
+		}, 2*time.Second, 20*time.Millisecond)
+		write(transfer, file, 0, added)
+		checkFile(fsPath, original)
+		assert.NoError(t, closeUpload(transfer, file, nil))
+		checkFile(fsPath, added)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(1, int64(len(added)))
+	}
+	transfer, file = newUpload(UploadModeAtomic, false)
+	write(transfer, file, 0, added)
+	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+	checkFile(fsPath, original)
+	assert.NoFileExists(t, tempPath)
+	checkQuota(1, int64(len(original)))
+	transfer, file = newUpload(UploadModeAtomicWithResume, false)
+	write(transfer, file, 0, added)
+	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+	checkFile(fsPath, added)
+	assert.NoFileExists(t, tempPath)
+	checkQuota(1, int64(len(added)))
+	// the publish charges against the file it replaces: original deleted ...
+	transfer, file = newUpload(UploadModeAtomic, false)
+	write(transfer, file, 0, added)
+	require.NoError(t, os.Remove(fsPath))
+	require.NoError(t, dataprovider.UpdateUserQuota(&user, -1, -int64(len(original)), false))
+	assert.NoError(t, closeUpload(transfer, file, nil))
+	checkFile(fsPath, added)
+	checkQuota(1, int64(len(added)))
+	// ... renamed ...
+	renamedPath := filepath.Join(user.HomeDir, "renamed")
+	transfer, file = newUpload(UploadModeAtomic, false)
+	write(transfer, file, 0, added)
+	require.NoError(t, os.Rename(fsPath, renamedPath))
+	assert.NoError(t, closeUpload(transfer, file, nil))
+	checkFile(fsPath, added)
+	checkFile(renamedPath, original)
+	checkQuota(2, int64(len(added)+len(original)))
+	require.NoError(t, os.Remove(renamedPath))
+	// ... replaced by a symlink, which is not counted ...
+	if runtime.GOOS != osWindows {
+		transfer, file = newUpload(UploadModeAtomic, false)
+		write(transfer, file, 0, added)
+		require.NoError(t, os.Rename(fsPath, renamedPath))
+		require.NoError(t, os.Symlink(renamedPath, fsPath))
+		assert.NoError(t, closeUpload(transfer, file, nil))
+		info, err := os.Lstat(fsPath)
+		if assert.NoError(t, err) {
+			assert.True(t, info.Mode().IsRegular())
+		}
+		checkFile(fsPath, added)
+		checkFile(renamedPath, original)
+		checkQuota(2, int64(len(added)+len(original)))
+		require.NoError(t, os.Remove(renamedPath))
+	}
+	// ... or replaced by a directory, the publish is refused
+	for _, uploadMode := range []int{UploadModeAtomic, UploadModeAtomicWithResume} {
+		transfer, file = newUpload(uploadMode, false)
+		write(transfer, file, 0, added)
+		require.NoError(t, os.Remove(fsPath))
+		require.NoError(t, dataprovider.UpdateUserQuota(&user, -1, -int64(len(original)), false))
+		require.NoError(t, os.Mkdir(fsPath, os.ModePerm))
+		assert.Error(t, closeUpload(transfer, file, nil))
+		assert.DirExists(t, fsPath)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(0, 0)
+		require.NoError(t, os.Remove(fsPath))
+	}
+	// a failed rename leaves the original counted, the temporary file left on
+	// the storage is counted as a new file
+	if runtime.GOOS != osWindows && os.Geteuid() != 0 {
+		transfer, file = newUpload(UploadModeAtomic, false)
+		write(transfer, file, 0, added)
+		require.NoError(t, os.Chmod(user.HomeDir, 0555))
+		assert.Error(t, closeUpload(transfer, file, nil))
+		require.NoError(t, os.Chmod(user.HomeDir, os.ModePerm))
+		checkFile(fsPath, original)
+		checkFile(tempPath, added)
+		checkQuota(2, int64(len(original)+len(added)))
+		require.NoError(t, os.Remove(tempPath))
+	}
+	for _, uploadMode := range []int{UploadModeAtomic, UploadModeAtomicWithResume} {
+		Config.UploadMode = uploadMode
+		require.NoError(t, os.RemoveAll(fsPath))
+		require.NoError(t, os.MkdirAll(filepath.Join(fsPath, "sub"), os.ModePerm))
+		require.NoError(t, dataprovider.UpdateUserQuota(&user, 0, 0, true))
+		file, err = os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666)
+		require.NoError(t, err)
+		transfer = NewBaseTransfer(file, conn, nil, fsPath, tempPath, "/file", TransferUpload, 0, 0, 100, 0, true,
+			fs, dataprovider.TransferQuota{})
+		write(transfer, file, 0, added)
+		assert.Error(t, closeUpload(transfer, file, nil))
+		if uploadMode == UploadModeAtomic {
+			assert.NoFileExists(t, tempPath)
+			checkQuota(0, 0)
+		} else {
+			checkFile(tempPath, added)
+			checkQuota(1, int64(len(added)))
+			require.NoError(t, os.Remove(tempPath))
+		}
+		require.NoError(t, os.RemoveAll(fsPath))
+	}
+	// the times set on the upload are not applied to the original it keeps
+	modTime := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	transfer, file = newUpload(UploadModeAtomic, false)
+	require.NoError(t, os.Chtimes(fsPath, modTime, modTime))
+	write(transfer, file, 0, added)
+	assert.True(t, transfer.SetTimes(fsPath, time.Now(), time.Now().Add(-time.Hour)))
+	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+	checkFile(fsPath, original)
+	info, err := os.Stat(fsPath)
+	if assert.NoError(t, err) {
+		assert.True(t, info.ModTime().Equal(modTime))
+	}
+	// a truncate to a larger size while resuming, the previous size is restored
+	transfer, file = newUpload(0, true)
+	err = conn.SetStat("/file", &StatAttributes{Size: 50, Flags: StatAttrSize})
+	assert.NoError(t, err)
+	assert.Error(t, closeUpload(transfer, file, nil))
+	checkFile(fsPath, original)
+	checkQuota(1, 50)
+	// a truncate to a smaller size, the truncated content is not restored
+	transfer, file = newUpload(UploadModeAtomicWithResume, true)
+	err = conn.SetStat("/file", &StatAttributes{Size: 5, Flags: StatAttrSize})
+	assert.NoError(t, err)
+	write(transfer, file, 5, added)
+	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+	checkFile(fsPath, []byte("01234abcde"))
+	assert.NoFileExists(t, tempPath)
+	checkQuota(1, 10)
+	// a failing upload hook does not remove the file of a failed upload: the
+	// content kept for resume ...
+	actionsCopy := Config.Actions
+	Config.Actions = ProtocolActions{
+		ExecuteOn:   []string{operationUpload},
+		ExecuteSync: []string{operationUpload},
+		Hook:        fmt.Sprintf("http://%v/404", httpAddr),
+	}
+	transfer, file = newUpload(UploadModeAtomicWithResume, true)
+	write(transfer, file, int64(len(original)), added)
+	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+	checkFile(fsPath, appended)
+	checkQuota(1, int64(len(appended)))
+	// ... and the original kept by an overwrite
+	transfer, file = newUpload(UploadModeAtomic, false)
+	write(transfer, file, 0, added)
+	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+	Config.Actions = actionsCopy
+	checkFile(fsPath, original)
+	assert.NoFileExists(t, tempPath)
+	checkQuota(1, int64(len(original)))
+
+	err = dataprovider.DeleteUser(username, "", "", "")
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(user.HomeDir))
+	assert.Len(t, conn.GetTransfers(), 0)
+}
+
+func TestQuotaCountersNotNegative(t *testing.T) {
+	username := "quota_counters_user"
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:           username,
+			Password:           "testpwd",
+			HomeDir:            filepath.Join(os.TempDir(), username),
+			Status:             1,
+			QuotaSize:          1000,
+			QuotaFiles:         10,
+			UploadDataTransfer: 100,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&user, "", "", "")
+	require.NoError(t, err)
+	folder := vfs.BaseVirtualFolder{
+		Name:       "quota_counters_folder",
+		MappedPath: filepath.Join(os.TempDir(), "quota_counters_folder"),
+	}
+	err = dataprovider.AddFolder(&folder, "", "", "")
+	require.NoError(t, err)
+
+	require.NoError(t, dataprovider.UpdateUserQuota(&user, 1, 100, true))
+	require.NoError(t, dataprovider.UpdateUserQuota(&user, -2, -300, false))
+	require.NoError(t, dataprovider.UpdateUserTransferQuota(&user, 100, 100, true))
+	require.NoError(t, dataprovider.UpdateUserTransferQuota(&user, -300, -300, false))
+	files, size, ulSize, dlSize, err := dataprovider.GetUsedQuota(username)
+	assert.NoError(t, err)
+	assert.Equal(t, 0, files)
+	assert.Equal(t, int64(0), size)
+	assert.Equal(t, int64(0), ulSize)
+	assert.Equal(t, int64(0), dlSize)
+	require.NoError(t, dataprovider.UpdateVirtualFolderQuota(&folder, 1, 100, true))
+	require.NoError(t, dataprovider.UpdateVirtualFolderQuota(&folder, -2, -300, false))
+	files, size, err = dataprovider.GetUsedVirtualFolderQuota(folder.Name)
+	assert.NoError(t, err)
+	assert.Equal(t, 0, files)
+	assert.Equal(t, int64(0), size)
+
+	err = dataprovider.DeleteFolder(folder.Name, "", "", "")
+	assert.NoError(t, err)
+	err = dataprovider.DeleteUser(username, "", "", "")
+	assert.NoError(t, err)
 }

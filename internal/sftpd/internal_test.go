@@ -2840,7 +2840,7 @@ func TestUploadWriteAfterError(t *testing.T) {
 	content, err = os.ReadFile(testfile)
 	assert.NoError(t, err)
 	assert.Equal(t, bytes.Repeat(data, 2), content)
-	// a hole left at the close, the file is removed
+	// a hole left at the close, the added content is removed
 	tr = newResume()
 	tr.SignalClose(common.ErrTransferAborted)
 	n, err = tr.WriteAt(data, 20)
@@ -2850,7 +2850,10 @@ func TestUploadWriteAfterError(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, 0, n)
 	assert.Error(t, tr.Close())
-	assert.NoFileExists(t, testfile)
+	content, err = os.ReadFile(testfile)
+	assert.NoError(t, err)
+	assert.Equal(t, data, content)
+	assert.NoError(t, os.Remove(testfile))
 	assert.Len(t, conn.GetTransfers(), 0)
 }
 

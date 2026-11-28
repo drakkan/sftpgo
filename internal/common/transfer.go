@@ -68,6 +68,8 @@ type BaseTransfer struct {
 	writtenBytes    atomic.Int64
 	// set if the uploaded file was removed by the transfer itself
 	fileRemoved bool
+	freshTemp   bool
+	published   bool
 	sync.Mutex
 	errAbort    error
 	ErrTransfer error
@@ -458,7 +460,7 @@ func (t *BaseTransfer) getUploadFileSize() int64 {
 }
 
 func (t *BaseTransfer) removePartialCryptFile() {
-	if t.ErrTransfer == nil || t.fileRemoved || !vfs.IsCryptOsFs(t.Fs) {
+	if t.ErrTransfer == nil || t.fileRemoved || t.isAtomicUpload() || !vfs.IsCryptOsFs(t.Fs) {
 		return
 	}
 	if err := t.Fs.Remove(t.fsPath, false); err != nil {
@@ -473,8 +475,10 @@ func (t *BaseTransfer) removePartialCryptFile() {
 // Close it is called when the transfer is completed.
 // It logs the transfer info, updates the user quota (for uploads)
 // and executes any defined action.
-// If there is an error no action will be executed and, in atomic mode,
-// we try to delete the temporary file
+// If there is an error no action will be executed. Depending on the upload mode
+// and the backend the partial file is kept to allow resume or removed; an
+// overwrite written to a fresh temporary file leaves the existing file
+// untouched unless the temporary file is published
 func (t *BaseTransfer) Close() error {
 	defer t.Connection.RemoveTransfer(t)
 
@@ -487,54 +491,79 @@ func (t *BaseTransfer) Close() error {
 		_ = dataprovider.UpdateUserTransferQuota(&t.Connection.User, t.BytesReceived.Load(),
 			t.BytesSent.Load(), false)
 	}
-	if t.transferType == TransferUpload && t.hasUnpaidHoles() && !uploadDiscarded {
-		if t.ErrTransfer == nil {
-			t.ErrTransfer = t.Connection.GetOpUnsupportedError()
-		}
-		err = t.Fs.Remove(t.effectiveFsPath, false)
-		if err == nil {
-			t.fileRemoved = true
-			t.BytesReceived.Store(0)
-			t.MinWriteOffset = 0
-		}
-		t.Connection.Log(logger.LevelWarn, "upload with holes not covered by the written data, delete file: %q, deletion error: %v",
-			t.effectiveFsPath, err)
-	} else if t.transferType == TransferUpload && (t.File != nil || vfs.IsLocalOsFs(t.Fs)) &&
-		t.Connection.IsQuotaExceededError(t.ErrTransfer) {
-		// if quota is exceeded we try to remove the partial file for uploads to local filesystem
-		err = t.Fs.Remove(t.effectiveFsPath, false)
-		if err == nil {
-			t.fileRemoved = true
-			t.BytesReceived.Store(0)
-			t.MinWriteOffset = 0
-		}
-		t.Connection.Log(logger.LevelWarn, "upload denied due to space limit, delete temporary file: %q, deletion error: %v",
-			t.effectiveFsPath, err)
-	} else if t.isAtomicUpload() {
-		rename := t.ErrTransfer == nil || Config.UploadMode&UploadModeAtomicWithResume != 0
-		if rename && t.isNewFile && isOverwriteDenied(t.Fs, &t.Connection.User, t.fsPath, t.requestPath) {
-			t.Connection.Log(logger.LevelInfo, "denying atomic upload to %q, the file exists and overwrite is not allowed",
-				t.requestPath)
-			rename = false
+	if t.transferType == TransferUpload {
+		removalDone := false
+		if t.hasUnpaidHoles() && !uploadDiscarded {
 			if t.ErrTransfer == nil {
-				t.ErrTransfer = t.Connection.GetPermissionDeniedError()
+				t.ErrTransfer = t.Connection.GetOpUnsupportedError()
+			}
+			if !t.removeAddedContent() {
+				removalDone = true
+				err = t.Fs.Remove(t.effectiveFsPath, false)
+				if err == nil {
+					t.fileRemoved = true
+					t.BytesReceived.Store(0)
+					t.MinWriteOffset = 0
+				}
+				t.Connection.Log(logger.LevelWarn, "upload with holes not covered by the written data, delete file: %q, deletion error: %v",
+					t.effectiveFsPath, err)
 			}
 		}
-		if rename {
-			_, _, err = t.Fs.Rename(t.effectiveFsPath, t.fsPath, 0)
-			t.Connection.Log(logger.LevelDebug, "atomic upload completed, rename: %q -> %q, error: %v",
-				t.effectiveFsPath, t.fsPath, err)
-			if err != nil && t.ErrTransfer == nil {
-				t.ErrTransfer = err
-			}
-		} else {
+		if !removalDone && (t.File != nil || vfs.IsLocalOsFs(t.Fs)) && !t.hasPreviousContent() &&
+			t.Connection.IsQuotaExceededError(t.ErrTransfer) {
+			removalDone = true
 			err = t.Fs.Remove(t.effectiveFsPath, false)
-			t.Connection.Log(logger.LevelWarn, "atomic upload completed with error: \"%v\", delete temporary file: %q, deletion error: %v",
-				t.ErrTransfer, t.effectiveFsPath, err)
 			if err == nil {
 				t.fileRemoved = true
 				t.BytesReceived.Store(0)
 				t.MinWriteOffset = 0
+			}
+			t.Connection.Log(logger.LevelWarn, "upload denied due to space limit, delete temporary file: %q, deletion error: %v",
+				t.effectiveFsPath, err)
+		}
+		if !removalDone && t.isAtomicUpload() {
+			rename := t.ErrTransfer == nil || t.isPartialFileKept()
+			replacedSize := int64(-1)
+			if rename && t.freshTemp {
+				var ok bool
+				if replacedSize, ok = getReplacedSize(t.Fs, t.fsPath); !ok {
+					t.Connection.Log(logger.LevelWarn, "unable to publish %q, the target is a directory", t.fsPath)
+					rename = false
+					if t.ErrTransfer == nil {
+						t.ErrTransfer = t.Connection.GetOpUnsupportedError()
+					}
+				}
+			}
+			if rename && t.isNewFile && isOverwriteDenied(t.Fs, &t.Connection.User, t.fsPath, t.requestPath) {
+				t.Connection.Log(logger.LevelInfo, "denying atomic upload to %q, the file exists and overwrite is not allowed",
+					t.requestPath)
+				rename = false
+				if t.ErrTransfer == nil {
+					t.ErrTransfer = t.Connection.GetPermissionDeniedError()
+				}
+			}
+			if rename {
+				_, _, err = t.Fs.Rename(t.effectiveFsPath, t.fsPath, 0)
+				t.Connection.Log(logger.LevelDebug, "atomic upload completed, rename: %q -> %q, error: %v",
+					t.effectiveFsPath, t.fsPath, err)
+				if err == nil {
+					t.published = true
+					t.subtractReplacedFile(&numFiles, replacedSize)
+				} else {
+					t.removeTempFileAfterRenameError(err)
+					if t.ErrTransfer == nil {
+						t.ErrTransfer = err
+					}
+				}
+			} else {
+				err = t.Fs.Remove(t.effectiveFsPath, false)
+				t.Connection.Log(logger.LevelWarn, "atomic upload completed with error: \"%v\", delete temporary file: %q, deletion error: %v",
+					t.ErrTransfer, t.effectiveFsPath, err)
+				if err == nil {
+					t.fileRemoved = true
+					t.BytesReceived.Store(0)
+					t.MinWriteOffset = 0
+				}
 			}
 		}
 	}
@@ -556,7 +585,9 @@ func (t *BaseTransfer) Close() error {
 			uploadFileSize, numFiles, t.fileRemoved, t.fsPath)
 		numFiles, uploadFileSize = t.executeUploadHook(numFiles, uploadFileSize, elapsed)
 		t.updateQuota(numFiles, uploadFileSize, uploadDiscarded)
-		t.updateTimes()
+		if !t.isTargetKept() {
+			t.updateTimes()
+		}
 		logger.TransferLog(uploadLogSender, t.fsPath, t.requestPath, elapsed, t.BytesReceived.Load(), t.Connection.User.Username,
 			t.Connection.ID, t.Connection.protocol, t.Connection.localAddr, t.Connection.remoteAddr, t.ftpMode,
 			t.ErrTransfer)
@@ -571,12 +602,87 @@ func (t *BaseTransfer) Close() error {
 	return err
 }
 
+func (t *BaseTransfer) removeTempFileAfterRenameError(errRename error) {
+	if t.isPartialFileKept() {
+		t.Connection.Log(logger.LevelWarn, "atomic upload rename failed, temporary file kept: %q -> %q, error: %v",
+			t.effectiveFsPath, t.fsPath, errRename)
+		return
+	}
+	err := t.Fs.Remove(t.effectiveFsPath, false)
+	t.Connection.Log(logger.LevelWarn, "atomic upload rename failed: %q -> %q, error: %v, delete temporary file, deletion error: %v",
+		t.effectiveFsPath, t.fsPath, errRename, err)
+	if err == nil {
+		t.fileRemoved = true
+	}
+}
+
 func isOverwriteDenied(fs vfs.Fs, user *dataprovider.User, fsPath, requestPath string) bool {
 	if user.HasPerm(dataprovider.PermOverwrite, path.Dir(requestPath)) {
 		return false
 	}
 	_, err := fs.Lstat(fsPath)
 	return !fs.IsNotExist(err)
+}
+
+func (t *BaseTransfer) previousContentSize() int64 {
+	return max(min(t.openSize, t.InitialSize-t.truncatedSize), 0)
+}
+
+func (t *BaseTransfer) hasPreviousContent() bool {
+	return t.previousContentSize() > 0
+}
+
+// SetFreshTemp marks an overwrite written to a fresh temporary file, accounted
+// as a new file
+func (t *BaseTransfer) SetFreshTemp() {
+	t.freshTemp = true
+	t.truncatedSize = 0
+}
+
+// isTargetKept returns true if the target is the file that existed before the
+// upload
+func (t *BaseTransfer) isTargetKept() bool {
+	return t.freshTemp && !t.published
+}
+
+func (t *BaseTransfer) subtractReplacedFile(numFiles *int, replacedSize int64) {
+	if replacedSize < 0 {
+		return
+	}
+	*numFiles--
+	t.Lock()
+	t.InitialSize += replacedSize
+	t.truncatedSize += replacedSize
+	t.Unlock()
+}
+
+func (t *BaseTransfer) isPartialFileKept() bool {
+	return Config.UploadMode&UploadModeAtomicWithResume != 0 && !vfs.IsCryptOsFs(t.Fs)
+}
+
+func getReplacedSize(fs vfs.Fs, fsPath string) (int64, bool) {
+	info, err := fs.Lstat(fsPath)
+	if err != nil {
+		return -1, true
+	}
+	if info.IsDir() {
+		return -1, false
+	}
+	if !info.Mode().IsRegular() {
+		return -1, true
+	}
+	return info.Size(), true
+}
+
+func (t *BaseTransfer) removeAddedContent() bool {
+	size := t.previousContentSize()
+	if size == 0 || !vfs.HasTruncateSupport(t.Fs) {
+		return false
+	}
+	err := t.Fs.Truncate(t.effectiveFsPath, size)
+	t.Connection.Log(logger.LevelWarn, "upload error: \"%v\", truncate %q to the previous size %d, error: %v",
+		t.ErrTransfer, t.effectiveFsPath, size, err)
+	return err == nil
 }
 
 func (t *BaseTransfer) isAtomicUpload() bool {
@@ -610,6 +716,11 @@ func (t *BaseTransfer) executeUploadHook(numFiles int, fileSize, elapsed int64) 
 	err := ExecuteActionNotification(t.Connection, operationUpload, t.fsPath, t.requestPath, "", "", "",
 		fileSize, t.ErrTransfer, elapsed, t.metadata)
 	if err != nil {
+		if t.isTargetKept() || (t.ErrTransfer != nil && t.hasPreviousContent()) {
+			t.Connection.Log(logger.LevelWarn, "upload hook failed for the failed upload %q, previous content kept: %v",
+				t.fsPath, err)
+			return numFiles, fileSize
+		}
 		if t.ErrTransfer == nil {
 			t.ErrTransfer = err
 		}
@@ -630,7 +741,7 @@ func (t *BaseTransfer) executeUploadHook(numFiles int, fileSize, elapsed int64) 
 
 func (t *BaseTransfer) getUploadedFiles() int {
 	numFiles := 0
-	if t.isNewFile {
+	if t.isNewFile || t.freshTemp {
 		numFiles = 1
 	}
 	return numFiles

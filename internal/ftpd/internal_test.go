@@ -994,8 +994,11 @@ func TestUploadSeekExceedsLimit(t *testing.T) {
 	if assert.NoError(t, err) {
 		assert.Equal(t, int64(10), info.Size())
 	}
+	// the previous content is kept
 	assert.Error(t, tr.Close())
-	assert.NoFileExists(t, testfile)
+	data, err := os.ReadFile(testfile)
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("1234512345"), data)
 	// seeking beyond the end of the file is not allowed
 	tr = newUpload()
 	_, err = tr.Seek(6, io.SeekStart)
@@ -1005,7 +1008,7 @@ func TestUploadSeekExceedsLimit(t *testing.T) {
 	_, err = tr.Seek(0, io.SeekEnd)
 	assert.ErrorIs(t, err, common.ErrOpUnsupported)
 	assert.NoError(t, tr.Close())
-	data, err := os.ReadFile(testfile)
+	data, err = os.ReadFile(testfile)
 	assert.NoError(t, err)
 	assert.Equal(t, []byte("12345"), data)
 	assert.NoError(t, os.Remove(testfile))

@@ -6567,8 +6567,8 @@ func TestEventActionCompressQuotaErrors(t *testing.T) {
 		err = client.Rename("a", "b")
 		assert.NoError(t, err)
 		assert.Eventually(t, func() bool {
-			_, err := client.Stat(zipPath)
-			return err == nil
+			userGet, _, err := httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && userGet.UsedQuotaFiles == 3
 		}, 3*time.Second, 100*time.Millisecond)
 		err = client.Remove(zipPath)
 		assert.NoError(t, err)

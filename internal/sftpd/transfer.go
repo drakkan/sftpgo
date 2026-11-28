@@ -191,8 +191,7 @@ func (t *transfer) WriteAt(p []byte, off int64) (n int, err error) {
 // Close it is called when the transfer is completed.
 // It closes the underlying file, logs the transfer info, updates the user quota (for uploads)
 // and executes any defined action.
-// If there is an error no action will be executed and, in atomic mode, we try to delete
-// the temporary file
+// If there is an error no action will be executed, see BaseTransfer.Close
 func (t *transfer) Close() error {
 	if err := t.setFinished(); err != nil {
 		return err

@@ -1673,8 +1673,8 @@ func GetUsedQuota(username string) (int, int64, int64, int64, error) {
 	delayedFiles, delayedSize := delayedQuotaUpdater.getUserPendingQuota(username)
 	delayedUlTransferSize, delayedDLTransferSize := delayedQuotaUpdater.getUserPendingTransferQuota(username)
 
-	return files + delayedFiles, size + delayedSize, ulTransferSize + delayedUlTransferSize,
-		dlTransferSize + delayedDLTransferSize, err
+	return addToQuotaCounterInt(files, delayedFiles), addToQuotaCounter(size, delayedSize),
+		addToQuotaCounter(ulTransferSize, delayedUlTransferSize), addToQuotaCounter(dlTransferSize, delayedDLTransferSize), err
 }
 
 // GetUsedVirtualFolderQuota returns the used quota for the given virtual folder.
@@ -1687,7 +1687,7 @@ func GetUsedVirtualFolderQuota(name string) (int, int64, error) {
 		return files, size, err
 	}
 	delayedFiles, delayedSize := delayedQuotaUpdater.getFolderPendingQuota(name)
-	return files + delayedFiles, size + delayedSize, err
+	return addToQuotaCounterInt(files, delayedFiles), addToQuotaCounter(size, delayedSize), err
 }
 
 // GetConfigs returns the configurations
@@ -3568,6 +3568,14 @@ func saturatingAdd(a, b int64) int64 {
 		return math.MinInt64
 	}
 	return a + b
+}
+
+func addToQuotaCounter(a, b int64) int64 {
+	return max(saturatingAdd(a, b), 0)
+}
+
+func addToQuotaCounterInt(a, b int) int {
+	return max(saturatingAddInt(a, b), 0)
 }
 
 func saturatingAddInt(a, b int) int {
