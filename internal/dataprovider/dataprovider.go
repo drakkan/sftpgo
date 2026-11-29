@@ -2694,6 +2694,12 @@ func GetProviderStatus() ProviderStatus {
 	return status
 }
 
+// StorePendingQuotaUpdates stores the quota updates delayed by
+// delayed_quota_update, for example before a shutdown
+func StorePendingQuotaUpdates() {
+	delayedQuotaUpdater.storePending()
+}
+
 // Close releases all provider resources.
 // This method is used in test cases.
 // Closing an uninitialized provider is not supported

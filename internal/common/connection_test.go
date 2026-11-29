@@ -2458,3 +2458,54 @@ func TestOsFsWalkNonUTF8Name(t *testing.T) {
 	assert.Equal(t, 1, numFiles)
 	assert.Equal(t, int64(7), size)
 }
+
+func TestRemoveFileStaleInfo(t *testing.T) {
+	username := "stale_remove_user"
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:  username,
+			Password:  "testpwd",
+			HomeDir:   filepath.Join(os.TempDir(), username),
+			Status:    1,
+			QuotaSize: 10000,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&user, "", "", "")
+	require.NoError(t, err)
+	user, err = dataprovider.GetUserWithGroupSettings(username, "")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(user.HomeDir, os.ModePerm))
+	fs := vfs.NewOsFs("", user.HomeDir, "", nil)
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", user)
+	checkQuota := func(files int, size int64) {
+		t.Helper()
+		usedFiles, usedSize, _, _, err := dataprovider.GetUsedQuota(username)
+		assert.NoError(t, err)
+		assert.Equal(t, files, usedFiles)
+		assert.Equal(t, size, usedSize)
+	}
+	// the info, for example from a directory listing, reports a larger file
+	fsPath := filepath.Join(user.HomeDir, "file")
+	require.NoError(t, os.WriteFile(fsPath, []byte("0123456789"), 0666))
+	require.NoError(t, dataprovider.UpdateUserQuota(&user, 2, 510, true))
+	err = conn.refreshAndRemoveFile(fs, fsPath, "/file", vfs.NewFileInfo("file", false, 100, time.Now(), false))
+	assert.NoError(t, err)
+	assert.NoFileExists(t, fsPath)
+	checkQuota(1, 500)
+	// a file replaced by a directory is not removed
+	dirPath := filepath.Join(user.HomeDir, "dir")
+	require.NoError(t, os.Mkdir(dirPath, os.ModePerm))
+	err = conn.refreshAndRemoveFile(fs, dirPath, "/dir", vfs.NewFileInfo("dir", false, 100, time.Now(), false))
+	assert.Error(t, err)
+	assert.DirExists(t, dirPath)
+	checkQuota(1, 500)
+
+	assert.NoError(t, fs.Close())
+	assert.NoError(t, conn.CloseFS())
+	err = dataprovider.DeleteUser(username, "", "", "")
+	assert.NoError(t, err)
+	assert.NoError(t, os.RemoveAll(user.HomeDir))
+}

@@ -40,6 +40,7 @@ type transferQuotaObject struct {
 type quotaUpdater struct {
 	paramsMutex sync.RWMutex
 	waitTime    time.Duration
+	storeMutex  sync.Mutex
 	sync.RWMutex
 	pendingUserQuotaUpdates     map[string]quotaObject
 	pendingFolderQuotaUpdates   map[string]quotaObject
@@ -69,13 +70,20 @@ func (q *quotaUpdater) loop() {
 		// sure we wait the configured seconds between each iteration
 		time.Sleep(waitTime)
 		providerLog(logger.LevelDebug, "delayed quota update check start")
-		q.storeUsersQuota()
-		q.storeFoldersQuota()
-		q.storeUsersTransferQuota()
+		q.storePending()
 		providerLog(logger.LevelDebug, "delayed quota update check end")
 		waitTime = q.getWaitTime()
 	}
 	providerLog(logger.LevelDebug, "delayed quota update loop ended, wait time: %v", waitTime)
+}
+
+func (q *quotaUpdater) storePending() {
+	q.storeMutex.Lock()
+	defer q.storeMutex.Unlock()
+
+	q.storeUsersQuota()
+	q.storeFoldersQuota()
+	q.storeUsersTransferQuota()
 }
 
 func (q *quotaUpdater) setWaitTime(secs int) {

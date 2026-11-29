@@ -282,9 +282,11 @@ func CheckClosing() error {
 }
 
 // WaitForTransfers waits, for the specified grace time, for currently ongoing
-// client-initiated transfer sessions to completes.
-// A zero graceTime means no wait
+// client-initiated transfer sessions to completes, then stores the pending
+// delayed quota updates. A zero graceTime means no wait
 func WaitForTransfers(graceTime int) {
+	defer dataprovider.StorePendingQuotaUpdates()
+
 	if graceTime == 0 {
 		return
 	}

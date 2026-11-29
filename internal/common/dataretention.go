@@ -190,7 +190,7 @@ func (c *RetentionCheck) removeFile(virtualPath string, info os.FileInfo) error 
 	if err != nil {
 		return err
 	}
-	return c.conn.RemoveFile(fs, fsPath, virtualPath, info)
+	return c.conn.refreshAndRemoveFile(fs, fsPath, virtualPath, info)
 }
 
 func (c *RetentionCheck) cleanupFolder(folderPath string, recursion int) error {

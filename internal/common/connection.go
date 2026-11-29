@@ -508,6 +508,21 @@ func (c *BaseConnection) RemoveFile(fs vfs.Fs, fsPath, virtualPath string, info 
 	return nil
 }
 
+func (c *BaseConnection) refreshAndRemoveFile(fs vfs.Fs, fsPath, virtualPath string, info os.FileInfo) error {
+	if vfs.IsLocalOrCryptoFs(fs) {
+		fi, err := fs.Lstat(fsPath)
+		if err != nil {
+			return c.GetFsError(fs, err)
+		}
+		if fi.IsDir() {
+			c.Log(logger.LevelInfo, "unable to remove %q, it is now a directory", virtualPath)
+			return c.GetOpUnsupportedError()
+		}
+		info = fi
+	}
+	return c.RemoveFile(fs, fsPath, virtualPath, info)
+}
+
 // IsRemoveDirAllowed returns an error if removing this directory is not allowed
 func (c *BaseConnection) IsRemoveDirAllowed(fs vfs.Fs, fsPath, virtualPath string) error {
 	if virtualPath == "/" || fs.GetRelativePath(fsPath) == "/" {
@@ -614,7 +629,7 @@ func (c *BaseConnection) doRecursiveRemove(fs vfs.Fs, fsPath, virtualPath string
 		}
 		return c.RemoveDir(virtualPath)
 	}
-	return c.RemoveFile(fs, fsPath, virtualPath, info)
+	return c.refreshAndRemoveFile(fs, fsPath, virtualPath, info)
 }
 
 // RemoveAll removes the specified path and any children it contains

@@ -688,6 +688,21 @@ func TestUnpaidHolesDiscardedUpload(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, []byte("original"), data)
 	checkQuota(1, 8)
+	// a failing upload hook does not remove the original object
+	actionsCopy := Config.Actions
+	Config.Actions = ProtocolActions{
+		ExecuteOn:   []string{operationUpload},
+		ExecuteSync: []string{operationUpload},
+		Hook:        fmt.Sprintf("http://%v/404", httpAddr),
+	}
+	transfer = newOverwrite()
+	transfer.TransferError(errors.New("aborted"))
+	assert.Error(t, transfer.Close())
+	Config.Actions = actionsCopy
+	data, err = os.ReadFile(testFile)
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("original"), data)
+	checkQuota(1, 8)
 	// completed upload with holes, the object is removed
 	transfer = newOverwrite()
 	assert.ErrorIs(t, transfer.Close(), conn.GetOpUnsupportedError())
