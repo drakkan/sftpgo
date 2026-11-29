@@ -33,8 +33,11 @@ import (
 	"github.com/drakkan/sftpgo/v2/internal/vfs"
 )
 
+const maxDirListEntries = 100000
+
 var (
 	errNotImplemented = errors.New("not implemented")
+	errTooManyEntries = fmt.Errorf("too many directory entries, the maximum allowed is %d", maxDirListEntries)
 )
 
 // Connection details for an FTP connection.
@@ -319,14 +322,14 @@ func (c *Connection) ReadDir(name string) ([]os.FileInfo, error) {
 			dirName:        name,
 			connectionPath: util.CleanPath(c.clientContext.Path()),
 		}
-		return consumeDirLister(patternLister)
+		return c.consumeDirLister(patternLister, name)
 	}
 
 	lister, err := c.ListDir(name)
 	if err != nil {
 		return nil, err
 	}
-	return consumeDirLister(lister)
+	return c.consumeDirLister(lister, name)
 }
 
 // GetHandle implements ClientDriverExtentionFileTransfer
@@ -611,7 +614,7 @@ func (l *patternDirLister) Next(limit int) ([]os.FileInfo, error) {
 	}
 }
 
-func consumeDirLister(lister vfs.DirLister) ([]os.FileInfo, error) {
+func (c *Connection) consumeDirLister(lister vfs.DirLister, name string) ([]os.FileInfo, error) {
 	defer lister.Close()
 
 	var results []os.FileInfo
@@ -619,12 +622,15 @@ func consumeDirLister(lister vfs.DirLister) ([]os.FileInfo, error) {
 	for {
 		files, err := lister.Next(vfs.ListerBatchSize)
 		finished := errors.Is(err, io.EOF)
+		if len(results)+len(files) > maxDirListEntries {
+			c.Log(logger.LevelWarn, "unable to list directory %q: more than %d entries", name, maxDirListEntries)
+			return nil, errTooManyEntries
+		}
 		results = append(results, files...)
 		if err != nil && !finished {
 			return results, err
 		}
 		if finished {
-			lister.Close()
 			break
 		}
 	}
