@@ -701,6 +701,12 @@ func (s *httpdServer) handleWebAdminPasswordResetPost(w http.ResponseWriter, r *
 
 func (s *httpdServer) handleWebAdminSetupPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodySize)
+	ipAddr := util.GetIPFromRemoteAddress(r.RemoteAddr)
+	err := r.ParseForm()
+	if err != nil {
+		s.renderAdminSetupPage(w, r, "", util.NewI18nError(err, util.I18nErrorInvalidForm))
+		return
+	}
 	hasAdmin, err := dataprovider.HasAdmin()
 	if err != nil {
 		s.renderInternalServerErrorPage(w, r, err)
@@ -708,12 +714,6 @@ func (s *httpdServer) handleWebAdminSetupPost(w http.ResponseWriter, r *http.Req
 	}
 	if hasAdmin {
 		s.renderBadRequestPage(w, r, errors.New("an admin user already exists"))
-		return
-	}
-	ipAddr := util.GetIPFromRemoteAddress(r.RemoteAddr)
-	err = r.ParseForm()
-	if err != nil {
-		s.renderAdminSetupPage(w, r, "", util.NewI18nError(err, util.I18nErrorInvalidForm))
 		return
 	}
 	if err := verifyLoginCookieAndCSRFToken(r, s.csrfTokenAuth); err != nil {
