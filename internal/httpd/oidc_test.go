@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"io/fs"
 	"net/http"
@@ -1800,6 +1801,27 @@ func TestOIDCImplicitRoles(t *testing.T) {
 	assert.NoError(t, err)
 	err = dataprovider.DeleteUser(username, "", "", "")
 	assert.NoError(t, err)
+}
+
+func TestOIDCRedirectWithoutWebClient(t *testing.T) {
+	server := getTestOIDCServer()
+	server.enableWebClient = false
+	err := server.binding.OIDC.initialize()
+	assert.NoError(t, err)
+	err = server.initializeRouter()
+	require.NoError(t, err)
+	savedClientTemplates := clientTemplates
+	clientTemplates = make(map[string]*template.Template)
+	defer func() {
+		clientTemplates = savedClientTemplates
+	}()
+
+	rr := httptest.NewRecorder()
+	r, err := http.NewRequest(http.MethodGet, webOIDCRedirectPath+"?state=abc", nil)
+	require.NoError(t, err)
+	server.router.ServeHTTP(rr, r)
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.Contains(t, rr.Body.String(), util.I18nInvalidAuth)
 }
 
 func TestOIDCPendingAuthCookie(t *testing.T) {

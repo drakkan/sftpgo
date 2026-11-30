@@ -888,9 +888,15 @@ func (s *httpdServer) handleOIDCRedirect(w http.ResponseWriter, r *http.Request)
 	// started the request can still complete it
 	authReq, err := getOIDCPendingAuth(r, r.URL.Query().Get("state"))
 	if err != nil {
-		logger.Debug(logSender, "", "oidc authentication state did not match: %v", err)
-		s.renderClientMessagePage(w, r, util.I18nInvalidAuthReqTitle, http.StatusBadRequest,
-			util.NewI18nError(err, util.I18nInvalidAuth), "")
+		logger.Debug(logSender, "", "oidc authentication state did not match for the request to host %q: %v",
+			r.Host, err)
+		if s.enableWebClient {
+			s.renderClientMessagePage(w, r, util.I18nInvalidAuthReqTitle, http.StatusBadRequest,
+				util.NewI18nError(err, util.I18nInvalidAuth), "")
+		} else {
+			s.renderMessagePage(w, r, util.I18nInvalidAuthReqTitle, http.StatusBadRequest,
+				util.NewI18nError(err, util.I18nInvalidAuth), "")
+		}
 		return
 	}
 	removeOIDCStateCookie(w, r)
