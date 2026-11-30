@@ -923,18 +923,30 @@ func getProxyPolicy(allowed, skipped []func(net.IP) bool, def proxyproto.Policy)
 // SSHConnection defines an ssh connection.
 // Each SSH connection can open several channels for SFTP or SSH commands
 type SSHConnection struct {
-	id           string
-	conn         io.Closer
-	lastActivity atomic.Int64
+	id             string
+	conn           io.Closer
+	lastActivity   atomic.Int64
+	connectionTime time.Time
+	username       string
+	role           string
+	userCreatedAt  int64
+	clientVersion  string
+	remoteAddr     string
 }
 
-// NewSSHConnection returns a new SSHConnection
-func NewSSHConnection(id string, conn io.Closer) *SSHConnection {
+// NewSSHConnection returns a new SSHConnection for the given authenticated user
+func NewSSHConnection(id string, conn io.Closer, user *dataprovider.User, clientVersion, remoteAddr string) *SSHConnection {
 	c := &SSHConnection{
-		id:   id,
-		conn: conn,
+		id:             id,
+		conn:           conn,
+		connectionTime: time.Now(),
+		username:       user.Username,
+		role:           user.Role,
+		userCreatedAt:  user.CreatedAt,
+		clientVersion:  clientVersion,
+		remoteAddr:     remoteAddr,
 	}
-	c.lastActivity.Store(time.Now().UnixNano())
+	c.lastActivity.Store(c.connectionTime.UnixNano())
 	return c
 }
 
@@ -1099,7 +1111,9 @@ func (conns *ActiveConnections) Remove(connectionID string) {
 }
 
 // Close closes an active connection and, for SFTP, SCP and SSH commands, the
-// SSH connection that carries it. It returns true on success
+// SSH connection that carries it. The ID can also be an SSH connection ID or
+// the ID of a channel already closed, then the SSH connection is closed.
+// It returns true on success
 func (conns *ActiveConnections) Close(connectionID, role string) bool {
 	conns.RLock()
 
@@ -1115,10 +1129,29 @@ func (conns *ActiveConnections) Close(connectionID, role string) bool {
 			}(c, conns.getSSHConnection(c))
 			result = true
 		}
+	} else if sshConn := conns.getSSHConnectionByID(connectionID); sshConn != nil && (role == "" || sshConn.role == role) {
+		defer func(c *SSHConnection) {
+			err := c.Close()
+			logger.Debug(logSender, c.GetID(), "close SSH connection requested, close err: %v", err)
+		}(sshConn)
+		result = true
 	}
 
 	conns.RUnlock()
 	return result
+}
+
+// getSSHConnectionByID returns the SSH connection with the given ID or the
+// one that carried the channel with the given ID
+func (conns *ActiveConnections) getSSHConnectionByID(connectionID string) *SSHConnection {
+	idx, ok := conns.sshMapping[connectionID]
+	if !ok {
+		idx, ok = conns.sshMapping[parseSSHConnectionID(connectionID)]
+	}
+	if ok {
+		return conns.sshConnections[idx]
+	}
+	return nil
 }
 
 func getSSHConnectionID(c ActiveConnection) string {
@@ -1127,7 +1160,10 @@ func getSSHConnectionID(c ActiveConnection) string {
 	default:
 		return ""
 	}
-	id := c.GetID()
+	return parseSSHConnectionID(c.GetID())
+}
+
+func parseSSHConnectionID(id string) string {
 	end := strings.LastIndexByte(id, '_')
 	if end < 0 {
 		return ""
@@ -1200,6 +1236,7 @@ func (conns *ActiveConnections) checkAccounts() {
 		createdAt int64
 	}
 	var connections []connectionAccount
+	var sshConns []*SSHConnection
 	usernames := make(map[string]bool)
 
 	conns.RLock()
@@ -1213,9 +1250,15 @@ func (conns *ActiveConnections) checkAccounts() {
 			usernames[username] = true
 		}
 	}
+	for _, c := range conns.sshConnections {
+		if c.username != "" {
+			sshConns = append(sshConns, c)
+			usernames[c.username] = true
+		}
+	}
 	conns.RUnlock()
 
-	if len(connections) == 0 {
+	if len(usernames) == 0 {
 		return
 	}
 	users, err := dataprovider.GetUsersAccountState(slices.Collect(maps.Keys(usernames)))
@@ -1229,16 +1272,9 @@ func (conns *ActiveConnections) checkAccounts() {
 	}
 	closedSSHConns := make(map[*SSHConnection]bool)
 	for _, c := range connections {
-		user := byName[c.conn.GetUsername()]
-		reason := fmt.Sprintf("user %q no longer exists", c.conn.GetUsername())
-		if user != nil && user.CreatedAt != c.createdAt {
-			reason = fmt.Sprintf("user %q was deleted and created again", c.conn.GetUsername())
-		} else if user != nil {
-			err := user.CheckAccountValidity()
-			if err == nil {
-				continue
-			}
-			reason = err.Error()
+		accountErr := checkAccountState(byName[c.conn.GetUsername()], c.conn.GetUsername(), c.createdAt)
+		if accountErr == nil {
+			continue
 		}
 		sshConn := c.sshConn
 		if closedSSHConns[sshConn] {
@@ -1247,8 +1283,29 @@ func (conns *ActiveConnections) checkAccounts() {
 			closedSSHConns[sshConn] = true
 		}
 		err := disconnectSession(c.conn, sshConn)
-		logger.Info(c.conn.GetProtocol(), c.conn.GetID(), "connection closed: %s, close err: %v", reason, err)
+		logger.Info(c.conn.GetProtocol(), c.conn.GetID(), "connection closed: %v, close err: %v", accountErr, err)
 	}
+	for _, c := range sshConns {
+		if closedSSHConns[c] {
+			continue
+		}
+		accountErr := checkAccountState(byName[c.username], c.username, c.userCreatedAt)
+		if accountErr == nil {
+			continue
+		}
+		err := c.Close()
+		logger.Info(logSender, c.GetID(), "SSH connection closed: %v, close err: %v", accountErr, err)
+	}
+}
+
+func checkAccountState(user *dataprovider.User, username string, createdAt int64) error {
+	if user == nil {
+		return fmt.Errorf("user %q no longer exists", username)
+	}
+	if user.CreatedAt != createdAt {
+		return fmt.Errorf("user %q was deleted and created again", username)
+	}
+	return user.CheckAccountValidity()
 }
 
 func (conns *ActiveConnections) checkIdles() {
@@ -1489,7 +1546,11 @@ func (conns *ActiveConnections) GetStats(role string) []ConnectionStatus {
 
 	stats := make([]ConnectionStatus, 0, len(conns.connections))
 	node := dataprovider.GetNodeName()
+	hasChannels := make([]bool, len(conns.sshConnections))
 	for _, c := range conns.connections {
+		if idx, ok := conns.sshMapping[getSSHConnectionID(c)]; ok {
+			hasChannels[idx] = true
+		}
 		if role == "" || c.GetRole() == role {
 			stat := ConnectionStatus{
 				Username:       c.GetUsername(),
@@ -1506,6 +1567,22 @@ func (conns *ActiveConnections) GetStats(role string) []ConnectionStatus {
 			}
 			stats = append(stats, stat)
 		}
+	}
+	for idx, c := range conns.sshConnections {
+		if hasChannels[idx] || c.username == "" || (role != "" && c.role != role) {
+			continue
+		}
+		stats = append(stats, ConnectionStatus{
+			Username:       c.username,
+			ConnectionID:   c.GetID(),
+			ClientVersion:  c.clientVersion,
+			RemoteAddress:  c.remoteAddr,
+			ConnectionTime: util.GetTimeAsMsSinceEpoch(c.connectionTime),
+			LastActivity:   util.GetTimeAsMsSinceEpoch(c.GetLastActivity()),
+			CurrentTime:    util.GetTimeAsMsSinceEpoch(time.Now()),
+			Protocol:       ProtocolSSH,
+			Node:           node,
+		})
 	}
 	return stats
 }

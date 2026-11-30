@@ -593,6 +593,96 @@ func TestClosedConnectionEndsSSHSession(t *testing.T) {
 	require.NoError(t, os.RemoveAll(user.GetHomeDir()))
 }
 
+func TestIdleSSHConnectionClosed(t *testing.T) {
+	u := getTestUser(false)
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	checkClosed := func(conn *ssh.Client) {
+		waitErr := make(chan error, 1)
+		go func() { waitErr <- conn.Wait() }()
+		select {
+		case <-waitErr:
+		case <-time.After(2 * time.Second):
+			assert.Fail(t, "the SSH connection is still open")
+		}
+		client, err := sftp.NewClient(conn)
+		if !assert.Error(t, err) {
+			client.Close()
+		}
+		assert.Eventually(t, func() bool { return len(common.Connections.GetStats("")) == 0 },
+			2*time.Second, 50*time.Millisecond)
+	}
+	openIdleSSHConnection := func() (*ssh.Client, common.ConnectionStatus) {
+		conn, client, err := getSftpClient(user, false)
+		require.NoError(t, err)
+		_, err = client.ReadDir(".")
+		require.NoError(t, err)
+		require.NoError(t, client.Close())
+		var stats []common.ConnectionStatus
+		assert.Eventually(t, func() bool {
+			stats = common.Connections.GetStats("")
+			return len(stats) == 1 && stats[0].Protocol == common.ProtocolSSH
+		}, 2*time.Second, 50*time.Millisecond)
+		require.Len(t, stats, 1)
+		assert.Equal(t, user.Username, stats[0].Username)
+		assert.Empty(t, stats[0].Command)
+		assert.NotEmpty(t, stats[0].ClientVersion)
+		return conn, stats[0]
+	}
+	// closed through the REST API
+	conn, stat := openIdleSSHConnection()
+	defer conn.Close()
+	_, err = httpdtest.CloseConnection(stat.ConnectionID, http.StatusOK)
+	require.NoError(t, err)
+	checkClosed(conn)
+	// closed by an update with disconnect
+	conn, _ = openIdleSSHConnection()
+	defer conn.Close()
+	user.Permissions = map[string][]string{"/": {dataprovider.PermListItems}}
+	_, _, err = httpdtest.UpdateUser(user, http.StatusOK, "1")
+	require.NoError(t, err)
+	checkClosed(conn)
+	// closed by the user deletion
+	conn, _ = openIdleSSHConnection()
+	defer conn.Close()
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	require.NoError(t, err)
+	checkClosed(conn)
+	require.NoError(t, os.RemoveAll(user.GetHomeDir()))
+}
+
+func TestExpiredUserCannotStartSessions(t *testing.T) {
+	u := getTestUser(false)
+	u.ExpirationDate = util.GetTimeAsMsSinceEpoch(time.Now().Add(4 * time.Second))
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	conn, client, err := getSftpClient(user, false)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = client.ReadDir(".")
+	require.NoError(t, err)
+	require.NoError(t, client.Close())
+	// a channel opened before the expiration and started after it
+	channel, reqs, err := conn.OpenChannel("session", nil)
+	require.NoError(t, err)
+	go ssh.DiscardRequests(reqs)
+	time.Sleep(time.Until(util.GetTimeFromMsecSinceEpoch(user.ExpirationDate)) + 100*time.Millisecond)
+	ok, _ := channel.SendRequest("subsystem", true, ssh.Marshal(&struct{ Name string }{"sftp"}))
+	assert.False(t, ok)
+	waitErr := make(chan error, 1)
+	go func() { waitErr <- conn.Wait() }()
+	select {
+	case <-waitErr:
+	case <-time.After(2 * time.Second):
+		assert.Fail(t, "the SSH connection is still open")
+	}
+	assert.Eventually(t, func() bool { return len(common.Connections.GetStats("")) == 0 },
+		2*time.Second, 50*time.Millisecond)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(user.GetHomeDir()))
+}
+
 func TestBasicSFTPHandling(t *testing.T) {
 	usePubKey := false
 	u := getTestUser(usePubKey)
@@ -724,8 +814,10 @@ func TestMultipleSftpSessionsSameSSHConnection(t *testing.T) {
 		assert.NoError(t, err)
 		err = client1.Close()
 		assert.NoError(t, err)
-		assert.Eventually(t, func() bool { return len(common.Connections.GetStats("")) == 0 },
-			2*time.Second, 100*time.Millisecond)
+		assert.Eventually(t, func() bool {
+			stats := common.Connections.GetStats("")
+			return len(stats) == 1 && stats[0].Protocol == common.ProtocolSSH
+		}, 2*time.Second, 100*time.Millisecond)
 		client2, err := sftp.NewClient(conn)
 		if assert.NoError(t, err) {
 			defer client2.Close()

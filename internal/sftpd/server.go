@@ -672,6 +672,12 @@ func (c *Configuration) AcceptInboundConnection(conn net.Conn, config *ssh.Serve
 	loginType := sconn.Permissions.ExtraData[extraDataLoginMethodKey].(string)
 	connectionID := hex.EncodeToString(sconn.SessionID())
 
+	sshConnection := common.NewSSHConnection(connectionID, sconn, &user, string(sconn.ClientVersion()),
+		conn.RemoteAddr().String())
+	common.Connections.AddSSHConnection(sshConnection)
+
+	defer common.Connections.RemoveSSHConnection(connectionID)
+
 	defer user.CloseFs()
 	if err = user.CheckFsRoot(connectionID); err != nil {
 		logger.Warn(logSender, connectionID, "unable to check fs root for user %q: %v", user.Username, err)
@@ -686,10 +692,17 @@ func (c *Configuration) AcceptInboundConnection(conn net.Conn, config *ssh.Serve
 
 	dataprovider.UpdateLastLogin(&user)
 
-	sshConnection := common.NewSSHConnection(connectionID, sconn)
-	common.Connections.AddSSHConnection(sshConnection)
-
-	defer common.Connections.RemoveSSHConnection(connectionID)
+	// a session runs as the account loaded at login, its time and expiration
+	// restrictions are evaluated again when it starts
+	isSessionAllowed := func(connID string) bool {
+		if err := user.CheckLoginConditions(); err != nil {
+			logger.Log(logger.LevelInfo, common.ProtocolSSH, connID,
+				"SSH connection closed, access conditions not met for user %q: %v", user.Username, err)
+			_ = sconn.Close()
+			return false
+		}
+		return true
+	}
 
 	channelCounter := int64(0)
 	var openSessions atomic.Int32
@@ -738,7 +751,7 @@ func (c *Configuration) AcceptInboundConnection(conn net.Conn, config *ssh.Serve
 						break
 					}
 					var msg sshSubsystemMsg
-					if err := ssh.Unmarshal(req.Payload, &msg); err == nil && msg.Name == "sftp" {
+					if err := ssh.Unmarshal(req.Payload, &msg); err == nil && msg.Name == "sftp" && isSessionAllowed(connID) {
 						ok = true
 						started = true
 						sshConnection.UpdateLastActivity()
@@ -761,6 +774,9 @@ func (c *Configuration) AcceptInboundConnection(conn net.Conn, config *ssh.Serve
 				case "exec":
 					if started {
 						logger.Log(logger.LevelInfo, common.ProtocolSSH, connID, "command rejected, the channel is already in use")
+						break
+					}
+					if !isSessionAllowed(connID) {
 						break
 					}
 					// protocol will be set later inside newSSHCommandHandler it could be SSH or SCP

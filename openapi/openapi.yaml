@@ -736,7 +736,7 @@ paths:
       tags:
         - connections
       summary: Get connections details
-      description: Returns the active users and info about their current uploads/downloads
+      description: Returns the active users and info about their current uploads/downloads. An authenticated SSH connection with no open SFTP, SCP or SSH command session is listed with protocol `SSH` and no command
       operationId: get_connections
       responses:
         '200':

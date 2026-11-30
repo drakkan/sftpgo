@@ -15,6 +15,7 @@
 package common
 
 import (
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -31,10 +32,12 @@ import (
 
 	"github.com/alexedwards/argon2id"
 	"github.com/pires/go-proxyproto"
+	"github.com/pkg/sftp"
 	"github.com/sftpgo/sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/drakkan/sftpgo/v2/internal/dataprovider"
 	"github.com/drakkan/sftpgo/v2/internal/kms"
@@ -112,7 +115,7 @@ func TestCloseConnectionClosesSSHConnection(t *testing.T) {
 	addSSHConn := func(id string) *customNetConn {
 		conn, _ := net.Pipe()
 		netConn := &customNetConn{Conn: conn, id: id}
-		Connections.AddSSHConnection(NewSSHConnection(id, netConn))
+		Connections.AddSSHConnection(NewSSHConnection(id, netConn, &dataprovider.User{}, "", ""))
 		return netConn
 	}
 	sshSFTP := addSSHConn("sshsftp")
@@ -165,7 +168,7 @@ func TestCloseSessionBlockedChannel(t *testing.T) {
 		Connections.RemoveSSHConnection("sshblocked")
 		close(transportClosed)
 		return nil
-	}))
+	}), &dataprovider.User{}, "", "")
 	Connections.AddSSHConnection(sshConn)
 	c := &blockingDisconnectConn{
 		fakeConnection: &fakeConnection{BaseConnection: NewBaseConnection("sshblocked_1", ProtocolSFTP, "", "",
@@ -192,7 +195,7 @@ func TestIdleChannelKeepsSSHConnection(t *testing.T) {
 
 	pipeConn, _ := net.Pipe()
 	sshNetConn := &customNetConn{Conn: pipeConn, id: "sshtwochannels"}
-	sshConn := NewSSHConnection(sshNetConn.id, sshNetConn)
+	sshConn := NewSSHConnection(sshNetConn.id, sshNetConn, &dataprovider.User{}, "", "")
 	sshConn.lastActivity.Store(time.Now().Add(-time.Hour).UnixNano())
 	Connections.AddSSHConnection(sshConn)
 	user := dataprovider.User{BaseUser: sdk.BaseUser{Username: "two_channels_user", Status: 1}}
@@ -225,7 +228,7 @@ func TestIdleSSHConnectionClosedBeforeChannels(t *testing.T) {
 		Connections.RemoveSSHConnection("sshstuck")
 		close(transportClosed)
 		return nil
-	}))
+	}), &dataprovider.User{}, "", "")
 	sshConn.lastActivity.Store(time.Now().Add(-time.Hour).UnixNano())
 	Connections.AddSSHConnection(sshConn)
 	user := dataprovider.User{BaseUser: sdk.BaseUser{Username: "stuck_user", Status: 1}}
@@ -300,7 +303,7 @@ func TestCheckAccounts(t *testing.T) {
 
 	pipeConn, _ := net.Pipe()
 	sshNetConn := &customNetConn{Conn: pipeConn, id: "accssh"}
-	Connections.AddSSHConnection(NewSSHConnection(sshNetConn.id, sshNetConn))
+	Connections.AddSSHConnection(NewSSHConnection(sshNetConn.id, sshNetConn, &dataprovider.User{}, "", ""))
 	addConn("accssh_1", ProtocolSFTP, disabled)
 	addConn("accssh_2", ProtocolSFTP, disabled)
 	require.Len(t, Connections.GetStats(""), 9)
@@ -319,6 +322,196 @@ func TestCheckAccounts(t *testing.T) {
 	for _, name := range []string{valid.Username, disabled.Username, expired.Username, recreated.Username} {
 		require.NoError(t, dataprovider.DeleteUser(name, "", "", ""))
 	}
+}
+
+func TestIdleSSHConnections(t *testing.T) {
+	user1 := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "idle_ssh_user1",
+			Status:   1,
+			Role:     "role1",
+		},
+	}
+	user2 := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "idle_ssh_user2",
+			Status:   1,
+			Role:     "role2",
+		},
+	}
+	addSSHConn := func(id string, user *dataprovider.User) *customNetConn {
+		conn, _ := net.Pipe()
+		netConn := &customNetConn{Conn: conn, id: id}
+		Connections.AddSSHConnection(NewSSHConnection(id, netConn, user, "SSH-2.0-client", "127.0.0.1:2222"))
+		return netConn
+	}
+	withChannel := addSSHConn("idlessh1", &user1)
+	idle1 := addSSHConn("idlessh2", &user1)
+	idle2 := addSSHConn("idlessh3", &user2)
+	anonymous := addSSHConn("idlessh4", &dataprovider.User{})
+	channel := &fakeConnection{BaseConnection: NewBaseConnection("idlessh1_1", ProtocolSFTP, "", "", user1)}
+	require.NoError(t, Connections.Add(channel))
+
+	getIDs := func(role string) []string {
+		var ids []string
+		for _, stat := range Connections.GetStats(role) {
+			ids = append(ids, stat.ConnectionID)
+		}
+		return ids
+	}
+	assert.ElementsMatch(t, []string{channel.GetID(), "idlessh2", "idlessh3"}, getIDs(""))
+	assert.ElementsMatch(t, []string{channel.GetID(), "idlessh2"}, getIDs(user1.Role))
+	for _, stat := range Connections.GetStats(user2.Role) {
+		assert.Equal(t, user2.Username, stat.Username)
+		assert.Equal(t, ProtocolSSH, stat.Protocol)
+		assert.Equal(t, "SSH-2.0-client", stat.ClientVersion)
+		assert.Equal(t, "127.0.0.1:2222", stat.RemoteAddress)
+		assert.Greater(t, stat.ConnectionTime, int64(0))
+		assert.Greater(t, stat.LastActivity, int64(0))
+		assert.Empty(t, stat.Transfers)
+	}
+	assert.False(t, Connections.Close("idlessh2", user2.Role))
+	assert.False(t, idle1.isClosed)
+	assert.True(t, Connections.Close("idlessh2", user1.Role))
+	assert.True(t, idle1.isClosed)
+	// a channel closed after the listing: its SSH connection is closed
+	assert.False(t, Connections.Close("SFTP_idlessh3_2", user1.Role))
+	assert.True(t, Connections.Close("SFTP_idlessh3_2", ""))
+	assert.True(t, idle2.isClosed)
+	assert.False(t, Connections.Close("SFTP_idlessh5_1", ""))
+	assert.False(t, Connections.Close("FTP_1", ""))
+
+	// an SSH connection listed without channels can open one before the close
+	assert.True(t, Connections.Close("idlessh1", user1.Role))
+	assert.True(t, withChannel.isClosed)
+	assert.False(t, anonymous.isClosed)
+	require.NoError(t, anonymous.Close())
+	Connections.Remove(channel.GetID())
+	assert.Len(t, Connections.GetStats(""), 0)
+	Connections.RLock()
+	assert.Len(t, Connections.sshConnections, 0)
+	Connections.RUnlock()
+}
+
+func TestCheckAccountsIdleSSHConnections(t *testing.T) {
+	addUser := func(name string) dataprovider.User {
+		u := &dataprovider.User{
+			BaseUser: sdk.BaseUser{
+				Username:    name,
+				Password:    "pwd",
+				HomeDir:     filepath.Join(os.TempDir(), name),
+				Status:      1,
+				Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+			},
+		}
+		require.NoError(t, dataprovider.AddUser(u, "", "", ""))
+		stored, err := dataprovider.UserExists(name, "")
+		require.NoError(t, err)
+		return stored
+	}
+	valid := addUser("accidle_valid")
+	disabled := addUser("accidle_disabled")
+	deleted := addUser("accidle_deleted")
+	recreated := addUser("accidle_recreated")
+	u := disabled
+	u.Status = 0
+	require.NoError(t, dataprovider.UpdateUser(&u, "", "", ""))
+	require.NoError(t, dataprovider.DeleteUser(deleted.Username, "", "", ""))
+	require.NoError(t, dataprovider.DeleteUser(recreated.Username, "", "", ""))
+	time.Sleep(5 * time.Millisecond)
+	newRecreated := addUser(recreated.Username)
+	require.NotEqual(t, recreated.CreatedAt, newRecreated.CreatedAt)
+
+	addSSHConn := func(id string, user dataprovider.User) *customNetConn {
+		conn, _ := net.Pipe()
+		netConn := &customNetConn{Conn: conn, id: id}
+		Connections.AddSSHConnection(NewSSHConnection(id, netConn, &user, "", ""))
+		return netConn
+	}
+	sshValid := addSSHConn("accidlessh1", valid)
+	sshDisabled := addSSHConn("accidlessh2", disabled)
+	sshDeleted := addSSHConn("accidlessh3", deleted)
+	sshRecreated := addSSHConn("accidlessh4", recreated)
+	sshNewRecreated := addSSHConn("accidlessh5", newRecreated)
+	sshWithChannel := addSSHConn("accidlessh6", disabled)
+	require.NoError(t, Connections.Add(&fakeConnection{
+		BaseConnection: NewBaseConnection("accidlessh6_1", ProtocolSFTP, "", "", disabled),
+	}))
+
+	Connections.checkAccounts()
+	assert.False(t, sshValid.isClosed)
+	assert.True(t, sshDisabled.isClosed)
+	assert.True(t, sshDeleted.isClosed)
+	assert.True(t, sshRecreated.isClosed)
+	assert.False(t, sshNewRecreated.isClosed)
+	assert.True(t, sshWithChannel.isClosed)
+	assert.ElementsMatch(t, []string{"accidlessh1", "accidlessh5"}, func() []string {
+		var ids []string
+		for _, stat := range Connections.GetStats("") {
+			ids = append(ids, stat.ConnectionID)
+		}
+		return ids
+	}())
+
+	require.NoError(t, sshValid.Close())
+	require.NoError(t, sshNewRecreated.Close())
+	Connections.RLock()
+	assert.Len(t, Connections.sshConnections, 0)
+	Connections.RUnlock()
+	for _, name := range []string{valid.Username, disabled.Username, recreated.Username} {
+		require.NoError(t, dataprovider.DeleteUser(name, "", "", ""))
+	}
+}
+
+func TestCheckAccountsClosesIdleSSHConnection(t *testing.T) {
+	username := "user_idle_ssh_check"
+	password := rand.Text()
+	user := &dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:    username,
+			Password:    password,
+			HomeDir:     filepath.Join(os.TempDir(), username),
+			Status:      1,
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+	}
+	require.NoError(t, dataprovider.AddUser(user, "", "", ""))
+	config := &ssh.ClientConfig{
+		User:            username,
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Auth:            []ssh.AuthMethod{ssh.Password(password)},
+		Timeout:         5 * time.Second,
+	}
+	conn, err := ssh.Dial("tcp", "127.0.0.1:4022", config)
+	require.NoError(t, err)
+	defer conn.Close()
+	sftpClient, err := sftp.NewClient(conn)
+	require.NoError(t, err)
+	_, err = sftpClient.ReadDir(".")
+	assert.NoError(t, err)
+	require.NoError(t, sftpClient.Close())
+	assert.Eventually(t, func() bool {
+		stats := Connections.GetStats("")
+		return len(stats) == 1 && stats[0].Protocol == ProtocolSSH
+	}, 2*time.Second, 50*time.Millisecond)
+
+	stored, err := dataprovider.UserExists(username, "")
+	require.NoError(t, err)
+	stored.Status = 0
+	require.NoError(t, dataprovider.UpdateUser(&stored, "", "", ""))
+	Connections.checkAccounts()
+	waitErr := make(chan error, 1)
+	go func() { waitErr <- conn.Wait() }()
+	select {
+	case <-waitErr:
+	case <-time.After(2 * time.Second):
+		assert.Fail(t, "the SSH connection is still open")
+	}
+	assert.Eventually(t, func() bool { return len(Connections.GetStats("")) == 0 },
+		2*time.Second, 50*time.Millisecond)
+
+	require.NoError(t, dataprovider.DeleteUser(username, "", "", ""))
+	require.NoError(t, os.RemoveAll(user.GetHomeDir()))
 }
 
 func TestGetUsersAccountStateBatches(t *testing.T) {
@@ -605,9 +798,9 @@ func TestInitializationClosedProvider(t *testing.T) {
 func TestSSHConnections(t *testing.T) {
 	conn1, conn2 := net.Pipe()
 	now := time.Now()
-	sshConn1 := NewSSHConnection("id1", conn1)
-	sshConn2 := NewSSHConnection("id2", conn2)
-	sshConn3 := NewSSHConnection("id3", conn2)
+	sshConn1 := NewSSHConnection("id1", conn1, &dataprovider.User{}, "", "")
+	sshConn2 := NewSSHConnection("id2", conn2, &dataprovider.User{}, "", "")
+	sshConn3 := NewSSHConnection("id3", conn2, &dataprovider.User{}, "", "")
 	assert.Equal(t, "id1", sshConn1.GetID())
 	assert.Equal(t, "id2", sshConn2.GetID())
 	assert.Equal(t, "id3", sshConn3.GetID())
@@ -1159,8 +1352,8 @@ func TestIdleConnections(t *testing.T) {
 		Conn: conn2,
 		id:   "id2",
 	}
-	sshConn1 := NewSSHConnection(customConn1.id, customConn1)
-	sshConn2 := NewSSHConnection(customConn2.id, customConn2)
+	sshConn1 := NewSSHConnection(customConn1.id, customConn1, &dataprovider.User{}, "", "")
+	sshConn2 := NewSSHConnection(customConn2.id, customConn2, &dataprovider.User{}, "", "")
 
 	username := "test_user"
 	user := dataprovider.User{
@@ -2477,7 +2670,7 @@ func BenchmarkAddRemoveSSHConnections(b *testing.B) {
 	conn1, conn2 := net.Pipe()
 	var conns []*SSHConnection
 	for i := range 2000 {
-		conns = append(conns, NewSSHConnection(fmt.Sprintf("id%d", i), conn1))
+		conns = append(conns, NewSSHConnection(fmt.Sprintf("id%d", i), conn1, &dataprovider.User{}, "", ""))
 	}
 	b.ResetTimer()
 	for b.Loop() {
