@@ -143,6 +143,7 @@ func (s *Server) GetSettings() (*ftpserver.Settings, error) {
 		DisableActiveMode:       s.config.DisableActiveMode,
 		EnableHASH:              s.config.HASHSupport > 0,
 		DefaultTransferType:     ftpserver.TransferTypeBinary,
+		DisableASCIIConversion:  s.binding.IgnoreASCIITransferType == 1,
 		ActiveConnectionsCheck:  ftpserver.DataConnectionRequirement(s.binding.ActiveConnectionsSecurity),
 		PasvConnectionsCheck:    ftpserver.DataConnectionRequirement(s.binding.PassiveConnectionsSecurity),
 	}
