@@ -42,7 +42,7 @@ require (
 	github.com/mhale/smtpd v0.8.3
 	github.com/minio/sio v0.5.1
 	github.com/pires/go-proxyproto v0.16.0
-	github.com/pkg/sftp v1.13.13
+	github.com/pkg/sftp v1.13.14-0.20261201172414-b565c4563ff4
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/robfig/cron/v3 v3.0.1

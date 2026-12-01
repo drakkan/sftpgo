@@ -17,6 +17,7 @@ package vfs
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
@@ -591,18 +592,11 @@ func (fs *SFTPFs) ReadDir(dirname string) (DirLister, error) {
 	if err != nil {
 		return nil, err
 	}
-	files, err := client.ReadDir(dirname)
+	d, err := client.OpenDir(dirname)
 	if err != nil {
 		return nil, err
 	}
-	validIdx := 0
-	for _, fi := range files {
-		if addressesEntry(fi.Name()) {
-			files[validIdx] = fi
-			validIdx++
-		}
-	}
-	return &baseDirLister{files[:validIdx]}, nil
+	return &sftpDirLister{d: d}, nil
 }
 
 // IsUploadResumeSupported returns true if resuming uploads is supported.
@@ -1015,7 +1009,10 @@ type sftpConnection struct {
 	signer       ssh.Signer
 }
 
-var sftpConnectTimeout = 15 * time.Second
+var (
+	sftpConnectTimeout = 15 * time.Second
+	sftpDirListTimeout = 30 * time.Second
+)
 
 func newSFTPConnection(config *SFTPFsConfig, sessionID string) *sftpConnection {
 	c := &sftpConnection{
@@ -1341,4 +1338,30 @@ func (c *sftpConnectionsCache) Cleanup() {
 		err := conn.Close()
 		logger.Debug(logSenderSFTPCache, "", "connection closed, err: %v", err)
 	}
+}
+
+type sftpDirLister struct {
+	d *sftp.Dir
+}
+
+func (l *sftpDirLister) Next(limit int) ([]os.FileInfo, error) {
+	if limit <= 0 {
+		return nil, errInvalidDirListerLimit
+	}
+	ctx, cancelFn := context.WithTimeout(context.Background(), sftpDirListTimeout)
+	defer cancelFn()
+
+	files, err := l.d.ReaddirContext(ctx, limit)
+	validIdx := 0
+	for _, fi := range files {
+		if addressesEntry(fi.Name()) {
+			files[validIdx] = fi
+			validIdx++
+		}
+	}
+	return files[:validIdx], err
+}
+
+func (l *sftpDirLister) Close() error {
+	return l.d.Close()
 }
