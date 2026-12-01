@@ -2891,7 +2891,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  mesage:
+                  message:
                     type: string
                     example: 'API key created. This is the only time the API key is visible, please save it.'
                   key:
@@ -5393,6 +5393,11 @@ components:
         tls_username:
           type: string
           description: 'defines the TLS certificate field to use as username. For FTP clients it must match the name provided using the "USER" command. For WebDAV, if no username is provided, the CN will be used as username. For WebDAV clients it must match the implicit or provided username. Ignored if mutual TLS is disabled. Currently the only supported value is `CommonName`'
+        tls_certs:
+          type: array
+          items:
+            type: string
+          description: 'allowed TLS client certificates in PEM format. If set, they are checked before tls_username'
         hooks:
           $ref: '#/components/schemas/HooksFilter'
         disable_fs_checks:
@@ -5554,6 +5559,9 @@ components:
           type: string
           description: 'key_prefix is similar to a chroot directory for a local filesystem. If specified the user will only see contents that starts with this prefix and so you can restrict access to a specific virtual folder. The prefix is normalized on save: a leading "/" is removed and a trailing "/" is added; a non-empty value that resolves to the storage root is rejected. If empty the whole bucket contents will be available'
           example: folder/subfolder/
+        skip_tls_verify:
+          type: boolean
+          description: 'if enabled the S3 client accepts any TLS certificate presented by the server and any host name in that certificate. In this mode, TLS is susceptible to man-in-the-middle attacks. This should be used only for testing.'
       description: S3 Compatible Object Storage configuration details
     GCSConfig:
       type: object
@@ -5775,6 +5783,11 @@ components:
           items:
             type: string
           description: list of usernames associated with this virtual folder
+        groups:
+          type: array
+          items:
+            type: string
+          description: list of group names associated with this virtual folder
         filesystem:
           $ref: '#/components/schemas/FilesystemConfig'
       description: 'Defines the filesystem for the virtual folder and the used quota limits. The same folder can be shared among multiple users and each user can have different quota limits or a different virtual path.'
@@ -6082,6 +6095,16 @@ components:
             type: string
             example: ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEUWwDwEWhTbF0MqAsp/oXK1HR2cElhM8oo1uVmL3ZeDKDiTm4ljMr92wfTgIGDqIoxmVqgYIkAOAhuykAVWBzc= user@host
             description: Public keys in OpenSSH format
+        additional_emails:
+          type: array
+          items:
+            type: string
+            format: email
+        tls_certs:
+          type: array
+          items:
+            type: string
+          description: 'TLS client certificates in PEM format'
     APIKey:
       type: object
       properties:
@@ -6191,6 +6214,10 @@ components:
           type: integer
           format: int64
           description: last client activity as unix timestamp in milliseconds
+        current_time:
+          type: integer
+          format: int64
+          description: server time, when the status was collected, as unix timestamp in milliseconds
         protocol:
           type: string
           enum:
@@ -6302,6 +6329,12 @@ components:
           description: the port used for serving requests
         enable_https:
           type: boolean
+        certificate_file:
+          type: string
+          description: 'path to the certificate for this binding, if empty the global one is used'
+        certificate_key_file:
+          type: string
+          description: 'path to the private key matching certificate_file, if empty the global one is used'
         min_tls_version:
           $ref: '#/components/schemas/TLSVersions'
         client_auth_type:
@@ -6312,14 +6345,37 @@ components:
           items:
             type: string
           description: 'List of supported cipher suites for TLS version 1.2. If empty  a default list of secure cipher suites is used, with a preference order based on hardware performance'
+        tls_protocols:
+          type: array
+          items:
+            type: string
+          description: 'HTTP protocols enabled, in preference order. Supported values: `http/1.1`, `h2`'
         prefix:
           type: string
           description: 'Prefix for WebDAV resources, if empty WebDAV resources will be available at the `/` URI'
+        proxy_mode:
+          type: integer
+          enum:
+            - 0
+            - 1
+          description: |
+            Proxy mode:
+              * `0` - use the binding specific client IP proxy headers configuration
+              * `1` - use the common proxy protocol configuration
         proxy_allowed:
           type: array
           items:
             type: string
           description: 'List of IP addresses and IP ranges allowed to set proxy headers'
+        client_ip_proxy_header:
+          type: string
+          description: 'Allowed client IP proxy header such as `X-Forwarded-For`, `X-Real-IP`'
+        client_ip_header_depth:
+          type: integer
+          description: 'Position, starting from the right, of the client IP to trust in headers containing multiple IP addresses. 0 means the rightmost one'
+        disable_www_auth_header:
+          type: boolean
+          description: 'If enabled, the WWW-Authenticate header is not added after an authentication error'
     PassiveIPOverride:
       type: object
       properties:
@@ -6352,6 +6408,12 @@ components:
               * `0` - clear or explicit TLS
               * `1` - explicit TLS required
               * `2` - implicit TLS
+        certificate_file:
+          type: string
+          description: 'path to the certificate for this binding, if empty the global one is used'
+        certificate_key_file:
+          type: string
+          description: 'path to the private key matching certificate_file, if empty the global one is used'
         min_tls_version:
           $ref: '#/components/schemas/TLSVersions'
         force_passive_ip:
@@ -6361,6 +6423,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PassiveIPOverride'
+        passive_host:
+          type: string
+          description: 'Hostname for passive connections, resolved each time a passive connection is requested'
         client_auth_type:
           type: integer
           description: 1 means that client certificate authentication is required in addition to FTP authentication
@@ -6387,15 +6452,6 @@ components:
             Active connections security:
               * `0` - require matching peer IP addresses of control and data connection
               * `1` - disable any checks
-        ignore_ascii_transfer_type:
-          type: integer
-          enum:
-            - 0
-            - 1
-          description: |
-            Ignore client requests to perform ASCII translations:
-              * `0` - ASCII translations are enabled
-              * `1` - ASCII translations are silently ignored
         debug:
           type: boolean
           description: 'If enabled any FTP command will be logged'
@@ -6771,6 +6827,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Role'
+        ip_lists:
+          type: array
+          items:
+            $ref: '#/components/schemas/IPListEntry'
+        configs:
+          type: object
+          description: 'configurations stored in the data provider (SFTP, SMTP, ACME, branding)'
         version:
           type: integer
     PwdChange:
