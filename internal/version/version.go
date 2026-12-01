@@ -18,7 +18,7 @@ package version
 import "strings"
 
 const (
-	version = "2.7.99-dev"
+	version = "2.8.0"
 	appName = "SFTPGo"
 )
 
