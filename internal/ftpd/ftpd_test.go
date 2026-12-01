@@ -67,6 +67,7 @@ const (
 	sftpServerAddr          = "127.0.0.1:2122"
 	ftpSrvAddrTLS           = "127.0.0.1:2124" // ftp server with implicit tls
 	ftpSrvAddrTLSResumption = "127.0.0.1:2126" // ftp server with implicit tls
+	ftpSrvAddrIgnoreASCII   = "127.0.0.1:2128" // ftp server with ignore_ascii_transfer_type=1
 	defaultUsername         = "test_user_ftp"
 	defaultPassword         = "test_password"
 	osWindows               = "windows"
@@ -455,6 +456,30 @@ func TestMain(m *testing.M) {
 		logger.Debug(logSender, "", "initializing FTP server with config %+v", cfg)
 		if err := cfg.Initialize(configDir); err != nil {
 			logger.ErrorToConsole("could not start FTP server: %v", err)
+			os.Exit(1)
+		}
+	}(ftpdConf)
+
+	waitTCPListening(ftpdConf.Bindings[0].GetAddress())
+
+	ftpdConf = config.GetFTPDConfig()
+	ftpdConf.Bindings = []ftpd.Binding{
+		{
+			Port:                    2128,
+			IgnoreASCIITransferType: 1,
+		},
+	}
+	ftpdConf.PassivePortRange.Start = 0
+	ftpdConf.PassivePortRange.End = 0
+	ftpdConf.BannerFile = bannerFileName
+	ftpdConf.CACertificates = []string{caCrtPath}
+	ftpdConf.CARevocationLists = []string{caCRLPath}
+	ftpdConf.EnableSite = true
+
+	go func(cfg ftpd.Configuration) {
+		logger.Debug(logSender, "", "initializing FTP server with ignore ASCII config %+v", cfg)
+		if err := cfg.Initialize(configDir); err != nil {
+			logger.ErrorToConsole("could not start FTP server with ignore ASCII: %v", err)
 			os.Exit(1)
 		}
 	}(ftpdConf)
@@ -3414,6 +3439,151 @@ func TestMODEType(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestIgnoreASCIITransferType(t *testing.T) {
+	binaryPayload := []byte("head\r\nline\nmiddle\r\x00tail\xff\xfe")
+	expectedHash := sha256.Sum256(binaryPayload)
+
+	u := getTestUser()
+	u.Username = "ftp_ascii_compat_user"
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = httpdtest.RemoveUser(user, http.StatusOK)
+		_ = os.RemoveAll(user.GetHomeDir())
+	})
+
+	require.NoError(t, os.MkdirAll(user.GetHomeDir(), os.ModePerm))
+	require.NoError(t, os.WriteFile(filepath.Join(user.GetHomeDir(), "boot.spa"), binaryPayload, os.ModePerm))
+
+	defaultClient, err := getFTPClient(user, false, nil)
+	require.NoError(t, err)
+	defer defaultClient.Quit() //nolint:errcheck
+
+	code, msg, err := defaultClient.SendCommand("TYPE A")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	code, msg, err = defaultClient.SendCommand("SIZE boot.spa")
+	require.NoError(t, err)
+	assert.Equal(t, ftp.StatusFileUnavailable, code)
+	assert.Contains(t, msg, "SIZE not allowed in ASCII mode")
+	code, msg, err = defaultClient.SendCommand("REST 1")
+	require.NoError(t, err)
+	assert.Equal(t, ftp.StatusBadArguments, code)
+	assert.Contains(t, msg, "Resuming transfers not allowed in ASCII mode")
+
+	compatClient, err := getFTPClientAt(ftpSrvAddrIgnoreASCII, user)
+	require.NoError(t, err)
+	defer compatClient.Quit() //nolint:errcheck
+
+	code, _, err = compatClient.SendCommand("SIZE boot.spa")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusFile, code)
+
+	code, _, err = compatClient.SendCommand("TYPE A")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	code, msg, err = compatClient.SendCommand("SIZE boot.spa")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusFile, code)
+	assert.Equal(t, strconv.Itoa(len(binaryPayload)), msg)
+	code, msg, err = compatClient.SendCommand("SIZE /boot.spa")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusFile, code)
+	assert.Equal(t, strconv.Itoa(len(binaryPayload)), msg)
+
+	code, msg, err = compatClient.SendCommand("REST 1")
+	require.NoError(t, err)
+	assert.Equal(t, ftp.StatusRequestFilePending, code)
+	assert.Contains(t, msg, "OK")
+	code, _, err = compatClient.SendCommand("REST 0")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusRequestFilePending, code)
+
+	code, _, err = compatClient.SendCommand("TYPE I")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	code, msg, err = compatClient.SendCommand("SIZE boot.spa")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusFile, code)
+	assert.Equal(t, strconv.Itoa(len(binaryPayload)), msg)
+
+	code, _, err = compatClient.SendCommand("TYPE A")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	localDownloadPath := filepath.Join(homeBasePath, "boot_ascii_dl.spa")
+	require.NoError(t, ftpDownloadFile("boot.spa", localDownloadPath, int64(len(binaryPayload)), compatClient, 0))
+	downloaded, err := os.ReadFile(localDownloadPath)
+	require.NoError(t, err)
+	assert.Equal(t, expectedHash, sha256.Sum256(downloaded))
+	require.NoError(t, os.Remove(localDownloadPath))
+
+	code, _, err = compatClient.SendCommand("TYPE I")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	require.NoError(t, ftpDownloadFile("/boot.spa", localDownloadPath, int64(len(binaryPayload)), compatClient, 0))
+	downloaded, err = os.ReadFile(localDownloadPath)
+	require.NoError(t, err)
+	assert.Equal(t, expectedHash, sha256.Sum256(downloaded))
+	require.NoError(t, os.Remove(localDownloadPath))
+
+	uploadLocalPath := filepath.Join(homeBasePath, "boot_ascii_ul.spa")
+	require.NoError(t, os.WriteFile(uploadLocalPath, binaryPayload, os.ModePerm))
+	code, _, err = compatClient.SendCommand("TYPE A")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	require.NoError(t, ftpUploadFile(uploadLocalPath, "upload_ascii.spa", int64(len(binaryPayload)), compatClient, 0))
+	uploaded, err := os.ReadFile(filepath.Join(user.GetHomeDir(), "upload_ascii.spa"))
+	require.NoError(t, err)
+	assert.Equal(t, expectedHash, sha256.Sum256(uploaded))
+	require.NoError(t, os.Remove(uploadLocalPath))
+
+	for i := 0; i < 3; i++ {
+		code, _, err = compatClient.SendCommand("TYPE A")
+		require.NoError(t, err)
+		require.Equal(t, ftp.StatusCommandOK, code)
+		code, msg, err = compatClient.SendCommand("SIZE boot.spa")
+		require.NoError(t, err)
+		require.Equal(t, ftp.StatusFile, code)
+		assert.Equal(t, strconv.Itoa(len(binaryPayload)), msg)
+		code, _, err = compatClient.SendCommand("TYPE I")
+		require.NoError(t, err)
+		require.Equal(t, ftp.StatusCommandOK, code)
+		code, msg, err = compatClient.SendCommand("SIZE boot.spa")
+		require.NoError(t, err)
+		require.Equal(t, ftp.StatusFile, code)
+		assert.Equal(t, strconv.Itoa(len(binaryPayload)), msg)
+	}
+
+	code, _, err = compatClient.SendCommand("TYPE A")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	code, _, err = compatClient.SendCommand("SIZE missing.spa")
+	require.NoError(t, err)
+	assert.Equal(t, ftp.StatusFileUnavailable, code)
+
+	restricted := getTestUser()
+	restricted.Username = "ftp_ascii_denied_user"
+	restricted.Permissions = map[string][]string{
+		"/": {dataprovider.PermListItems},
+	}
+	deniedUser, _, err := httpdtest.AddUser(restricted, http.StatusCreated)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = httpdtest.RemoveUser(deniedUser, http.StatusOK)
+		_ = os.RemoveAll(deniedUser.GetHomeDir())
+	})
+	require.NoError(t, os.MkdirAll(deniedUser.GetHomeDir(), os.ModePerm))
+	require.NoError(t, os.WriteFile(filepath.Join(deniedUser.GetHomeDir(), "secret.spa"), binaryPayload, os.ModePerm))
+	deniedClient, err := getFTPClientAt(ftpSrvAddrIgnoreASCII, deniedUser)
+	require.NoError(t, err)
+	defer deniedClient.Quit() //nolint:errcheck
+	code, _, err = deniedClient.SendCommand("TYPE A")
+	require.NoError(t, err)
+	require.Equal(t, ftp.StatusCommandOK, code)
+	err = ftpDownloadFile("secret.spa", filepath.Join(homeBasePath, "denied_dl.spa"), int64(len(binaryPayload)), deniedClient, 0)
+	assert.Error(t, err)
+}
+
 func TestSTAT(t *testing.T) {
 	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
 	assert.NoError(t, err)
@@ -4317,6 +4487,16 @@ func getFTPClientWithSessionReuse(user dataprovider.User, tlsConfig *tls.Config,
 
 func getFTPClient(user dataprovider.User, useTLS bool, tlsConfig *tls.Config, dialOptions ...ftp.DialOption,
 ) (*ftp.ServerConn, error) {
+	return getFTPClientAtWithTLS(ftpServerAddr, user, useTLS, tlsConfig, dialOptions...)
+}
+
+func getFTPClientAt(address string, user dataprovider.User, dialOptions ...ftp.DialOption) (*ftp.ServerConn, error) {
+	return getFTPClientAtWithTLS(address, user, false, nil, dialOptions...)
+}
+
+func getFTPClientAtWithTLS(address string, user dataprovider.User, useTLS bool, tlsConfig *tls.Config,
+	dialOptions ...ftp.DialOption,
+) (*ftp.ServerConn, error) {
 	ftpOptions := []ftp.DialOption{ftp.DialWithTimeout(5 * time.Second)}
 	ftpOptions = append(ftpOptions, dialOptions...)
 	if useTLS {
@@ -4329,7 +4509,7 @@ func getFTPClient(user dataprovider.User, useTLS bool, tlsConfig *tls.Config, di
 		}
 		ftpOptions = append(ftpOptions, ftp.DialWithExplicitTLS(tlsConfig))
 	}
-	client, err := ftp.Dial(ftpServerAddr, ftpOptions...)
+	client, err := ftp.Dial(address, ftpOptions...)
 	if err != nil {
 		return nil, err
 	}

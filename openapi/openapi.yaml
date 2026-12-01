@@ -6394,8 +6394,11 @@ components:
             - 1
           description: |
             Ignore client requests to perform ASCII translations:
-              * `0` - ASCII translations are enabled
-              * `1` - ASCII translations are silently ignored
+              * `0` - ASCII translations are enabled (SIZE/REST are rejected in ASCII mode)
+              * `1` - ASCII translations are silently ignored; transfers stay byte-for-byte
+                and SIZE/REST are allowed after TYPE A. Useful for legacy embedded FTP clients.
+            Any value other than `1` (including negative values) keeps the default disabled
+            behavior.
         debug:
           type: boolean
           description: 'If enabled any FTP command will be logged'

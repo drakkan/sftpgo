@@ -533,6 +533,7 @@ func TestServerGetSettings(t *testing.T) {
 	server := NewServer(c, configDir, binding, 0)
 	settings, err := server.GetSettings()
 	assert.NoError(t, err)
+	assert.False(t, settings.DisableASCIIConversion)
 	if ranger, ok := settings.PassiveTransferPortRange.(*ftpserver.PortRange); ok {
 		assert.Equal(t, 10000, ranger.Start)
 		assert.Equal(t, 10000, ranger.End)
@@ -544,6 +545,24 @@ func TestServerGetSettings(t *testing.T) {
 		assert.Equal(t, 10000, ranger.Start)
 		assert.Equal(t, 11000, ranger.End)
 	}
+
+	binding.IgnoreASCIITransferType = 1
+	server = NewServer(c, configDir, binding, 0)
+	settings, err = server.GetSettings()
+	assert.NoError(t, err)
+	assert.True(t, settings.DisableASCIIConversion)
+
+	// Only the documented value 1 enables compatibility; other integers keep the default.
+	for _, invalid := range []int{-1, 2, 100} {
+		binding.IgnoreASCIITransferType = invalid
+		server = NewServer(c, configDir, binding, 0)
+		settings, err = server.GetSettings()
+		assert.NoError(t, err)
+		assert.False(t, settings.DisableASCIIConversion, "value %d must not enable ASCII ignore", invalid)
+	}
+
+	binding.IgnoreASCIITransferType = 0
+	server = NewServer(c, configDir, binding, 0)
 
 	common.Config.ProxyProtocol = 1
 	_, err = server.GetSettings()
