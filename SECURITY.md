@@ -90,9 +90,10 @@ concept**:
 - Access to data or credentials by an administrator holding any of the
   `add_users`, `edit_users`, `manage_groups` or `manage_folders` permissions,
   whatever its role. These permissions set home directories, mapped paths and
-  storage configurations, so they reach all the storage and files SFTPGo can
-  access, its own configuration and database included, and the credentials
-  stored in those configurations: grant them only to fully trusted
+  storage configurations, endpoints included, so they reach all the storage
+  and files SFTPGo can access, its own configuration and database included,
+  the credentials stored in those configurations and the cloud identity the
+  SFTPGo process runs with: grant them only to fully trusted
   administrators. Hiding stored secrets from these administrators in the REST
   API and WebAdmin, and encrypting them at rest with a KMS master key, are
   not boundaries against them. The limits that the documentation describes on
