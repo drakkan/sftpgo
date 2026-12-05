@@ -3622,7 +3622,7 @@ func ValidateFolder(folder *vfs.BaseVirtualFolder) error {
 		folder.MappedPath = cleanedMPath
 	}
 	if folder.HasRedactedSecret() {
-		return errors.New("cannot save a folder with a redacted secret")
+		return util.NewValidationError("cannot save a folder with a redacted secret")
 	}
 	return folder.FsConfig.Validate(folder.GetEncryptionAdditionalData())
 }

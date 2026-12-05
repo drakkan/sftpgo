@@ -7047,6 +7047,17 @@ func TestUserSFTPFs(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestFolderRedactedSecret(t *testing.T) {
+	f := vfs.BaseVirtualFolder{
+		Name:     "redacted_secret_folder",
+		FsConfig: getTestSFTPUser().FsConfig,
+	}
+	f.FsConfig.SFTPConfig.Password = kms.NewSecret(sdkkms.SecretStatusRedacted, "", "", "")
+	_, resp, err := httpdtest.AddFolder(f, http.StatusBadRequest)
+	assert.NoError(t, err, string(resp))
+	assert.Contains(t, string(resp), "cannot save a folder with a redacted secret")
+}
+
 func TestUserHiddenFields(t *testing.T) {
 	// sensitive data must be hidden but not deleted from the dataprovider
 	usernames := []string{"user1", "user2", "user3", "user4", "user5", "user6"}
