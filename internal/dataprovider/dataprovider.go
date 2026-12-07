@@ -4996,13 +4996,17 @@ func isExternalAuthConfigured(loginMethod string) bool {
 		if config.ExternalAuthScope == 0 {
 			return true
 		}
+		var scope int
 		switch loginMethod {
 		case LoginMethodPassword:
-			return config.ExternalAuthScope&1 != 0
+			scope = 1
 		case LoginMethodTLSCertificate:
-			return config.ExternalAuthScope&8 != 0
+			scope = 8
 		case LoginMethodTLSCertificateAndPwd:
-			return config.ExternalAuthScope&1 != 0 || config.ExternalAuthScope&8 != 0
+			scope = 1 | 8
+		}
+		if config.ExternalAuthScope&scope != 0 {
+			return true
 		}
 	}
 	switch loginMethod {
