@@ -242,11 +242,16 @@ func (m *CertManager) LoadCRLs() error {
 }
 
 // GetRootCAs returns the set of root certificate authorities that servers
-// use if required to verify a client certificate
+// use if required to verify a client certificate. The set is empty if no
+// certificate authority is configured
 func (m *CertManager) GetRootCAs() *x509.CertPool {
 	m.RLock()
 	defer m.RUnlock()
 
+	if m.rootCAs == nil {
+		logger.Warn(m.logSender, "", "no certificate authority configured, client certificates cannot be verified")
+		return x509.NewCertPool()
+	}
 	return m.rootCAs
 }
 

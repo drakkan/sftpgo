@@ -357,6 +357,11 @@ func TestLoadCertificate(t *testing.T) {
 	certManager.SetCACertificates(nil)
 	err = certManager.LoadRootCAs()
 	assert.NoError(t, err)
+	// a nil pool means the system roots for crypto/tls, it must be empty instead
+	rootCa := certManager.GetRootCAs()
+	if assert.NotNil(t, rootCa) {
+		assert.True(t, rootCa.Equal(x509.NewCertPool()))
+	}
 
 	certManager.SetCACertificates([]string{""})
 	err = certManager.LoadRootCAs()
@@ -375,8 +380,9 @@ func TestLoadCertificate(t *testing.T) {
 	err = certManager.LoadRootCAs()
 	assert.NoError(t, err)
 
-	rootCa := certManager.GetRootCAs()
+	rootCa = certManager.GetRootCAs()
 	assert.NotNil(t, rootCa)
+	assert.False(t, rootCa.Equal(x509.NewCertPool()))
 
 	err = certManager.Reload()
 	assert.NoError(t, err)
