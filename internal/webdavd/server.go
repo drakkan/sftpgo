@@ -256,6 +256,7 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		FileSystem: connection,
 		LockSystem: lockSystem,
 		Logger:     writeLog,
+		CleanPath:  util.CleanPath,
 	}
 	handler.ServeHTTP(w, r.WithContext(ctx))
 }

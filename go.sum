@@ -131,8 +131,8 @@ github.com/drakkan/cron/v3 v3.0.0-20230222140221-217a1e4d96c0 h1:EW9gIJRmt9lzk66
 github.com/drakkan/cron/v3 v3.0.0-20230222140221-217a1e4d96c0/go.mod h1:eQICP3HwyT7UooqI/z+Ov+PtYAWygg1TEWWzGIFLtro=
 github.com/drakkan/ftp v0.0.0-20261107171846-94beb3bed251 h1:Xm1yZuoXM8/rDLXZV6ok8uDmuv+rFZDD/snvjjhNsvg=
 github.com/drakkan/ftp v0.0.0-20261107171846-94beb3bed251/go.mod h1:Y1ZnkzxownGIuX7xQ1mQzzkZ21+DbjVIyeKL/V+IIz4=
-github.com/drakkan/webdav v0.0.0-20261106194941-0afbc7f2f740 h1:JkYKMfVxrM9AnDyFk9I+B543solFdFBvtQfBuM7+RBM=
-github.com/drakkan/webdav v0.0.0-20261106194941-0afbc7f2f740/go.mod h1:zOVb1QDhwwqWn2L2qZ0U3swMSO4GTSNyIwXCGO/UGWE=
+github.com/drakkan/webdav v0.0.0-20261207145957-c39f941f6d01 h1:DyXbPLOTJi3iTy59uVdqr1PY51hnBHY/4smJgFSUX+k=
+github.com/drakkan/webdav v0.0.0-20261207145957-c39f941f6d01/go.mod h1:zOVb1QDhwwqWn2L2qZ0U3swMSO4GTSNyIwXCGO/UGWE=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/eikenb/pipeat v0.0.0-20260709234154-608894928e53 h1:tp32ZrpCDwPqZSHXm2w/DaofsilxI9n+5SOe3+14qeU=
