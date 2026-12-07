@@ -1064,7 +1064,49 @@ func TestUploadErrorPreviousContent(t *testing.T) {
 	checkFile(renamedPath, original)
 	checkQuota(2, int64(len(added)+len(original)))
 	require.NoError(t, os.Remove(renamedPath))
-	// ... replaced by a symlink, which is not counted ...
+
+	denyNewFile := []func(){
+		func() {
+			conn.User.Permissions = map[string][]string{
+				"/": {dataprovider.PermListItems, dataprovider.PermDownload, dataprovider.PermOverwrite,
+					dataprovider.PermRename},
+			}
+		},
+		func() {
+			conn.User.QuotaFiles = 1
+		},
+		func() {
+			conn.User.QuotaSize = int64(len(original) + len(added) - 1)
+		},
+	}
+	for _, uploadMode := range []int{UploadModeAtomic, UploadModeAtomicWithResume} {
+		for _, deny := range denyNewFile {
+			deny()
+			transfer, file = newUpload(uploadMode, false)
+			write(transfer, file, 0, added)
+			require.NoError(t, os.Rename(fsPath, renamedPath))
+			assert.Error(t, closeUpload(transfer, file, nil))
+			assert.NoFileExists(t, fsPath)
+			assert.NoFileExists(t, tempPath)
+			checkFile(renamedPath, original)
+			checkQuota(1, int64(len(original)))
+			require.NoError(t, os.Remove(renamedPath))
+			conn.User.Permissions = user.Permissions
+			conn.User.QuotaFiles = user.QuotaFiles
+			conn.User.QuotaSize = user.QuotaSize
+		}
+	}
+	conn.User.QuotaSize = int64(len(original) + len(added))
+	transfer, file = newUpload(UploadModeAtomic, false)
+	write(transfer, file, 0, added)
+	require.NoError(t, os.Rename(fsPath, renamedPath))
+	assert.NoError(t, closeUpload(transfer, file, nil))
+	checkFile(fsPath, added)
+	checkFile(renamedPath, original)
+	checkQuota(2, int64(len(added)+len(original)))
+	require.NoError(t, os.Remove(renamedPath))
+	conn.User.QuotaSize = user.QuotaSize
+
 	if runtime.GOOS != osWindows {
 		transfer, file = newUpload(UploadModeAtomic, false)
 		write(transfer, file, 0, added)

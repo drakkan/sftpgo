@@ -532,6 +532,15 @@ func (t *BaseTransfer) Close() error {
 					if t.ErrTransfer == nil {
 						t.ErrTransfer = t.Connection.GetOpUnsupportedError()
 					}
+				} else if replacedSize < 0 {
+					if errNewFile := t.checkPublishAsNewFile(); errNewFile != nil {
+						t.Connection.Log(logger.LevelInfo, "denying atomic upload to %q, the target no longer exists "+
+							"and a new file is not allowed: %v", t.requestPath, errNewFile)
+						rename = false
+						if t.ErrTransfer == nil {
+							t.ErrTransfer = errNewFile
+						}
+					}
 				}
 			}
 			if rename && t.isNewFile && isOverwriteDenied(t.Fs, &t.Connection.User, t.fsPath, t.requestPath) {
@@ -614,6 +623,20 @@ func (t *BaseTransfer) removeTempFileAfterRenameError(errRename error) {
 	if err == nil {
 		t.fileRemoved = true
 	}
+}
+
+func (t *BaseTransfer) checkPublishAsNewFile() error {
+	if !t.Connection.User.HasPerm(dataprovider.PermUpload, path.Dir(t.requestPath)) {
+		return t.Connection.GetPermissionDeniedError()
+	}
+	quotaResult, _ := t.Connection.HasSpace(true, false, t.requestPath)
+	if !quotaResult.HasSpace {
+		return t.Connection.GetQuotaExceededError()
+	}
+	if quotaResult.QuotaSize > 0 && t.getUploadFileSize()-t.InitialSize > quotaResult.AllowedSize {
+		return t.Connection.GetQuotaExceededError()
+	}
+	return nil
 }
 
 func isOverwriteDenied(fs vfs.Fs, user *dataprovider.User, fsPath, requestPath string) bool {
