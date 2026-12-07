@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"math"
 	"net"
 	"net/http"
@@ -2726,6 +2727,9 @@ func createProvider(basePath string) error {
 		return initializeBoltProvider(basePath)
 	case MemoryDataProviderName:
 		if err := initializeMemoryProvider(basePath); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("unable to load the dump file %q: %w", config.Name, err)
+			}
 			logger.Warn(logSender, "", "provider initialized but data loading failed: %v", err)
 			logger.WarnToConsole("provider initialized but data loading failed: %v", err)
 		}

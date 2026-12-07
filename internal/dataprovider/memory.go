@@ -2984,11 +2984,6 @@ func (p *MemoryProvider) reloadConfig() error {
 		providerLog(logger.LevelError, "error loading dump: %v", err)
 		return err
 	}
-	if fi.Size() > 20971520 {
-		err = errors.New("dump configuration file is invalid, its size must be <= 20971520 bytes")
-		providerLog(logger.LevelError, "error loading dump: %v", err)
-		return err
-	}
 	content, err := os.ReadFile(p.dbHandle.configFile)
 	if err != nil {
 		providerLog(logger.LevelError, "error loading dump: %v", err)

@@ -8381,6 +8381,68 @@ func TestGroupPlaceholderValueInPermissionKey(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestMemoryProviderInitialDump(t *testing.T) {
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	dumpFile := filepath.Join(os.TempDir(), xid.New().String()+".json")
+	providerConf := config.GetProviderConf()
+	providerConf.Driver = dataprovider.MemoryDataProviderName
+	providerConf.Name = dumpFile
+	providerConf.BackupsPath = backupsPath
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	user := getTestUser()
+	user.Groups = []sdk.GroupMapping{
+		{
+			Name: "missing group",
+			Type: sdk.GroupTypePrimary,
+		},
+	}
+	invalidDump, err := json.Marshal(dataprovider.BackupData{
+		Users:  []dataprovider.User{user},
+		Admins: []dataprovider.Admin{getTestAdmin()},
+	})
+	assert.NoError(t, err)
+	for _, content := range [][]byte{nil, []byte("{"), invalidDump} {
+		err = os.WriteFile(dumpFile, content, 0600)
+		assert.NoError(t, err)
+		err = dataprovider.Initialize(providerConf, configDir, true)
+		assert.ErrorContains(t, err, "unable to load the dump file")
+		err = dataprovider.Close()
+		assert.NoError(t, err)
+	}
+	admin := getTestAdmin()
+	admin.Username = altAdminUsername
+	validDump, err := json.Marshal(dataprovider.BackupData{
+		Admins: []dataprovider.Admin{admin},
+	})
+	assert.NoError(t, err)
+	err = os.WriteFile(dumpFile, validDump, 0600)
+	assert.NoError(t, err)
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	_, err = dataprovider.AdminExists(altAdminUsername)
+	assert.NoError(t, err)
+	hasAdmin, err := dataprovider.HasAdmin()
+	assert.NoError(t, err)
+	assert.True(t, hasAdmin)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = os.Remove(dumpFile)
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	providerConf.BackupsPath = backupsPath
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+}
+
 func TestUserBaseDir(t *testing.T) {
 	err := dataprovider.Close()
 	assert.NoError(t, err)
