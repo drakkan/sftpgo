@@ -1637,7 +1637,7 @@ func (s *httpdServer) setupWebClientRoutes() {
 				renderPNGImage(w, r, dbBrandingConfig.getWebClientFavicon())
 			})
 		s.router.Get(webClientLoginPath, s.handleClientWebLogin)
-		if s.binding.OIDC.isEnabled() && !s.binding.isWebClientOIDCLoginDisabled() {
+		if s.isOIDCLoginEnabled(tokenAudienceWebClient) {
 			s.router.Get(webClientOIDCLoginPath, s.handleWebClientOIDCLogin)
 		}
 		if !s.binding.isWebClientLoginFormDisabled() {
@@ -1768,7 +1768,7 @@ func (s *httpdServer) setupWebAdminRoutes() {
 				renderPNGImage(w, r, dbBrandingConfig.getWebAdminFavicon())
 			})
 		s.router.Get(webAdminLoginPath, s.handleWebAdminLogin)
-		if s.binding.OIDC.hasRoles() && !s.binding.isWebAdminOIDCLoginDisabled() {
+		if s.isOIDCLoginEnabled(tokenAudienceWebAdmin) {
 			s.router.Get(webAdminOIDCLoginPath, s.handleWebAdminOIDCLogin)
 		}
 		s.router.Get(webOAuth2RedirectPath, s.handleOAuth2TokenRedirect)

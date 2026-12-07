@@ -1824,6 +1824,104 @@ func TestOIDCRedirectWithoutWebClient(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), util.I18nInvalidAuth)
 }
 
+func TestOIDCRedirectLoginNotEnabled(t *testing.T) {
+	oidcMgr, ok := oidcMgr.(*memoryOIDCManager)
+	require.True(t, ok)
+	testCases := []struct {
+		name     string
+		audience tokenAudience
+		setup    func(s *httpdServer)
+	}{
+		{
+			name:     "WebAdmin disabled",
+			audience: tokenAudienceWebAdmin,
+			setup: func(s *httpdServer) {
+				s.enableWebAdmin = false
+				s.binding.EnableWebAdmin = false
+			},
+		},
+		{
+			name:     "WebAdmin OIDC login disabled",
+			audience: tokenAudienceWebAdmin,
+			setup: func(s *httpdServer) {
+				s.binding.DisabledLoginMethods = 1
+			},
+		},
+		{
+			name:     "no roles",
+			audience: tokenAudienceWebAdmin,
+			setup: func(s *httpdServer) {
+				s.binding.OIDC.ImplicitRoles = false
+				s.binding.OIDC.RoleField = ""
+			},
+		},
+		{
+			name:     "WebClient disabled",
+			audience: tokenAudienceWebClient,
+			setup: func(s *httpdServer) {
+				s.enableWebClient = false
+				s.binding.EnableWebClient = false
+			},
+		},
+		{
+			name:     "WebClient OIDC login disabled",
+			audience: tokenAudienceWebClient,
+			setup: func(s *httpdServer) {
+				s.binding.DisabledLoginMethods = 2
+			},
+		},
+		{
+			name:     "unexpected audience",
+			audience: tokenAudienceAPI,
+			setup:    func(_ *httpdServer) {},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := getTestOIDCServer()
+			server.binding.EnableWebAdmin = true
+			server.binding.EnableWebClient = true
+			server.binding.OIDC.ImplicitRoles = true
+			tc.setup(server)
+			err := server.binding.OIDC.initialize()
+			assert.NoError(t, err)
+			err = server.initializeRouter()
+			require.NoError(t, err)
+			assert.False(t, server.isOIDCLoginEnabled(tc.audience))
+
+			authReq := newTestOIDCPendingAuth(tc.audience)
+			token := &oauth2.Token{
+				AccessToken: "1234",
+				Expiry:      time.Now().Add(5 * time.Minute),
+			}
+			token = token.WithExtra(map[string]any{
+				"id_token": "id_token_val",
+			})
+			server.binding.OIDC.oauth2Config = &mockOAuth2Config{
+				tokenSource: &mockTokenSource{},
+				authCodeURL: webOIDCRedirectPath,
+				token:       token,
+			}
+			idToken := &oidc.IDToken{
+				Nonce:  authReq.Nonce,
+				Expiry: time.Now().Add(5 * time.Minute),
+			}
+			setIDTokenClaims(idToken, []byte(`{"preferred_username":"admin","sid":"sid456"}`))
+			server.binding.OIDC.verifier = &mockOIDCVerifier{
+				err:   nil,
+				token: idToken,
+			}
+			rr := httptest.NewRecorder()
+			r, err := newOIDCRedirectRequest(authReq)
+			assert.NoError(t, err)
+			server.router.ServeHTTP(rr, r)
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+			assert.False(t, isOIDCStateCookieRemoved(rr))
+			assert.Len(t, oidcMgr.tokens, 0)
+		})
+	}
+}
+
 func TestOIDCPendingAuthCookie(t *testing.T) {
 	server := getTestOIDCServer()
 	err := server.binding.OIDC.initialize()

@@ -883,6 +883,27 @@ func (s *httpdServer) debugTokenClaims(claims map[string]any, rawIDToken string)
 	}
 }
 
+func (s *httpdServer) isOIDCLoginEnabled(audience tokenAudience) bool {
+	switch audience {
+	case tokenAudienceWebAdmin:
+		return s.enableWebAdmin && s.binding.OIDC.hasRoles() && !s.binding.isWebAdminOIDCLoginDisabled()
+	case tokenAudienceWebClient:
+		return s.enableWebClient && s.binding.OIDC.isEnabled() && !s.binding.isWebClientOIDCLoginDisabled()
+	default:
+		return false
+	}
+}
+
+func (s *httpdServer) renderOIDCRedirectError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.enableWebClient {
+		s.renderClientMessagePage(w, r, util.I18nInvalidAuthReqTitle, http.StatusBadRequest,
+			util.NewI18nError(err, util.I18nInvalidAuth), "")
+		return
+	}
+	s.renderMessagePage(w, r, util.I18nInvalidAuthReqTitle, http.StatusBadRequest,
+		util.NewI18nError(err, util.I18nInvalidAuth), "")
+}
+
 func (s *httpdServer) handleOIDCRedirect(w http.ResponseWriter, r *http.Request) {
 	// a refused callback leaves the state cookie in place, so the browser that
 	// started the request can still complete it
@@ -890,13 +911,13 @@ func (s *httpdServer) handleOIDCRedirect(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		logger.Debug(logSender, "", "oidc authentication state did not match for the request to host %q: %v",
 			r.Host, err)
-		if s.enableWebClient {
-			s.renderClientMessagePage(w, r, util.I18nInvalidAuthReqTitle, http.StatusBadRequest,
-				util.NewI18nError(err, util.I18nInvalidAuth), "")
-		} else {
-			s.renderMessagePage(w, r, util.I18nInvalidAuthReqTitle, http.StatusBadRequest,
-				util.NewI18nError(err, util.I18nInvalidAuth), "")
-		}
+		s.renderOIDCRedirectError(w, r, err)
+		return
+	}
+	if !s.isOIDCLoginEnabled(authReq.Audience) {
+		err = fmt.Errorf("oidc: login for audience %q is not enabled on this binding", authReq.Audience)
+		logger.Debug(logSender, "", "oidc authentication request to host %q refused: %v", r.Host, err)
+		s.renderOIDCRedirectError(w, r, err)
 		return
 	}
 	removeOIDCStateCookie(w, r)
