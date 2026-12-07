@@ -18563,7 +18563,14 @@ func TestUserEditableFieldsLimits(t *testing.T) {
 		require.NoError(t, err)
 		publicKeys = append(publicKeys, string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
 	}
-	longDescription := strings.Repeat("a", 513)
+	overLimitDescription := strings.Repeat("a", 513)
+	// the description column is limited to 512 characters in these databases
+	longDescription := overLimitDescription
+	switch dataprovider.GetProviderStatus().Driver {
+	case dataprovider.MySQLDataProviderName, dataprovider.PGSQLDataProviderName,
+		dataprovider.CockroachDataProviderName:
+		longDescription = strings.Repeat("a", 512)
+	}
 	// administrators have no limits
 	u := getTestUser()
 	u.Description = longDescription
@@ -18592,12 +18599,12 @@ func TestUserEditableFieldsLimits(t *testing.T) {
 	updateProfile(map[string]any{"public_keys": publicKeys[:2], "description": strings.Repeat("à", 512)}, http.StatusOK)
 	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems+1]}, http.StatusBadRequest)
 	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems]}, http.StatusOK)
-	updateProfile(map[string]any{"description": longDescription}, http.StatusBadRequest)
+	updateProfile(map[string]any{"description": overLimitDescription}, http.StatusBadRequest)
 	updateProfile(map[string]any{"email": strings.Repeat("a", 250) + "@example.com"}, http.StatusBadRequest)
 
 	share := dataprovider.Share{
 		Name:        "share",
-		Description: longDescription,
+		Description: overLimitDescription,
 		Scope:       dataprovider.ShareScopeRead,
 		Paths:       []string{"/"},
 	}
