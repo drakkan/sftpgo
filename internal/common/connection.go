@@ -282,11 +282,14 @@ func (c *BaseConnection) SignalTransfersAbort() error {
 	return nil
 }
 
-func (c *BaseConnection) getRealFsPath(fsPath string) string {
+func (c *BaseConnection) getRealFsPath(fsPath, virtualPath string) string {
 	c.RLock()
 	defer c.RUnlock()
 
 	for _, t := range c.activeTransfers {
+		if t.GetVirtualPath() != virtualPath {
+			continue
+		}
 		if p := t.GetRealFsPath(fsPath); p != "" {
 			return p
 		}
@@ -294,11 +297,14 @@ func (c *BaseConnection) getRealFsPath(fsPath string) string {
 	return fsPath
 }
 
-func (c *BaseConnection) setTimes(fsPath string, atime time.Time, mtime time.Time) bool {
+func (c *BaseConnection) setTimes(fsPath, virtualPath string, atime time.Time, mtime time.Time) bool {
 	c.RLock()
 	defer c.RUnlock()
 
 	for _, t := range c.activeTransfers {
+		if t.GetVirtualPath() != virtualPath {
+			continue
+		}
 		if t.SetTimes(fsPath, atime, mtime) {
 			return true
 		}
@@ -308,23 +314,26 @@ func (c *BaseConnection) setTimes(fsPath string, atime time.Time, mtime time.Tim
 
 // getInfoForOngoingUpload returns upload statistics for an upload currently in
 // progress on this connection.
-func (c *BaseConnection) getInfoForOngoingUpload(fsPath string) (os.FileInfo, error) {
+func (c *BaseConnection) getInfoForOngoingUpload(fsPath, virtualPath string) (os.FileInfo, error) {
 	c.RLock()
 	defer c.RUnlock()
 
 	for _, t := range c.activeTransfers {
-		if t.GetType() == TransferUpload && t.GetFsPath() == fsPath {
+		if t.GetType() == TransferUpload && t.GetVirtualPath() == virtualPath && t.GetFsPath() == fsPath {
 			return vfs.NewFileInfo(t.GetVirtualPath(), false, t.GetSize(), t.GetStartTime(), false), nil
 		}
 	}
 	return nil, os.ErrNotExist
 }
 
-func (c *BaseConnection) truncateOpenHandle(fsPath string, size int64) (int64, error) {
+func (c *BaseConnection) truncateOpenHandle(fsPath, virtualPath string, size int64) (int64, error) {
 	c.RLock()
 	defer c.RUnlock()
 
 	for _, t := range c.activeTransfers {
+		if t.GetVirtualPath() != virtualPath {
+			continue
+		}
 		initialSize, err := t.Truncate(fsPath, size)
 		if err != errTransferMismatch {
 			return initialSize, err
@@ -1265,9 +1274,9 @@ func (c *BaseConnection) doStatInternal(virtualPath string, mode int, checkFileP
 	}
 
 	if mode == 1 {
-		info, err = fs.Lstat(c.getRealFsPath(fsPath))
+		info, err = fs.Lstat(c.getRealFsPath(fsPath, virtualPath))
 	} else {
-		info, err = fs.Stat(c.getRealFsPath(fsPath))
+		info, err = fs.Stat(c.getRealFsPath(fsPath, virtualPath))
 	}
 	if err != nil {
 		isNotExist := fs.IsNotExist(err)
@@ -1278,7 +1287,7 @@ func (c *BaseConnection) doStatInternal(virtualPath string, mode int, checkFileP
 			// storage, and this search only inspects transfers active on the
 			// current connection (typically just one), the check is inexpensive
 			// and safe to perform unconditionally.
-			if info, err := c.getInfoForOngoingUpload(fsPath); err == nil {
+			if info, err := c.getInfoForOngoingUpload(fsPath, virtualPath); err == nil {
 				return info, nil
 			}
 		}
@@ -1325,7 +1334,7 @@ func (c *BaseConnection) handleChmod(fs vfs.Fs, fsPath, virtualPath, pathForPerm
 		return nil
 	}
 	startTime := time.Now()
-	if err := fs.Chmod(c.getRealFsPath(fsPath), attributes.Mode); err != nil {
+	if err := fs.Chmod(c.getRealFsPath(fsPath, virtualPath), attributes.Mode); err != nil {
 		c.Log(logger.LevelError, "failed to chmod path %q, mode: %v, err: %+v", fsPath, attributes.Mode.String(), err)
 		return c.GetFsError(fs, err)
 	}
@@ -1343,7 +1352,7 @@ func (c *BaseConnection) handleChown(fs vfs.Fs, fsPath, virtualPath, pathForPerm
 		return nil
 	}
 	startTime := time.Now()
-	if err := fs.Chown(c.getRealFsPath(fsPath), attributes.UID, attributes.GID); err != nil {
+	if err := fs.Chown(c.getRealFsPath(fsPath, virtualPath), attributes.UID, attributes.GID); err != nil {
 		c.Log(logger.LevelError, "failed to chown path %q, uid: %v, gid: %v, err: %+v", fsPath, attributes.UID,
 			attributes.GID, err)
 		return c.GetFsError(fs, err)
@@ -1362,9 +1371,9 @@ func (c *BaseConnection) handleChtimes(fs vfs.Fs, fsPath, virtualPath, pathForPe
 		return nil
 	}
 	startTime := time.Now()
-	isUploading := c.setTimes(fsPath, attributes.Atime, attributes.Mtime)
-	if err := fs.Chtimes(c.getRealFsPath(fsPath), attributes.Atime, attributes.Mtime, isUploading); err != nil {
-		c.setTimes(fsPath, time.Time{}, time.Time{})
+	isUploading := c.setTimes(fsPath, virtualPath, attributes.Atime, attributes.Mtime)
+	if err := fs.Chtimes(c.getRealFsPath(fsPath, virtualPath), attributes.Atime, attributes.Mtime, isUploading); err != nil {
+		c.setTimes(fsPath, virtualPath, time.Time{}, time.Time{})
 		if errors.Is(err, vfs.ErrVfsUnsupported) && Config.SetstatMode == 2 {
 			return nil
 		}
@@ -1435,7 +1444,7 @@ func (c *BaseConnection) truncateFile(fs vfs.Fs, fsPath, virtualPath string, siz
 	// if we found no transfer we truncate by path.
 	var initialSize int64
 	var err error
-	initialSize, err = c.truncateOpenHandle(fsPath, size)
+	initialSize, err = c.truncateOpenHandle(fsPath, virtualPath, size)
 	if err == errNoTransfer {
 		c.Log(logger.LevelDebug, "file path %q not found in active transfers, execute trucate by path", fsPath)
 		var info os.FileInfo

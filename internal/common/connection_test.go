@@ -1695,13 +1695,13 @@ func TestStatForOngoingTransfers(t *testing.T) {
 	conn := NewBaseConnection(xid.New().String(), ProtocolSFTP, "", "", user)
 	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
 	tr := NewBaseTransfer(nil, conn, nil, filepath.Join(os.TempDir(), fileName), filepath.Join(os.TempDir(), fileName),
-		fileName, TransferUpload, 0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
+		"/"+fileName, TransferUpload, 0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
 	_, err := conn.DoStat("/"+fileName, 0, false)
 	assert.NoError(t, err)
 	err = tr.Close()
 	assert.NoError(t, err)
 	tr = NewBaseTransfer(nil, conn, nil, filepath.Join(os.TempDir(), fileName), filepath.Join(os.TempDir(), fileName),
-		fileName, TransferDownload, 0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
+		"/"+fileName, TransferDownload, 0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
 	_, err = conn.DoStat("/"+fileName, 0, false)
 	assert.Error(t, err)
 	err = tr.Close()

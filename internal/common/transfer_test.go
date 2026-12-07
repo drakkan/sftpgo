@@ -126,7 +126,7 @@ func TestRealPath(t *testing.T) {
 		TransferUpload, 0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
 	rPath := transfer.GetRealFsPath(testFile)
 	assert.Equal(t, testFile, rPath)
-	rPath = conn.getRealFsPath(testFile)
+	rPath = conn.getRealFsPath(testFile, "/transfer_test_file")
 	assert.Equal(t, testFile, rPath)
 	err = transfer.Close()
 	assert.NoError(t, err)
@@ -139,6 +139,67 @@ func TestRealPath(t *testing.T) {
 	assert.Empty(t, rPath)
 	err = os.Remove(testFile)
 	assert.NoError(t, err)
+	assert.Len(t, conn.GetTransfers(), 0)
+}
+
+func TestActiveTransferMount(t *testing.T) {
+	fsPath := filepath.Join(os.TempDir(), "mount_file")
+	tempPath := filepath.Join(os.TempDir(), "mount_file_temp")
+	fs := vfs.NewOsFs("123", os.TempDir(), "", nil)
+	u := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "user",
+			HomeDir:  os.TempDir(),
+		},
+		VirtualFolders: []vfs.VirtualFolder{
+			{
+				BaseVirtualFolder: vfs.BaseVirtualFolder{
+					Name:       "vault",
+					MappedPath: os.TempDir(),
+				},
+				VirtualPath: "/vault",
+			},
+			{
+				BaseVirtualFolder: vfs.BaseVirtualFolder{
+					Name:       "scratch",
+					MappedPath: os.TempDir(),
+				},
+				VirtualPath: "/scratch",
+			},
+		},
+	}
+	u.Permissions = make(map[string][]string)
+	u.Permissions["/"] = []string{dataprovider.PermAny}
+	file, err := os.Create(tempPath)
+	require.NoError(t, err)
+	conn := NewBaseConnection(fs.ConnectionID(), ProtocolSFTP, "", "", u)
+	transfer := NewBaseTransfer(file, conn, nil, fsPath, tempPath, "/vault/mount_file",
+		TransferUpload, 0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
+	for _, virtualPath := range []string{"/scratch/mount_file", "/mount_file"} {
+		assert.Equal(t, fsPath, conn.getRealFsPath(fsPath, virtualPath))
+		assert.False(t, conn.setTimes(fsPath, virtualPath, time.Now(), time.Now()))
+		_, err = conn.getInfoForOngoingUpload(fsPath, virtualPath)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		_, err = conn.truncateOpenHandle(fsPath, virtualPath, 0)
+		assert.ErrorIs(t, err, errNoTransfer)
+	}
+	virtualPath := "/vault/mount_file"
+	assert.Equal(t, tempPath, conn.getRealFsPath(fsPath, virtualPath))
+	assert.True(t, conn.setTimes(fsPath, virtualPath, time.Time{}, time.Time{}))
+	info, err := conn.getInfoForOngoingUpload(fsPath, virtualPath)
+	if assert.NoError(t, err) {
+		assert.Equal(t, "mount_file", info.Name())
+	}
+	_, err = conn.truncateOpenHandle(fsPath, virtualPath, 0)
+	assert.NoError(t, err)
+
+	transfer.ErrTransfer = errors.New("upload error")
+	err = transfer.Close()
+	assert.Error(t, err)
+	err = file.Close()
+	assert.NoError(t, err)
+	_ = os.Remove(tempPath)
+	_ = os.Remove(fsPath)
 	assert.Len(t, conn.GetTransfers(), 0)
 }
 
