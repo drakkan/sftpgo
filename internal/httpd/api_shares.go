@@ -435,6 +435,10 @@ func (s *httpdServer) uploadFilesToShare(w http.ResponseWriter, r *http.Request)
 	}
 	defer r.MultipartForm.RemoveAll()
 
+	if err := recheckPublicShare(r, &share, validScopes); err != nil {
+		sendAPIResponse(w, r, err, "", getRespStatus(err))
+		return
+	}
 	files := r.MultipartForm.File["filenames"]
 	if len(files) == 0 {
 		sendAPIResponse(w, r, nil, "No files uploaded!", http.StatusBadRequest)
@@ -576,6 +580,34 @@ func (s *httpdServer) checkPublicShare(w http.ResponseWriter, r *http.Request, v
 	connection := newConnection(baseConn, w, r)
 
 	return share, connection, nil
+}
+
+func recheckPublicShare(r *http.Request, share *dataprovider.Share, validScopes []dataprovider.ShareScope) error {
+	current, err := dataprovider.ShareExists(share.ShareID, "")
+	if err != nil {
+		return err
+	}
+	if current.GetSignature() != share.GetSignature() {
+		return util.NewI18nError(
+			fmt.Errorf("the share was updated while it was in use: %w", os.ErrPermission),
+			util.I18nError403Message,
+		)
+	}
+	ok, err := current.IsUsable(util.GetIPFromRemoteAddress(r.RemoteAddr))
+	if !ok || err != nil {
+		return err
+	}
+	user, err := getUserForShare(current)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(validScopes, dataprovider.ShareScopeRead) &&
+		slices.Contains(user.Filters.WebClient, sdk.WebClientWriteDisabled) {
+		return util.NewI18nError(fmt.Errorf("the share owner is not allowed to write: %w", os.ErrPermission),
+			util.I18nError403Message)
+	}
+	*share = current
+	return nil
 }
 
 func getUserForShare(share dataprovider.Share) (dataprovider.User, error) {

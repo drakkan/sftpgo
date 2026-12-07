@@ -2067,12 +2067,20 @@ func (s *httpdServer) handleClientCheckExist(w http.ResponseWriter, r *http.Requ
 	defer common.Connections.Remove(connection.GetID())
 
 	name := connection.User.GetCleanedPath(r.URL.Query().Get("path"))
+	files, err := getFilesToCheck(w, r)
+	if err != nil {
+		return
+	}
 
-	doCheckExist(w, r, connection, name)
+	doCheckExist(w, r, connection, name, files)
 }
 
 func (s *httpdServer) handleClientShareCheckExist(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	files, err := getFilesToCheck(w, r)
+	if err != nil {
+		return
+	}
 	validScopes := []dataprovider.ShareScope{dataprovider.ShareScopeReadWrite}
 	share, connection, err := s.checkPublicShare(w, r, validScopes)
 	if err != nil {
@@ -2096,7 +2104,7 @@ func (s *httpdServer) handleClientShareCheckExist(w http.ResponseWriter, r *http
 	}
 	defer common.Connections.Remove(connection.GetID())
 
-	doCheckExist(w, r, connection, name)
+	doCheckExist(w, r, connection, name, files)
 }
 
 type filesToCheck struct {
@@ -2110,21 +2118,25 @@ func getExistKey(name string, foldNames bool) string {
 	return util.FoldASCII(name)
 }
 
-func doCheckExist(w http.ResponseWriter, r *http.Request, connection *Connection, name string) {
+func getFilesToCheck(w http.ResponseWriter, r *http.Request) ([]string, error) {
 	var filesList filesToCheck
 	err := render.DecodeJSON(r.Body, &filesList)
 	if err != nil {
 		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
-		return
+		return nil, err
 	}
 	if len(filesList.Files) == 0 {
-		sendAPIResponse(w, r, errors.New("files to be checked are mandatory"), "", http.StatusBadRequest)
-		return
+		err = errors.New("files to be checked are mandatory")
+		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+		return nil, err
 	}
+	return filesList.Files, nil
+}
 
+func doCheckExist(w http.ResponseWriter, r *http.Request, connection *Connection, name string, files []string) {
 	foldNames := connection.User.FoldsNamesAt(name)
-	filesToFind := make(map[string]bool, len(filesList.Files))
-	for _, f := range filesList.Files {
+	filesToFind := make(map[string]bool, len(files))
+	for _, f := range files {
 		filesToFind[getExistKey(f, foldNames)] = true
 	}
 

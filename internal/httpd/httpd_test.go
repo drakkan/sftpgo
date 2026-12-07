@@ -16795,6 +16795,130 @@ func TestShareUploadFilesPartialFailureRefund(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestShareRecheckAfterReadingBody(t *testing.T) {
+	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
+	assert.NoError(t, err)
+	token, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+
+	body := new(bytes.Buffer)
+	writer := multipart.NewWriter(body)
+	part, err := writer.CreateFormFile("filenames", "late.txt")
+	assert.NoError(t, err)
+	_, err = part.Write([]byte("late content"))
+	assert.NoError(t, err)
+	err = writer.Close()
+	assert.NoError(t, err)
+	filesToCheck, err := json.Marshal(map[string]any{"files": []string{"late.txt"}})
+	assert.NoError(t, err)
+
+	addShare := func(expiresAt int64) string {
+		share := dataprovider.Share{
+			Name:      "test share",
+			Scope:     dataprovider.ShareScopeReadWrite,
+			Paths:     []string{"/"},
+			ExpiresAt: expiresAt,
+		}
+		asJSON, err := json.Marshal(share)
+		assert.NoError(t, err)
+		req, err := http.NewRequest(http.MethodPost, userSharesPath, bytes.NewBuffer(asJSON))
+		assert.NoError(t, err)
+		setBearerForReq(req, token)
+		rr := executeRequest(req)
+		checkResponseCode(t, http.StatusCreated, rr)
+		return rr.Header().Get("X-Object-ID")
+	}
+	updateShareScope := func(shareID string, scope dataprovider.ShareScope) func() {
+		return func() {
+			share := dataprovider.Share{
+				Name:  "test share",
+				Scope: scope,
+				Paths: []string{"/"},
+			}
+			asJSON, err := json.Marshal(share)
+			assert.NoError(t, err)
+			req, err := http.NewRequest(http.MethodPut, path.Join(userSharesPath, shareID), bytes.NewBuffer(asJSON))
+			assert.NoError(t, err)
+			setBearerForReq(req, token)
+			rr := executeRequest(req)
+			checkResponseCode(t, http.StatusOK, rr)
+		}
+	}
+
+	sendBodyAfter := func(target, contentType string, content []byte, change func()) *httptest.ResponseRecorder {
+		pr, pw := io.Pipe()
+		req, err := http.NewRequest(http.MethodPost, target, pr)
+		assert.NoError(t, err)
+		req.Header.Set("Content-Type", contentType)
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			done <- executeRequest(req)
+		}()
+		if !strings.HasSuffix(target, "/exist?path=%2F") {
+			assert.Eventually(t, func() bool {
+				return len(common.Connections.GetStats("")) == 1
+			}, 2*time.Second, 10*time.Millisecond)
+		}
+		change()
+		// the handler may reply without reading the body
+		go func() {
+			_, _ = pw.Write(content)
+			_ = pw.Close()
+		}()
+		rr := <-done
+		_ = pr.Close()
+		return rr
+	}
+	uploadPath := func(shareID string) string {
+		return path.Join(sharesPath, shareID)
+	}
+	existPath := func(shareID string) string {
+		return path.Join(webClientPubSharesPath, shareID, "browse", "exist") + "?path=%2F"
+	}
+
+	shareID := addShare(0)
+	rr := sendBodyAfter(uploadPath(shareID), writer.FormDataContentType(), body.Bytes(), func() {})
+	checkResponseCode(t, http.StatusCreated, rr)
+	assert.FileExists(t, filepath.Join(user.GetHomeDir(), "late.txt"))
+	rr = sendBodyAfter(existPath(shareID), "application/json", filesToCheck, func() {})
+	checkResponseCode(t, http.StatusOK, rr)
+	assert.Contains(t, rr.Body.String(), "late.txt")
+
+	rr = sendBodyAfter(existPath(shareID), "application/json", filesToCheck,
+		updateShareScope(shareID, dataprovider.ShareScopeWrite))
+	checkResponseCode(t, http.StatusForbidden, rr)
+	assert.NotContains(t, rr.Body.String(), "late.txt")
+	err = os.Remove(filepath.Join(user.GetHomeDir(), "late.txt"))
+	assert.NoError(t, err)
+
+	rr = sendBodyAfter(uploadPath(shareID), writer.FormDataContentType(), body.Bytes(),
+		updateShareScope(shareID, dataprovider.ShareScopeRead))
+	checkResponseCode(t, http.StatusForbidden, rr)
+	assert.NoFileExists(t, filepath.Join(user.GetHomeDir(), "late.txt"))
+
+	expiresAt := time.Now().Add(time.Second)
+	shareID = addShare(util.GetTimeAsMsSinceEpoch(expiresAt))
+	rr = sendBodyAfter(uploadPath(shareID), writer.FormDataContentType(), body.Bytes(), func() {
+		time.Sleep(time.Until(expiresAt) + 100*time.Millisecond)
+	})
+	checkResponseCode(t, http.StatusNotFound, rr)
+	assert.NoFileExists(t, filepath.Join(user.GetHomeDir(), "late.txt"))
+
+	shareID = addShare(0)
+	rr = sendBodyAfter(uploadPath(shareID), writer.FormDataContentType(), body.Bytes(), func() {
+		user.Status = 0
+		_, _, err := httpdtest.UpdateUser(user, http.StatusOK, "")
+		assert.NoError(t, err)
+	})
+	checkResponseCode(t, http.StatusNotFound, rr)
+	assert.NoFileExists(t, filepath.Join(user.GetHomeDir(), "late.txt"))
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestShareMaxExpiration(t *testing.T) {
 	u := getTestUser()
 	u.Filters.MaxSharesExpiration = 5
@@ -17171,7 +17295,8 @@ func TestShareMaxSessions(t *testing.T) {
 	checkResponseCode(t, http.StatusOK, rr)
 	assert.Contains(t, rr.Body.String(), util.I18nError429Message)
 
-	req, err = http.NewRequest(http.MethodPost, webClientPubSharesPath+"/"+objectID+"/browse/exist", nil)
+	req, err = http.NewRequest(http.MethodPost, webClientPubSharesPath+"/"+objectID+"/browse/exist",
+		bytes.NewBuffer([]byte(`{"files":["a.txt"]}`)))
 	assert.NoError(t, err)
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusForbidden, rr)
@@ -17257,7 +17382,8 @@ func TestShareMaxSessions(t *testing.T) {
 	objectID = rr.Header().Get("X-Object-ID")
 	assert.NotEmpty(t, objectID)
 
-	req, err = http.NewRequest(http.MethodPost, webClientPubSharesPath+"/"+objectID+"/browse/exist", nil)
+	req, err = http.NewRequest(http.MethodPost, webClientPubSharesPath+"/"+objectID+"/browse/exist",
+		bytes.NewBuffer([]byte(`{"files":["a.txt"]}`)))
 	assert.NoError(t, err)
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusTooManyRequests, rr)
@@ -18138,7 +18264,8 @@ func TestBrowseShares(t *testing.T) {
 	checkResponseCode(t, http.StatusCreated, rr)
 	objectID = rr.Header().Get("X-Object-ID")
 	assert.NotEmpty(t, objectID)
-	req, err = http.NewRequest(http.MethodPost, path.Join(webClientPubSharesPath, objectID, "/browse/exist?path=%2F"), nil)
+	req, err = http.NewRequest(http.MethodPost, path.Join(webClientPubSharesPath, objectID, "/browse/exist?path=%2F"),
+		bytes.NewBuffer([]byte(`{"files":["a.txt"]}`)))
 	assert.NoError(t, err)
 	req.SetBasicAuth(defaultUsername, defaultPassword)
 	rr = executeRequest(req)
@@ -18160,7 +18287,8 @@ func TestBrowseShares(t *testing.T) {
 	checkResponseCode(t, http.StatusCreated, rr)
 	objectID = rr.Header().Get("X-Object-ID")
 	assert.NotEmpty(t, objectID)
-	req, err = http.NewRequest(http.MethodPost, path.Join(webClientPubSharesPath, objectID, "/browse/exist?path=%2F.."), nil)
+	req, err = http.NewRequest(http.MethodPost, path.Join(webClientPubSharesPath, objectID, "/browse/exist?path=%2F.."),
+		bytes.NewBuffer([]byte(`{"files":["a.txt"]}`)))
 	assert.NoError(t, err)
 	req.SetBasicAuth(defaultUsername, defaultPassword)
 	rr = executeRequest(req)
