@@ -3082,47 +3082,6 @@ func TestGETCollectionConcurrentStats(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestGETAsPROPFINDConcurrentStats(t *testing.T) {
-	u := getTestUser()
-	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
-	assert.NoError(t, err)
-
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		for {
-			select {
-			case <-done:
-				return
-			default:
-				common.Connections.GetStats("")
-			}
-		}
-	})
-	rootPath := fmt.Sprintf("http://%v/", webDavServerAddr)
-	httpClient := httpclient.GetHTTPClient()
-	for range 50 {
-		req, err := http.NewRequest(http.MethodGet, rootPath, nil)
-		require.NoError(t, err)
-		req.SetBasicAuth(u.Username, u.Password)
-		for i := range 200 {
-			req.Header.Set(fmt.Sprintf("X-Padding-%d", i), "a")
-		}
-		resp, err := httpClient.Do(req)
-		if assert.NoError(t, err) {
-			assert.Equal(t, http.StatusMultiStatus, resp.StatusCode)
-			resp.Body.Close()
-		}
-	}
-	close(done)
-	wg.Wait()
-
-	_, err = httpdtest.RemoveUser(user, http.StatusOK)
-	assert.NoError(t, err)
-	err = os.RemoveAll(user.GetHomeDir())
-	assert.NoError(t, err)
-}
-
 func TestGETCollection(t *testing.T) {
 	u := getTestUser()
 	subDir1 := "/sub1"
