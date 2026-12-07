@@ -1081,6 +1081,11 @@ func (c *BaseConnection) Copy(virtualSourcePath, virtualTargetPath string) error
 	if err := c.checkCopy(srcInfo, dstInfo, virtualSourcePath, destPath); err != nil {
 		return err
 	}
+	if srcInfo.IsDir() && virtualSourcePath != "/" {
+		if err := c.CheckCopyMoveOverlap(virtualSourcePath, destPath); err != nil {
+			return err
+		}
+	}
 	// The top level is authorized before the missing parents are created. Each
 	// copied file is checked again in copyFile and each created directory in
 	// CreateDir, so a refusal raised deeper in the tree leaves the entries copied

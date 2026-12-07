@@ -2349,6 +2349,47 @@ func TestCopyMirroredPathLink(t *testing.T) {
 	}
 }
 
+func TestCopyDirIntoItselfThroughAnotherName(t *testing.T) {
+	homeDir := t.TempDir()
+	// the directory the copy would create at the first level is already there
+	require.NoError(t, os.MkdirAll(filepath.Join(homeDir, "data", "t", "t"), os.ModePerm))
+	require.NoError(t, os.WriteFile(filepath.Join(homeDir, "data", "t", "payload"), []byte("content"), 0666))
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:    userTestUsername,
+			HomeDir:     homeDir,
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+	}
+	conn := NewBaseConnection(xid.New().String(), ProtocolSFTP, "", "", user)
+	defer conn.CloseFS()
+
+	assertRefused := func(source, target string) {
+		t.Helper()
+		err := conn.Copy(source, target)
+		assert.ErrorIs(t, err, conn.GetOpUnsupportedError(), "%q -> %q", source, target)
+		assert.NoFileExists(t, filepath.Join(homeDir, "data", "t", "t", "payload"), "%q -> %q", source, target)
+		assert.NoDirExists(t, filepath.Join(homeDir, "data", "t", "t", "t"), "%q -> %q", source, target)
+	}
+	assertRefused("/data/", "/data/t")
+	if err := os.Symlink("data", filepath.Join(homeDir, "lnk")); err == nil {
+		// the target is below the source, the source is below the target
+		assertRefused("/data/", "/lnk/t")
+		assertRefused("/data", "/lnk/t")
+		assertRefused("/lnk/t/", "/data")
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, "DATA")); err == nil {
+		// case-insensitive storage
+		assertRefused("/data/", "/DATA/t")
+		assertRefused("/DATA/", "/data/t")
+	}
+	// a distinct target is still copied
+	err := conn.Copy("/data/", "/other")
+	assert.NoError(t, err)
+	assert.FileExists(t, filepath.Join(homeDir, "other", "t", "payload"))
+	assert.DirExists(t, filepath.Join(homeDir, "other", "t", "t"))
+}
+
 func TestCheckCopyMoveOverlap(t *testing.T) {
 	homeDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(homeDir, "dir"), os.ModePerm))
