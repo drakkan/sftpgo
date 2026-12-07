@@ -1312,6 +1312,12 @@ func (c *Configuration) validatePublicKeyCredentials(conn ssh.ConnMetadata, pubK
 	var certFingerprint string
 	if ok {
 		certFingerprint = ssh.FingerprintSHA256(cert.Key)
+		if revokedCertManager.isRevoked(certFingerprint) {
+			err := fmt.Errorf("ssh: certificate %s is revoked", certFingerprint)
+			user.Username = conn.User()
+			updateLoginMetrics(&user, ipAddr, method, err)
+			return nil, err
+		}
 		if c.OPKSSHPath != "" {
 			if err := c.verifyWithOPKSSH(conn.User(), cert); err != nil {
 				err := fmt.Errorf("ssh: verification with OPK failed: %v", err)
@@ -1334,12 +1340,6 @@ func (c *Configuration) validatePublicKeyCredentials(conn ssh.ConnMetadata, pubK
 			}
 			if len(cert.ValidPrincipals) == 0 {
 				err := fmt.Errorf("ssh: certificate %s has no valid principals, user: \"%s\"", certFingerprint, conn.User())
-				user.Username = conn.User()
-				updateLoginMetrics(&user, ipAddr, method, err)
-				return nil, err
-			}
-			if revokedCertManager.isRevoked(certFingerprint) {
-				err := fmt.Errorf("ssh: certificate %s is revoked", certFingerprint)
 				user.Username = conn.User()
 				updateLoginMetrics(&user, ipAddr, method, err)
 				return nil, err
