@@ -169,10 +169,10 @@ func (c *BaseConnection) AddTransfer(t ActiveTransfer) {
 	}
 
 	c.Lock()
-	defer c.Unlock()
-
 	c.activeTransfers = append(c.activeTransfers, t)
 	c.Log(logger.LevelDebug, "transfer added, id: %v, active transfers: %v", t.GetID(), len(c.activeTransfers))
+	c.Unlock()
+
 	if t.HasSizeLimit() {
 		folderName := ""
 		if t.GetType() == TransferUpload {
@@ -183,7 +183,7 @@ func (c *BaseConnection) AddTransfer(t ActiveTransfer) {
 				}
 			}
 		}
-		go transfersChecker.AddTransfer(dataprovider.ActiveTransfer{
+		transfersChecker.AddTransfer(dataprovider.ActiveTransfer{
 			ID:            t.GetID(),
 			Type:          t.GetType(),
 			ConnID:        c.ID,
@@ -204,12 +204,12 @@ func (c *BaseConnection) RemoveTransfer(t ActiveTransfer) {
 		Connections.transfersPerIP.remove(ipAddr)
 	}
 
+	if t.HasSizeLimit() {
+		transfersChecker.RemoveTransfer(t.GetID(), c.ID)
+	}
+
 	c.Lock()
 	defer c.Unlock()
-
-	if t.HasSizeLimit() {
-		go transfersChecker.RemoveTransfer(t.GetID(), c.ID)
-	}
 
 	for idx, transfer := range c.activeTransfers {
 		if transfer.GetID() == t.GetID() {
