@@ -3901,6 +3901,9 @@ func compareDigestPasswordAndHash(user *User, password string) bool {
 }
 
 func compareUnixPasswordAndHash(user *User, password string) (bool, error) {
+	if len(password) > maxPasswordLength {
+		return false, ErrInvalidCredentials
+	}
 	if strings.HasPrefix(user.Password, yescryptPwdPrefix) {
 		return compareYescryptPassword(user.Password, password)
 	}
