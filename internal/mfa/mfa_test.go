@@ -15,6 +15,7 @@
 package mfa
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,14 @@ func TestValidateTOTPSecret(t *testing.T) {
 	// not a valid base32 string
 	err = ValidateTOTPSecret("not base32 @@@")
 	assert.ErrorContains(t, err, "invalid secret encoding")
+}
+
+func TestUsedPasscodeKey(t *testing.T) {
+	key := usedPasscodeKey(strings.Repeat("A", 1024*1024), "123456")
+	assert.Len(t, key, 64)
+	assert.Equal(t, key, usedPasscodeKey(strings.Repeat("A", 1024*1024), "123456"))
+	assert.NotEqual(t, key, usedPasscodeKey(strings.Repeat("A", 1024*1024)+" ", "123456"))
+	assert.NotEqual(t, usedPasscodeKey("AB", "C"), usedPasscodeKey("A", "BC"))
 }
 
 func TestCleanupPasscodes(t *testing.T) {
