@@ -943,7 +943,10 @@ func (c *BaseConnection) copyFile(virtualSourcePath, virtualTargetPath string, s
 					c.User.Username, "", c.ID, c.protocol, -1, -1, "", "", "", srcInfo.Size(),
 					c.localAddr, c.remoteAddr, elapsed)
 				_ = ExecuteActionNotification(c, operationCopy, fsSourcePath, virtualSourcePath, fsTargetPath, virtualTargetPath, "", srcInfo.Size(), err, elapsed, nil)
-				return err
+				if err != nil {
+					c.Log(logger.LevelError, "failed to copy %q -> %q, err: %+v", fsSourcePath, fsTargetPath, err)
+				}
+				return c.GetFsError(fs, err)
 			}
 		}
 	}

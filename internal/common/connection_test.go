@@ -17,6 +17,8 @@ package common
 import (
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1605,6 +1608,40 @@ func TestServerSideCopyWriteChecks(t *testing.T) {
 	conn = newConn([]string{dataprovider.PermListItems, dataprovider.PermDownload,
 		dataprovider.PermOverwrite, dataprovider.PermCopy})
 	assert.ErrorIs(t, conn.copyFile("/a.txt", "/b.txt", srcInfo, nil), os.ErrPermission)
+}
+
+func TestServerSideCopyError(t *testing.T) {
+	var copyRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			copyRequests.Add(1)
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:    userTestUsername,
+			HomeDir:     filepath.Clean(os.TempDir()),
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+		FsConfig: vfs.Filesystem{
+			Provider: sdk.AzureBlobFilesystemProvider,
+			AzBlobConfig: vfs.AzBlobFsConfig{
+				SASURL: kms.NewPlainSecret(server.URL + "/account/container?sv=2021-08-06&sr=c&sp=racwdl&sig=c2VjcmV0"),
+			},
+		},
+	}
+	conn := NewBaseConnection(xid.New().String(), ProtocolHTTP, "", "", user)
+	srcInfo := vfs.NewFileInfo("a.txt", false, 100, time.Now(), false)
+	err := conn.copyFile("/a.txt", "/b.txt", srcInfo, nil)
+	assert.ErrorIs(t, err, ErrGenericFailure)
+	assert.Equal(t, ErrGenericFailure.Error(), err.Error())
+	assert.Equal(t, int32(1), copyRequests.Load())
+	assert.NoError(t, conn.CloseFS())
 }
 
 func TestRecursiveRenameHiddenEntry(t *testing.T) {

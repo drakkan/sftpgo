@@ -25,6 +25,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -1298,8 +1299,21 @@ func getAzContainerClientOptions() *container.ClientOptions {
 			Telemetry: policy.TelemetryOptions{
 				ApplicationID: version.GetVersionHash(),
 			},
+			PerRetryPolicies: []policy.Policy{azureQueryRedactionPolicy{}},
 		},
 	}
+}
+
+// azureQueryRedactionPolicy removes the query string, that may contain a SAS
+// token, from the URL of the errors for requests without a response
+type azureQueryRedactionPolicy struct{}
+
+func (azureQueryRedactionPolicy) Do(req *policy.Request) (*http.Response, error) {
+	resp, err := req.Next()
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		urlErr.URL, _, _ = strings.Cut(urlErr.URL, "?")
+	}
+	return resp, err
 }
 
 type azureBlobDirLister struct {
