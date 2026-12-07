@@ -525,7 +525,7 @@ func (m *Manager) ExecuteKeyboardInteractiveStep(req *KeyboardAuthRequest) (*Key
 
 	m.authLock.Lock()
 	for _, p := range m.auths {
-		if p.config.AuthOptions.Scope&AuthScopePassword != 0 {
+		if p.config.AuthOptions.Scope&AuthScopeKeyboardInteractive != 0 {
 			plugin = p
 			break
 		}
