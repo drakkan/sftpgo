@@ -33,11 +33,14 @@ import (
 	"github.com/drakkan/sftpgo/v2/internal/vfs"
 )
 
-const maxDirListEntries = 100000
+const (
+	maxDirListEntries        = 100000
+	maxWildcardListEntries   = 3000
+	maxWildcardPatternLength = 255
+)
 
 var (
 	errNotImplemented = errors.New("not implemented")
-	errTooManyEntries = fmt.Errorf("too many directory entries, the maximum allowed is %d", maxDirListEntries)
 )
 
 // Connection details for an FTP connection.
@@ -316,20 +319,20 @@ func (c *Connection) ReadDir(name string) ([]os.FileInfo, error) {
 			return nil, err
 		}
 		patternLister := &patternDirLister{
-			DirLister:      lister,
-			pattern:        baseName,
-			lastCommand:    c.clientContext.GetLastCommand(),
-			dirName:        name,
-			connectionPath: util.CleanPath(c.clientContext.Path()),
+			DirLister: lister,
+			pattern:   baseName,
 		}
-		return c.consumeDirLister(patternLister, name)
+		if c.clientContext.GetLastCommand() != "NLST" {
+			patternLister.relativeBase = getPathRelativeTo(util.CleanPath(c.clientContext.Path()), name)
+		}
+		return c.consumeDirLister(patternLister, name, maxWildcardListEntries)
 	}
 
 	lister, err := c.ListDir(name)
 	if err != nil {
 		return nil, err
 	}
-	return c.consumeDirLister(lister, name)
+	return c.consumeDirLister(lister, name, maxDirListEntries)
 }
 
 // GetHandle implements ClientDriverExtentionFileTransfer
@@ -549,6 +552,9 @@ func (c *Connection) handleFTPUploadToExistingFile(fs vfs.Fs, flags int, resolve
 }
 
 func (c *Connection) isListDirWithWildcards(name string) bool {
+	if len(name) > maxWildcardPatternLength {
+		return false
+	}
 	if strings.ContainsAny(name, "*?[]^") {
 		lastCommand := c.clientContext.GetLastCommand()
 		return lastCommand == "LIST" || lastCommand == "NLST"
@@ -577,12 +583,19 @@ func getPathRelativeTo(base, target string) string {
 	}
 }
 
+type patternFileInfo struct {
+	os.FileInfo
+	relativeBase string
+}
+
+func (fi *patternFileInfo) Name() string {
+	return path.Join(fi.relativeBase, fi.FileInfo.Name())
+}
+
 type patternDirLister struct {
 	vfs.DirLister
-	pattern        string
-	lastCommand    string
-	dirName        string
-	connectionPath string
+	pattern      string
+	relativeBase string
 }
 
 func (l *patternDirLister) Next(limit int) ([]os.FileInfo, error) {
@@ -592,18 +605,16 @@ func (l *patternDirLister) Next(limit int) ([]os.FileInfo, error) {
 			return files, err
 		}
 		validIdx := 0
-		var relativeBase string
-		if l.lastCommand != "NLST" {
-			relativeBase = getPathRelativeTo(l.connectionPath, l.dirName)
-		}
 		for _, fi := range files {
 			match, errMatch := path.Match(l.pattern, fi.Name())
 			if errMatch != nil {
 				return nil, errMatch
 			}
 			if match {
-				files[validIdx] = vfs.NewFileInfo(path.Join(relativeBase, fi.Name()), fi.IsDir(), fi.Size(),
-					fi.ModTime(), true)
+				files[validIdx] = &patternFileInfo{
+					FileInfo:     vfs.NewFileInfo(fi.Name(), fi.IsDir(), fi.Size(), fi.ModTime(), true),
+					relativeBase: l.relativeBase,
+				}
 				validIdx++
 			}
 		}
@@ -614,7 +625,7 @@ func (l *patternDirLister) Next(limit int) ([]os.FileInfo, error) {
 	}
 }
 
-func (c *Connection) consumeDirLister(lister vfs.DirLister, name string) ([]os.FileInfo, error) {
+func (c *Connection) consumeDirLister(lister vfs.DirLister, name string, maxEntries int) ([]os.FileInfo, error) {
 	defer lister.Close()
 
 	var results []os.FileInfo
@@ -622,9 +633,9 @@ func (c *Connection) consumeDirLister(lister vfs.DirLister, name string) ([]os.F
 	for {
 		files, err := lister.Next(vfs.ListerBatchSize)
 		finished := errors.Is(err, io.EOF)
-		if len(results)+len(files) > maxDirListEntries {
-			c.Log(logger.LevelWarn, "unable to list directory %q: more than %d entries", name, maxDirListEntries)
-			return nil, errTooManyEntries
+		if len(results)+len(files) > maxEntries {
+			c.Log(logger.LevelWarn, "unable to list directory %q: more than %d entries", name, maxEntries)
+			return nil, fmt.Errorf("too many directory entries, the maximum allowed is %d", maxEntries)
 		}
 		results = append(results, files...)
 		if err != nil && !finished {

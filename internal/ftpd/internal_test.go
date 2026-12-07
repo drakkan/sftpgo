@@ -23,8 +23,10 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -276,6 +278,7 @@ var (
 
 type mockFTPClientContext struct {
 	lastDataChannel ftpserver.DataChannel
+	lastCommand     string
 	remoteIP        string
 	localIP         string
 	extra           any
@@ -336,7 +339,7 @@ func (cc *mockFTPClientContext) SetTLSRequirement(_ ftpserver.TLSRequirement) er
 }
 
 func (cc *mockFTPClientContext) GetLastCommand() string {
-	return ""
+	return cc.lastCommand
 }
 
 func (cc *mockFTPClientContext) GetLastDataChannel() ftpserver.DataChannel {
@@ -1396,4 +1399,68 @@ func TestCheckRestartOffset(t *testing.T) {
 	assert.ErrorIs(t, connection.checkRestartOffset("/file", 11, 10), common.ErrOpUnsupported)
 	assert.ErrorIs(t, connection.checkRestartOffset("/file", 1, 0), common.ErrOpUnsupported)
 	assert.ErrorIs(t, connection.checkRestartOffset("/file", -1, 10), common.ErrOpUnsupported)
+}
+
+type mockDirLister struct {
+	remaining int
+}
+
+func (l *mockDirLister) Next(limit int) ([]os.FileInfo, error) {
+	n := min(limit, l.remaining)
+	l.remaining -= n
+	files := make([]os.FileInfo, 0, n)
+	for i := range n {
+		files = append(files, vfs.NewFileInfo(fmt.Sprintf("file%d", i), false, 0, time.Now(), false))
+	}
+	if l.remaining == 0 {
+		return files, io.EOF
+	}
+	return files, nil
+}
+
+func (l *mockDirLister) Close() error {
+	return nil
+}
+
+func TestWildcardListLimits(t *testing.T) {
+	mockCC := &mockFTPClientContext{lastCommand: "LIST"}
+	connID := fmt.Sprintf("2_%v", mockCC.ID())
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", dataprovider.User{}),
+		clientContext:  mockCC,
+	}
+	pattern := strings.Repeat("a", maxWildcardPatternLength-1) + "*"
+	assert.True(t, connection.isListDirWithWildcards(pattern))
+	assert.False(t, connection.isListDirWithWildcards("a"+pattern))
+
+	files, err := connection.consumeDirLister(&mockDirLister{remaining: maxWildcardListEntries}, "/",
+		maxWildcardListEntries)
+	assert.NoError(t, err)
+	assert.Len(t, files, maxWildcardListEntries)
+	_, err = connection.consumeDirLister(&mockDirLister{remaining: maxWildcardListEntries + 1}, "/",
+		maxWildcardListEntries)
+	assert.ErrorContains(t, err, "too many directory entries")
+	files, err = connection.consumeDirLister(&mockDirLister{remaining: maxWildcardListEntries + 1}, "/",
+		maxDirListEntries)
+	assert.NoError(t, err)
+	assert.Len(t, files, maxWildcardListEntries+1)
+}
+
+func TestPatternDirLister(t *testing.T) {
+	for _, relativeBase := range []string{"", "../../t"} {
+		lister := &patternDirLister{
+			DirLister:    &mockDirLister{remaining: 15},
+			pattern:      "file1*",
+			relativeBase: relativeBase,
+		}
+		files, err := lister.Next(vfs.ListerBatchSize)
+		assert.ErrorIs(t, err, io.EOF)
+		if assert.Len(t, files, 6) {
+			assert.Equal(t, path.Join(relativeBase, "file1"), files[0].Name())
+			for _, fi := range files[1:] {
+				assert.Equal(t, path.Join(relativeBase, path.Base(fi.Name())), fi.Name())
+				assert.True(t, strings.HasPrefix(path.Base(fi.Name()), "file1"))
+			}
+		}
+	}
 }
