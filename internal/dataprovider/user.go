@@ -153,6 +153,9 @@ type User struct {
 	fsCache *fsCache `json:"-"`
 	// true if group settings are already applied for this user
 	groupSettingsApplied bool `json:"-"`
+	// plainPassword is true if the password is the one provided at login and
+	// so it is plain text, even if it looks like a hash
+	plainPassword bool `json:"-"`
 	// in multi node setups we mark the user as deleted to be able to update the webdav cache
 	DeletedAt int64 `json:"-"`
 }

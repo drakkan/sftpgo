@@ -3527,7 +3527,7 @@ func ValidatePasswordLength(password string) error {
 // createUserPasswordHash hashes the user password, a password that is already
 // hashed is stored as is
 func createUserPasswordHash(user *User) error {
-	if user.Password != "" && !user.IsPasswordHashed() {
+	if user.Password != "" && (user.plainPassword || !user.IsPasswordHashed()) {
 		return hashUserPassword(user)
 	}
 	return nil
@@ -3562,6 +3562,7 @@ func hashUserPassword(user *User) error {
 		return err
 	}
 	user.Password = hashedPwd
+	user.plainPassword = false
 	user.LastPasswordChange = util.GetTimeAsMsSinceEpoch(time.Now())
 	return nil
 }
@@ -4693,6 +4694,7 @@ func getExternalAuthResponse(username, password, pkey, keyboardInteractive, ip, 
 func updateUserFromExtAuthResponse(user *User, password, pkey string) {
 	if password != "" {
 		user.Password = password
+		user.plainPassword = true
 	}
 	if pkey != "" && !util.IsStringPrefixInSlice(pkey, user.PublicKeys) {
 		user.PublicKeys = append(user.PublicKeys, pkey)
