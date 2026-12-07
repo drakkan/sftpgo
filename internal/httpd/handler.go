@@ -15,6 +15,7 @@
 package httpd
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -276,12 +277,48 @@ func newThrottledReader(r io.ReadCloser, limit int64, conn *Connection) *throttl
 	return t
 }
 
-func parseUploadMultipartForm(connection *Connection, r *http.Request) error {
+func parseUploadMultipartForm(w http.ResponseWriter, r *http.Request, connection *Connection,
+	parentDir string, transferQuota dataprovider.TransferQuota,
+) error {
+	if !connection.User.HasAnyPerm([]string{dataprovider.PermUpload, dataprovider.PermOverwrite}, parentDir) {
+		return connection.GetPermissionDeniedError()
+	}
+	if limit := getUploadBodyLimit(transferQuota); limit > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
 	t := newThrottledReader(r.Body, connection.User.UploadBandwidth, connection)
 	defer connection.RemoveTransfer(t)
 
 	r.Body = t
-	return r.ParseMultipartForm(maxMultipartMem)
+	err := r.ParseMultipartForm(maxMultipartMem)
+	if err != nil && r.MultipartForm != nil {
+		_ = r.MultipartForm.RemoveAll()
+	}
+	return err
+}
+
+func getUploadParseErrorStatus(err error) int {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		return http.StatusRequestEntityTooLarge
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return http.StatusForbidden
+	}
+	return http.StatusBadRequest
+}
+
+// getUploadBodyLimit returns the maximum size allowed for a multipart upload
+// body based on the remaining data transfer quota, 0 means no limit
+func getUploadBodyLimit(transferQuota dataprovider.TransferQuota) int64 {
+	if transferQuota.TotalSize <= 0 && transferQuota.ULSize <= 0 {
+		return 0
+	}
+	allowed := transferQuota.AllowedTotalSize
+	if transferQuota.TotalSize <= 0 || (transferQuota.ULSize > 0 && transferQuota.AllowedULSize < allowed) {
+		allowed = transferQuota.AllowedULSize
+	}
+	return max(allowed, 0) + maxMultipartOverhead
 }
 
 type throttledReader struct {

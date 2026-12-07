@@ -185,6 +185,7 @@ const (
 	maxLoginBodySize     = 262144       // 256 KB
 	httpdMaxEditFileSize = 2 * 1048576  // 2 MB
 	maxMultipartMem      = 10 * 1048576 // 10 MB
+	maxMultipartOverhead = 1048576      // 1 MB
 	osWindows            = "windows"
 	otpHeaderCode        = "X-SFTPGO-OTP"
 	mTimeHeader          = "X-SFTPGO-MTIME"

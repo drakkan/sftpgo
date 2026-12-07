@@ -421,8 +421,8 @@ func (s *httpdServer) uploadFilesToShare(w http.ResponseWriter, r *http.Request)
 	}
 	defer common.Connections.Remove(connection.GetID())
 
-	if err = parseUploadMultipartForm(connection, r); err != nil {
-		sendAPIResponse(w, r, err, "Unable to parse multipart form", http.StatusBadRequest)
+	if err = parseUploadMultipartForm(w, r, connection, share.Paths[0], transferQuota); err != nil {
+		sendAPIResponse(w, r, err, "Unable to parse multipart form", getUploadParseErrorStatus(err))
 		return
 	}
 	defer r.MultipartForm.RemoveAll()

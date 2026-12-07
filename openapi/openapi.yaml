@@ -106,8 +106,9 @@ paths:
         - BasicAuth: []
       tags:
         - public shares
+      deprecated: true
       summary: Upload one or more files to the shared path
-      description: The share must be defined with the write scope and the associated user must have the upload permission
+      description: 'The share must be defined with the write scope and the associated user must have the upload permission. The uploaded files are written to temporary files on the server before being stored. Deprecated, use "/shares/{id}/{fileName}"'
       operationId: upload_to_share
       requestBody:
         content:
@@ -4525,8 +4526,9 @@ paths:
     post:
       tags:
         - user APIs
+      deprecated: true
       summary: Upload files
-      description: Upload one or more files for the logged in user
+      description: 'Upload one or more files for the logged in user. The uploaded files are written to temporary files on the server before being stored. Deprecated, use "files/upload"'
       operationId: create_user_files
       parameters:
         - in: query

@@ -16446,7 +16446,7 @@ func TestShareUsage(t *testing.T) {
 		share, err = dataprovider.ShareExists(objectID, user.Username)
 		assert.NoError(t, err)
 		// the failed multipart upload and the failed download use a token too
-		assert.Equal(t, 8, share.UsedTokens)
+		assert.Equal(t, 7, share.UsedTokens)
 
 		_, err = httpdtest.RemoveUser(user, http.StatusOK)
 		assert.NoError(t, err)
@@ -22197,6 +22197,68 @@ func TestWebUploadMultipartFormReadError(t *testing.T) {
 	rr := executeRequest(req)
 	checkResponseCode(t, http.StatusNotFound, rr)
 	assert.Contains(t, rr.Body.String(), "Unable to read uploaded file")
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestUploadMultipartChecks(t *testing.T) {
+	u := getTestUser()
+	u.UploadDataTransfer = 1
+	u.Permissions["/sub"] = []string{dataprovider.PermListItems}
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	webAPIToken, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+
+	getMultipartBody := func(size int) (*bytes.Buffer, string) {
+		body := new(bytes.Buffer)
+		writer := multipart.NewWriter(body)
+		part, err := writer.CreateFormFile("filenames", "file.dat")
+		assert.NoError(t, err)
+		_, err = part.Write(bytes.Repeat([]byte("a"), size))
+		assert.NoError(t, err)
+		err = writer.Close()
+		assert.NoError(t, err)
+		return body, writer.FormDataContentType()
+	}
+	countTempFiles := func() int {
+		files, err := filepath.Glob(filepath.Join(os.TempDir(), "multipart-*"))
+		assert.NoError(t, err)
+		return len(files)
+	}
+	// no upload permission
+	body, contentType := getMultipartBody(100)
+	req, err := http.NewRequest(http.MethodPost, userFilesPath+"?path=sub", body)
+	assert.NoError(t, err)
+	req.Header.Add("Content-Type", contentType)
+	setBearerForReq(req, webAPIToken)
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusForbidden, rr)
+	// data transfer limit
+	body, contentType = getMultipartBody(3 * 1048576)
+	req, err = http.NewRequest(http.MethodPost, userFilesPath+"?path=%2F", body)
+	assert.NoError(t, err)
+	req.Header.Add("Content-Type", contentType)
+	setBearerForReq(req, webAPIToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusRequestEntityTooLarge, rr)
+	assert.NoFileExists(t, filepath.Join(user.GetHomeDir(), "file.dat"))
+	// the temporary files are removed if the query string is invalid
+	user.UploadDataTransfer = 0
+	_, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	numTempFiles := countTempFiles()
+	body, contentType = getMultipartBody(11 * 1048576)
+	req, err = http.NewRequest(http.MethodPost, userFilesPath+"?path=%2F&a=%zz", body)
+	assert.NoError(t, err)
+	req.Header.Add("Content-Type", contentType)
+	setBearerForReq(req, webAPIToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Equal(t, numTempFiles, countTempFiles())
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

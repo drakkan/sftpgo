@@ -346,13 +346,13 @@ func uploadUserFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err = parseUploadMultipartForm(connection, r); err != nil {
-		sendAPIResponse(w, r, err, "Unable to parse multipart form", http.StatusBadRequest)
+	parentDir := connection.User.GetCleanedPath(r.URL.Query().Get("path"))
+	if err = parseUploadMultipartForm(w, r, connection, parentDir, transferQuota); err != nil {
+		sendAPIResponse(w, r, err, "Unable to parse multipart form", getUploadParseErrorStatus(err))
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
 
-	parentDir := connection.User.GetCleanedPath(r.URL.Query().Get("path"))
 	files := r.MultipartForm.File["filenames"]
 	if len(files) == 0 {
 		sendAPIResponse(w, r, nil, "No files uploaded!", http.StatusBadRequest)
