@@ -211,6 +211,88 @@ func TestTruncate(t *testing.T) {
 	assert.Len(t, conn.GetTransfers(), 0)
 }
 
+// transferringFile simulates reads and writes completing while the file is truncated
+type transferringFile struct {
+	vfs.File
+	onTruncate func()
+}
+
+func (f *transferringFile) Truncate(size int64) error {
+	f.onTruncate()
+	return f.File.Truncate(size)
+}
+
+func TestTruncateDuringTransfer(t *testing.T) {
+	testFile := filepath.Join(os.TempDir(), "transfer_test_file")
+	fs := vfs.NewOsFs("123", os.TempDir(), "", nil)
+	u := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "user",
+			HomeDir:  os.TempDir(),
+		},
+	}
+	u.Permissions = make(map[string][]string)
+	u.Permissions["/"] = []string{dataprovider.PermAny}
+	conn := NewBaseConnection(fs.ConnectionID(), ProtocolSFTP, "", "", u)
+	// the bytes transferred while truncating reach the allowed sizes: they must
+	// remain counted and the allowed sizes must not become zero, which means no limit
+	for _, transferQuota := range []dataprovider.TransferQuota{
+		{AllowedULSize: 10, AllowedDLSize: 10},
+		{AllowedTotalSize: 20},
+	} {
+		osFile, err := os.Create(testFile)
+		if !assert.NoError(t, err) {
+			assert.FailNow(t, "unable to open test file")
+		}
+		_, err = osFile.Write([]byte("hello"))
+		assert.NoError(t, err)
+		file := &transferringFile{File: osFile}
+		transfer := NewBaseTransfer(file, conn, nil, testFile, testFile, "/transfer_test_file", TransferUpload, 0, 5,
+			100, 0, false, fs, transferQuota)
+		transfer.TrackWrite(0, 5)
+		transfer.BytesReceived.Store(7)
+		transfer.BytesSent.Store(8)
+		file.onTruncate = func() {
+			transfer.BytesReceived.Add(3)
+			transfer.BytesSent.Add(2)
+		}
+		_, err = transfer.Truncate(testFile, 2)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(3), transfer.BytesReceived.Load())
+		assert.Equal(t, int64(2), transfer.BytesSent.Load())
+		quota := transfer.GetTransferQuota()
+		assert.True(t, quota.HasSizeLimits())
+		if transferQuota.AllowedTotalSize > 0 {
+			assert.Equal(t, int64(5), quota.AllowedTotalSize)
+		} else {
+			assert.Equal(t, int64(3), quota.AllowedULSize)
+			assert.Equal(t, int64(2), quota.AllowedDLSize)
+		}
+		assert.NoError(t, transfer.CheckRead())
+		assert.NoError(t, transfer.CheckWrite())
+		// nothing is left, so another truncate is denied and the limits still apply
+		_, err = transfer.Truncate(testFile, 1)
+		assert.True(t, conn.IsQuotaExceededError(err))
+		assert.Equal(t, quota, transfer.GetTransferQuota())
+		transfer.BytesSent.Add(1)
+		err = transfer.CheckRead()
+		if assert.Error(t, err) {
+			assert.Contains(t, err.Error(), ErrReadQuotaExceeded.Error())
+		}
+		transfer.BytesSent.Add(-1)
+		transfer.BytesReceived.Add(1)
+		assert.True(t, conn.IsQuotaExceededError(transfer.CheckWrite()))
+
+		err = transfer.Close()
+		assert.NoError(t, err)
+		err = osFile.Close()
+		assert.NoError(t, err)
+	}
+	err := os.Remove(testFile)
+	assert.NoError(t, err)
+	assert.Len(t, conn.GetTransfers(), 0)
+}
+
 func TestTransferErrors(t *testing.T) {
 	isCancelled := false
 	cancelFn := func() {

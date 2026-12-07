@@ -329,7 +329,7 @@ func (t *BaseTransfer) hasUnpaidHoles() bool {
 	return max(t.InitialSize-t.truncatedSize, t.writeExtent.Load()) > t.openSize+t.writtenBytes.Load()
 }
 
-func (t *BaseTransfer) checkTruncate(size int64) error {
+func (t *BaseTransfer) checkTruncate(size, ulSize, dlSize int64) error {
 	if !t.hasWriteLimit {
 		return nil
 	}
@@ -338,8 +338,6 @@ func (t *BaseTransfer) checkTruncate(size int64) error {
 	}
 	// the transferred bytes are charged to the data transfer quota and the
 	// remaining allowed sizes must be greater than zero
-	ulSize := t.BytesReceived.Load()
-	dlSize := t.BytesSent.Load()
 	if t.transferQuota.AllowedTotalSize > 0 {
 		if ulSize+dlSize >= t.transferQuota.AllowedTotalSize {
 			return t.Connection.GetQuotaExceededError()
@@ -361,7 +359,11 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 	if fsPath == t.GetFsPath() {
 		if t.File != nil {
 			initialSize := t.InitialSize
-			if err := t.checkTruncate(size); err != nil {
+			// the bytes transferred while the file is truncated are not charged
+			// here and remain in the counters
+			ulSize := t.BytesReceived.Load()
+			dlSize := t.BytesSent.Load()
+			if err := t.checkTruncate(size, ulSize, dlSize); err != nil {
 				t.Connection.Log(logger.LevelInfo, "denying truncate of %q to size %d, max write size %d initial size %d: %v",
 					fsPath, size, t.MaxWriteSize, initialSize, err)
 				return initialSize, err
@@ -377,10 +379,10 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 				t.Lock()
 				t.InitialSize = size
 				if t.hasWriteLimit {
+					t.BytesReceived.Add(-ulSize)
+					t.BytesSent.Add(-dlSize)
 					sizeDiff := initialSize - size
 					t.MaxWriteSize += sizeDiff
-					ulSize := t.BytesReceived.Load()
-					dlSize := t.BytesSent.Load()
 					metric.TransferCompleted(dlSize, ulSize, t.transferType, t.ErrTransfer, vfs.IsSFTPFs(t.Fs))
 					if t.transferQuota.HasSizeLimits() {
 						go func(ulSize, dlSize int64, user dataprovider.User) {
@@ -396,8 +398,6 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
 							t.transferQuota.AllowedTotalSize -= ulSize + dlSize
 						}
 					}
-					t.BytesReceived.Store(0)
-					t.BytesSent.Store(0)
 				}
 				t.Unlock()
 			} else {
