@@ -21148,6 +21148,20 @@ func TestWebClientTasksAPI(t *testing.T) {
 		status := getStatusResponse(taskID)
 		return status == http.StatusOK
 	}, 1000*time.Millisecond, 100*time.Millisecond)
+	// the paths are not retained for finished tasks
+	req, err = http.NewRequest(http.MethodGet, webClientTasksPath+"/"+url.PathEscape(taskID), nil)
+	assert.NoError(t, err)
+	req.RemoteAddr = defaultRemoteAddr
+	req.Header.Set("X-CSRF-TOKEN", csrfToken)
+	setJWTCookieForReq(req, webToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	resp = make(map[string]any)
+	err = json.Unmarshal(rr.Body.Bytes(), &resp)
+	assert.NoError(t, err)
+	assert.Equal(t, taskID, resp["id"])
+	assert.Empty(t, resp["path"])
+	assert.Empty(t, resp["target"])
 
 	// cannot get the task with a different user
 	req, err = http.NewRequest(http.MethodGet, webClientTasksPath+"/"+url.PathEscape(taskID), nil)

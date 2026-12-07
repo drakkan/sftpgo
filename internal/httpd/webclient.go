@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/render"
@@ -2266,43 +2267,33 @@ func taskCopyFsEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func executeDeleteTask(conn *Connection, task webTaskData) {
-	done := make(chan bool)
+	defer common.Connections.Remove(conn.GetID())
 
-	defer func() {
-		close(done)
-		common.Connections.Remove(conn.GetID())
-	}()
-
-	go keepAliveTask(task, conn, done, 2*time.Minute)
+	stopKeepAlive := startKeepAliveTask(task, conn, 2*time.Minute)
 
 	status := http.StatusOK
 	if err := conn.RemoveAll(task.Path); err != nil {
 		status = getMappedStatusCode(err)
 	}
 
-	task.Timestamp = util.GetTimeAsMsSinceEpoch(time.Now())
-	task.Status = status
+	stopKeepAlive()
+	task.setFinished(status)
 	err := webTaskMgr.Add(task)
 	conn.Log(logger.LevelDebug, "delete task finished, status: %d, update task err: %v", status, err)
 }
 
 func executeRenameTask(conn *Connection, task webTaskData) {
-	done := make(chan bool)
+	defer common.Connections.Remove(conn.GetID())
 
-	defer func() {
-		close(done)
-		common.Connections.Remove(conn.GetID())
-	}()
-
-	go keepAliveTask(task, conn, done, 2*time.Minute)
+	stopKeepAlive := startKeepAliveTask(task, conn, 2*time.Minute)
 
 	status := http.StatusOK
 
 	if !conn.IsSameResource(task.Path, task.Target) {
 		if err := conn.Copy(task.Path, task.Target); err != nil {
 			status = getMappedStatusCode(err)
-			task.Timestamp = util.GetTimeAsMsSinceEpoch(time.Now())
-			task.Status = status
+			stopKeepAlive()
+			task.setFinished(status)
 			err = webTaskMgr.Add(task)
 			conn.Log(logger.LevelDebug, "copy step for rename task finished, status: %d, update task err: %v", status, err)
 			return
@@ -2316,31 +2307,38 @@ func executeRenameTask(conn *Connection, task webTaskData) {
 		}
 	}
 
-	task.Timestamp = util.GetTimeAsMsSinceEpoch(time.Now())
-	task.Status = status
+	stopKeepAlive()
+	task.setFinished(status)
 	err := webTaskMgr.Add(task)
 	conn.Log(logger.LevelDebug, "rename task finished, status: %d, update task err: %v", status, err)
 }
 
 func executeCopyTask(conn *Connection, task webTaskData) {
-	done := make(chan bool)
+	defer common.Connections.Remove(conn.GetID())
 
-	defer func() {
-		close(done)
-		common.Connections.Remove(conn.GetID())
-	}()
-
-	go keepAliveTask(task, conn, done, 2*time.Minute)
+	stopKeepAlive := startKeepAliveTask(task, conn, 2*time.Minute)
 
 	status := http.StatusOK
 	if err := conn.Copy(task.Path, task.Target); err != nil {
 		status = getMappedStatusCode(err)
 	}
 
-	task.Timestamp = util.GetTimeAsMsSinceEpoch(time.Now())
-	task.Status = status
+	stopKeepAlive()
+	task.setFinished(status)
 	err := webTaskMgr.Add(task)
 	conn.Log(logger.LevelDebug, "copy task finished, status: %d, update task err: %v", status, err)
+}
+
+func startKeepAliveTask(task webTaskData, conn *Connection, interval time.Duration) func() {
+	done := make(chan bool)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		keepAliveTask(task, conn, done, interval)
+	})
+	return func() {
+		close(done)
+		wg.Wait()
+	}
 }
 
 // keepAliveTask refreshes the task timestamp and the connection activity until

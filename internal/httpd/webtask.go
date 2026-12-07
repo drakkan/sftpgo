@@ -53,6 +53,13 @@ type webTaskData struct {
 	Status    int    `json:"status"` // 0 in progress or http status code (200 ok, 403 and so on)
 }
 
+func (t *webTaskData) setFinished(status int) {
+	t.Timestamp = util.GetTimeAsMsSinceEpoch(time.Now())
+	t.Status = status
+	t.Path = ""
+	t.Target = ""
+}
+
 type memoryTaskManager struct {
 	tasks sync.Map
 }

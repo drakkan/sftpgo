@@ -143,3 +143,35 @@ func TestDbWebTaskManager(t *testing.T) {
 
 	webTaskMgr = oldMgr
 }
+
+func TestStopKeepAliveTask(t *testing.T) {
+	oldMgr := webTaskMgr
+	webTaskMgr = newWebTaskManager(0)
+	defer func() {
+		webTaskMgr = oldMgr
+	}()
+
+	conn := &Connection{
+		BaseConnection: common.NewBaseConnection(xid.New().String(), common.ProtocolHTTP, "", "", dataprovider.User{}),
+	}
+	task := webTaskData{
+		ID:        xid.New().String(),
+		User:      defeaultUsername,
+		Path:      "/path",
+		Timestamp: time.Now().UnixMilli(),
+		Status:    0,
+	}
+	for range 100 {
+		stopKeepAlive := startKeepAliveTask(task, conn, time.Microsecond)
+		time.Sleep(100 * time.Microsecond)
+		stopKeepAlive()
+		finished := task
+		finished.setFinished(200)
+		err := webTaskMgr.Add(finished)
+		require.NoError(t, err)
+		time.Sleep(100 * time.Microsecond)
+		taskGet, err := webTaskMgr.Get(task.ID)
+		require.NoError(t, err)
+		require.Equal(t, finished, taskGet)
+	}
+}
