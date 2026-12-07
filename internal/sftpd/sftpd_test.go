@@ -6601,6 +6601,138 @@ func TestRenameAcrossRootsSourceNotRemoved(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestRenameAcrossRootsOverQuota(t *testing.T) {
+	usePubKey := true
+	mappedPath := filepath.Join(os.TempDir(), "vdir_move")
+	folderName := filepath.Base(mappedPath)
+	vdirPath := "/vdir"
+	u := getTestUser(usePubKey)
+	u.QuotaFiles = 100
+	u.VirtualFolders = append(u.VirtualFolders, vfs.VirtualFolder{
+		BaseVirtualFolder: vfs.BaseVirtualFolder{
+			Name: folderName,
+		},
+		VirtualPath: vdirPath,
+		QuotaFiles:  -1,
+		QuotaSize:   -1,
+	})
+	f := vfs.BaseVirtualFolder{
+		Name:       folderName,
+		MappedPath: mappedPath,
+	}
+	_, _, err := httpdtest.AddFolder(f, http.StatusCreated)
+	require.NoError(t, err)
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	require.NoError(t, err)
+	testFileSize := int64(65535)
+	conn, client, err := getSftpClient(user, usePubKey)
+	if assert.NoError(t, err) {
+		require.NoError(t, writeSFTPFile("file1", testFileSize, client))
+		require.NoError(t, writeSFTPFile(path.Join(vdirPath, "file2"), testFileSize, client))
+		client.Close()
+		conn.Close()
+	}
+	// the move is a copy and a delete, refused if the quota is already exceeded
+	for _, quota := range []struct {
+		size  int64
+		files int
+	}{
+		{size: 2*testFileSize - 1},
+		{files: 1},
+	} {
+		user.QuotaSize = quota.size
+		user.QuotaFiles = quota.files
+		user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+		assert.NoError(t, err)
+		conn, client, err := getSftpClient(user, usePubKey)
+		if assert.NoError(t, err) {
+			for _, names := range [][]string{
+				{"file1", path.Join(vdirPath, "file1")},
+				{path.Join(vdirPath, "file2"), "file2"},
+			} {
+				err = client.Rename(names[0], names[1])
+				if assert.Error(t, err) {
+					assert.Contains(t, err.Error(), "SSH_FX_FAILURE")
+					assert.Contains(t, err.Error(), common.ErrQuotaExceeded.Error())
+				}
+				_, err = client.Stat(names[0])
+				assert.NoError(t, err)
+				_, err = client.Stat(names[1])
+				assert.ErrorIs(t, err, os.ErrNotExist)
+			}
+			client.Close()
+			conn.Close()
+		}
+	}
+	// the quota is reached and not exceeded
+	user.QuotaSize = 2 * testFileSize
+	user.QuotaFiles = 2
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	conn, client, err = getSftpClient(user, usePubKey)
+	if assert.NoError(t, err) {
+		err = client.Rename("file1", path.Join(vdirPath, "file1"))
+		assert.NoError(t, err)
+		err = client.Rename(path.Join(vdirPath, "file1"), "file1")
+		assert.NoError(t, err)
+		client.Close()
+		conn.Close()
+	}
+	// the file to overwrite is removed before the copy
+	user.QuotaSize = 2*testFileSize - 1
+	user.QuotaFiles = 1
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	conn, client, err = getSftpClient(user, usePubKey)
+	if assert.NoError(t, err) {
+		err = client.Rename("file1", path.Join(vdirPath, "file2"))
+		assert.NoError(t, err)
+		client.Close()
+		conn.Close()
+	}
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, user.UsedQuotaFiles)
+	assert.Equal(t, testFileSize, user.UsedQuotaSize)
+	if runtime.GOOS != osWindows && os.Geteuid() != 0 {
+		// a copy left at the target is charged and then the quota is exceeded
+		user.QuotaSize = 2 * testFileSize
+		user.QuotaFiles = 0
+		user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+		assert.NoError(t, err)
+		conn, client, err = getSftpClient(user, usePubKey)
+		if assert.NoError(t, err) {
+			require.NoError(t, client.Mkdir("src"))
+			require.NoError(t, writeSFTPFile("src/file", testFileSize, client))
+			require.NoError(t, client.Chmod("src", 0o555))
+			err = client.Rename("src/file", path.Join(vdirPath, "copy1"))
+			assert.ErrorIs(t, err, os.ErrPermission)
+			err = client.Rename("src/file", path.Join(vdirPath, "copy2"))
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), common.ErrQuotaExceeded.Error())
+			}
+			require.NoError(t, client.Chmod("src", 0o755))
+			_, err = client.Stat(path.Join(vdirPath, "copy2"))
+			assert.ErrorIs(t, err, os.ErrNotExist)
+			client.Close()
+			conn.Close()
+		}
+		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, 3, user.UsedQuotaFiles)
+		assert.Equal(t, 3*testFileSize, user.UsedQuotaSize)
+	}
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveFolder(vfs.BaseVirtualFolder{Name: folderName}, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(mappedPath)
+	assert.NoError(t, err)
+}
+
 func TestQuotaScan(t *testing.T) {
 	usePubKey := false
 	user, _, err := httpdtest.AddUser(getTestUser(usePubKey), http.StatusCreated)

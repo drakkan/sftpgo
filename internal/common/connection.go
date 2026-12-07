@@ -1214,6 +1214,11 @@ func (c *BaseConnection) renameInternal(virtualSourcePath, virtualTargetPath str
 			// The backend cannot rename as a single operation across two
 			// confinement roots: fall back to a non-atomic copy + delete. A symbolic
 			// link in the moved tree is left at the source.
+			if c.isRenameInQuotaScope(virtualSourcePath, virtualTargetPath) &&
+				c.isOverQuotaForMove(virtualTargetPath, initialSize) {
+				c.Log(logger.LevelInfo, "denying move across roots, the quota is already exceeded")
+				return c.GetGenericError(ErrQuotaExceeded)
+			}
 			files, size, err = vfs.RenameAcrossRoots(fsSrc, fsDst, fsSourcePath, fsTargetPath, srcInfo,
 				checks, c.User.GetUID(), c.User.GetGID())
 		}
@@ -1675,25 +1680,7 @@ func (c *BaseConnection) hasSpaceForRename(fs vfs.Fs, virtualSourcePath, virtual
 	if dataprovider.GetQuotaTracking() == 0 {
 		return true
 	}
-	sourceFolder, errSrc := c.User.GetVirtualFolderForPath(path.Dir(virtualSourcePath))
-	dstFolder, errDst := c.User.GetVirtualFolderForPath(path.Dir(virtualTargetPath))
-	if errSrc != nil && errDst != nil {
-		// rename inside the user home dir
-		return true
-	}
-	if errSrc == nil && errDst == nil {
-		// rename between virtual folders
-		if sourceFolder.Name == dstFolder.Name {
-			// rename inside the same virtual folder
-			return true
-		}
-	}
-	if errSrc != nil && dstFolder.IsIncludedInUserQuota() {
-		// rename between user root dir and a virtual folder included in user quota
-		return true
-	}
-	if errDst != nil && sourceFolder.IsIncludedInUserQuota() {
-		// rename between a virtual folder included in user quota and the user root dir
+	if c.isRenameInQuotaScope(virtualSourcePath, virtualTargetPath) {
 		return true
 	}
 	quotaResult, _ := c.HasSpace(true, false, virtualTargetPath)
@@ -1702,6 +1689,38 @@ func (c *BaseConnection) hasSpaceForRename(fs vfs.Fs, virtualSourcePath, virtual
 		return true
 	}
 	return c.hasSpaceForCrossRename(fs, quotaResult, initialSize, sourcePath, srcInfo)
+}
+
+// isRenameInQuotaScope returns true if source and target are charged to the same
+// quota, so a rename does not change the used quota
+func (c *BaseConnection) isRenameInQuotaScope(virtualSourcePath, virtualTargetPath string) bool {
+	sourceFolder, errSrc := c.User.GetVirtualFolderForPath(path.Dir(virtualSourcePath))
+	dstFolder, errDst := c.User.GetVirtualFolderForPath(path.Dir(virtualTargetPath))
+	if errSrc != nil && errDst != nil {
+		// rename inside the user home dir
+		return true
+	}
+	if errSrc == nil && errDst == nil {
+		// rename inside the same virtual folder
+		return sourceFolder.Name == dstFolder.Name
+	}
+	if errSrc != nil {
+		// rename between user root dir and a virtual folder included in user quota
+		return dstFolder.IsIncludedInUserQuota()
+	}
+	// rename between a virtual folder included in user quota and the user root dir
+	return sourceFolder.IsIncludedInUserQuota()
+}
+
+// isOverQuotaForMove returns true if the quota virtualTargetPath is charged to is
+// already exceeded, once the file to overwrite, if any, is removed
+func (c *BaseConnection) isOverQuotaForMove(virtualTargetPath string, initialSize int64) bool {
+	quotaResult, _ := c.HasSpace(true, false, virtualTargetPath)
+	if initialSize != -1 {
+		return quotaResult.QuotaSize > 0 && quotaResult.UsedSize-initialSize > quotaResult.QuotaSize
+	}
+	return (quotaResult.QuotaFiles > 0 && quotaResult.UsedFiles > quotaResult.QuotaFiles) ||
+		(quotaResult.QuotaSize > 0 && quotaResult.UsedSize > quotaResult.QuotaSize)
 }
 
 // hasSpaceForCrossRename checks the quota after a rename between different folders
