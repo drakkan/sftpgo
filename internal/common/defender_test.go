@@ -26,6 +26,7 @@ import (
 	"github.com/yl2chen/cidranger"
 
 	"github.com/drakkan/sftpgo/v2/internal/dataprovider"
+	"github.com/drakkan/sftpgo/v2/internal/util"
 )
 
 func TestBasicDefender(t *testing.T) {
@@ -269,6 +270,61 @@ func TestBasicDefender(t *testing.T) {
 		err := dataprovider.DeleteIPListEntry(e.IPOrNet, e.Type, "", "", "")
 		assert.NoError(t, err)
 	}
+}
+
+func TestDefenderZeroScoreEvents(t *testing.T) {
+	safeEntry := dataprovider.IPListEntry{
+		IPOrNet: "172.16.10.1/32",
+		Type:    dataprovider.IPListTypeDefender,
+		Mode:    dataprovider.ListModeAllow,
+	}
+	err := dataprovider.AddIPListEntry(&safeEntry, "", "", "")
+	require.NoError(t, err)
+	defer func() {
+		err := dataprovider.DeleteIPListEntry(safeEntry.IPOrNet, safeEntry.Type, "", "", "")
+		assert.NoError(t, err)
+	}()
+
+	config := &DefenderConfig{
+		Enabled:            true,
+		BanTime:            10,
+		BanTimeIncrement:   2,
+		Threshold:          5,
+		ScoreInvalid:       2,
+		ScoreValid:         1,
+		ScoreNoAuth:        0,
+		ScoreLimitExceeded: 0,
+		ObservationTime:    15,
+		EntriesSoftLimit:   10,
+		EntriesHardLimit:   20,
+	}
+	testIP := "172.16.10.2"
+	safeIP := "172.16.10.1"
+
+	d, err := newInMemoryDefender(config)
+	require.NoError(t, err)
+	memDefender := d.(*memoryDefender)
+	for range 10 {
+		assert.False(t, memDefender.AddEvent(testIP, ProtocolSSH, HostEventNoLoginTried))
+		assert.False(t, memDefender.AddEvent(testIP, ProtocolFTP, HostEventLimitExceeded))
+	}
+	assert.True(t, memDefender.AddEvent(safeIP, ProtocolSSH, HostEventNoLoginTried))
+	assert.Len(t, memDefender.hosts, 0)
+	assert.Len(t, memDefender.banned, 0)
+
+	if !isDbDefenderSupported() {
+		return
+	}
+	d, err = newDBDefender(config)
+	require.NoError(t, err)
+	dbDefender := d.(*dbDefender)
+	for range 10 {
+		assert.False(t, dbDefender.AddEvent(testIP, ProtocolSSH, HostEventNoLoginTried))
+		assert.False(t, dbDefender.AddEvent(testIP, ProtocolFTP, HostEventLimitExceeded))
+	}
+	assert.True(t, dbDefender.AddEvent(safeIP, ProtocolSSH, HostEventNoLoginTried))
+	_, err = dbDefender.GetHost(testIP)
+	assert.ErrorIs(t, err, util.ErrNotFound)
 }
 
 func TestExpiredHostBans(t *testing.T) {

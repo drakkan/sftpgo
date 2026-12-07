@@ -96,6 +96,9 @@ func (d *dbDefender) AddEvent(ip, protocol string, event HostEvent) bool {
 	}
 
 	score := d.getScore(event)
+	if score == 0 {
+		return false
+	}
 
 	host, err := dataprovider.AddDefenderEvent(ip, score, d.getStartObservationTime())
 	if err != nil {

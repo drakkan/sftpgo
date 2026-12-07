@@ -176,6 +176,10 @@ func (d *memoryDefender) AddEvent(ip, protocol string, event HostEvent) bool {
 	if d.IsSafe(ip, protocol) {
 		return true
 	}
+	score := d.getScore(event)
+	if score == 0 {
+		return false
+	}
 
 	d.Lock()
 	defer d.Unlock()
@@ -187,8 +191,6 @@ func (d *memoryDefender) AddEvent(ip, protocol string, event HostEvent) bool {
 		}
 		delete(d.banned, ip)
 	}
-
-	score := d.getScore(event)
 
 	ev := hostEvent{
 		dateTime: time.Now(),
