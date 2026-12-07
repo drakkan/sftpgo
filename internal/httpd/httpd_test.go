@@ -17,6 +17,7 @@ package httpd_test
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -18356,6 +18357,166 @@ func TestUserAPIShareErrors(t *testing.T) {
 	setBearerForReq(req, token)
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusBadRequest, rr)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestUserEditableFieldsLimits(t *testing.T) {
+	var publicKeys []string
+	for range dataprovider.MaxProfileItems + 2 {
+		_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		signer, err := ssh.NewSignerFromKey(privateKey)
+		require.NoError(t, err)
+		publicKeys = append(publicKeys, string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	}
+	longDescription := strings.Repeat("a", 513)
+	// administrators have no limits
+	u := getTestUser()
+	u.Description = longDescription
+	u.PublicKeys = publicKeys[:dataprovider.MaxProfileItems+1]
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	assert.Len(t, user.PublicKeys, dataprovider.MaxProfileItems+1)
+	assert.Equal(t, longDescription, user.Description)
+	token, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+
+	updateProfile := func(profile map[string]any, expectedStatusCode int) {
+		asJSON, err := json.Marshal(profile)
+		assert.NoError(t, err)
+		req, err := http.NewRequest(http.MethodPut, userProfilePath, bytes.NewBuffer(asJSON))
+		assert.NoError(t, err)
+		setBearerForReq(req, token)
+		rr := executeRequest(req)
+		checkResponseCode(t, expectedStatusCode, rr)
+	}
+	// the stored values are preserved even if they exceed the limits
+	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems+1],
+		"description": longDescription}, http.StatusOK)
+	updateProfile(map[string]any{"public_keys": publicKeys, "description": longDescription}, http.StatusBadRequest)
+	updateProfile(map[string]any{"public_keys": publicKeys[:2], "description": longDescription + "a"}, http.StatusBadRequest)
+	updateProfile(map[string]any{"public_keys": publicKeys[:2], "description": strings.Repeat("à", 512)}, http.StatusOK)
+	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems+1]}, http.StatusBadRequest)
+	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems]}, http.StatusOK)
+	updateProfile(map[string]any{"description": longDescription}, http.StatusBadRequest)
+	updateProfile(map[string]any{"email": strings.Repeat("a", 250) + "@example.com"}, http.StatusBadRequest)
+
+	share := dataprovider.Share{
+		Name:        "share",
+		Description: longDescription,
+		Scope:       dataprovider.ShareScopeRead,
+		Paths:       []string{"/"},
+	}
+	for i := range dataprovider.MaxProfileItems + 1 {
+		share.AllowFrom = append(share.AllowFrom, fmt.Sprintf("192.168.%d.0/24", i))
+	}
+	shareRequest := func(method, url string, expectedStatusCode int) *httptest.ResponseRecorder {
+		asJSON, err := json.Marshal(share)
+		assert.NoError(t, err)
+		req, err := http.NewRequest(method, url, bytes.NewBuffer(asJSON))
+		assert.NoError(t, err)
+		setBearerForReq(req, token)
+		rr := executeRequest(req)
+		checkResponseCode(t, expectedStatusCode, rr)
+		return rr
+	}
+	shareRequest(http.MethodPost, userSharesPath, http.StatusBadRequest)
+	share.Description = ""
+	shareRequest(http.MethodPost, userSharesPath, http.StatusBadRequest)
+	share.AllowFrom = share.AllowFrom[:dataprovider.MaxProfileItems]
+	rr := shareRequest(http.MethodPost, userSharesPath, http.StatusCreated)
+	shareID := rr.Header().Get("X-Object-ID")
+	assert.NotEmpty(t, shareID)
+	share.AllowFrom = append(share.AllowFrom, "10.8.0.0/24")
+	shareRequest(http.MethodPut, path.Join(userSharesPath, shareID), http.StatusBadRequest)
+	// shares stored with values over the limits can be updated preserving them
+	storedShare, err := dataprovider.ShareExists(shareID, user.Username)
+	assert.NoError(t, err)
+	storedShare.Description = longDescription
+	storedShare.AllowFrom = share.AllowFrom
+	err = dataprovider.UpdateShare(&storedShare, user.Username, "", "")
+	assert.NoError(t, err)
+	share.Description = longDescription
+	shareRequest(http.MethodPut, path.Join(userSharesPath, shareID), http.StatusOK)
+	share.Description = longDescription + "a"
+	shareRequest(http.MethodPut, path.Join(userSharesPath, shareID), http.StatusBadRequest)
+	share.Description = ""
+	share.AllowFrom = append(share.AllowFrom, "10.9.0.0/24")
+	shareRequest(http.MethodPut, path.Join(userSharesPath, shareID), http.StatusBadRequest)
+	share.AllowFrom = share.AllowFrom[:2]
+	shareRequest(http.MethodPut, path.Join(userSharesPath, shareID), http.StatusOK)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestWebClientEditableFieldsLimits(t *testing.T) {
+	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
+	assert.NoError(t, err)
+	token, err := getJWTWebClientTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	csrfToken, err := getCSRFTokenFromInternalPageMock(webClientProfilePath, token)
+	assert.NoError(t, err)
+	apiToken, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+
+	postForm := func(url string, form url.Values) *httptest.ResponseRecorder {
+		req, err := http.NewRequest(http.MethodPost, url, bytes.NewBuffer([]byte(form.Encode())))
+		assert.NoError(t, err)
+		req.RemoteAddr = defaultRemoteAddr
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		setJWTCookieForReq(req, token)
+		return executeRequest(req)
+	}
+	form := make(url.Values)
+	form.Set(csrfFormToken, csrfToken)
+	form.Set("description", strings.Repeat("a", 513))
+	rr := postForm(webClientProfilePath, form)
+	checkResponseCode(t, http.StatusOK, rr)
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidInput)
+
+	var allowFrom []string
+	for i := range dataprovider.MaxProfileItems + 1 {
+		allowFrom = append(allowFrom, fmt.Sprintf("192.168.%d.0/24", i))
+	}
+	form = make(url.Values)
+	form.Set(csrfFormToken, csrfToken)
+	form.Set("name", "share")
+	form.Set("scope", strconv.Itoa(int(dataprovider.ShareScopeRead)))
+	form.Set("paths[0][path]", "/")
+	form.Set("max_tokens", "0")
+	form.Set("allowed_ip", strings.Join(allowFrom, ","))
+	rr = postForm(webClientSharePath, form)
+	checkResponseCode(t, http.StatusOK, rr)
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidInput)
+
+	share := dataprovider.Share{
+		Name:      "share",
+		Scope:     dataprovider.ShareScopeRead,
+		Paths:     []string{"/"},
+		AllowFrom: allowFrom[:dataprovider.MaxProfileItems],
+	}
+	asJSON, err := json.Marshal(share)
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, userSharesPath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, apiToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusCreated, rr)
+	shareID := rr.Header().Get("X-Object-ID")
+	assert.NotEmpty(t, shareID)
+	rr = postForm(webClientSharePath+"/"+shareID, form)
+	checkResponseCode(t, http.StatusOK, rr)
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidInput)
+	form.Set("allowed_ip", strings.Join(allowFrom[:dataprovider.MaxProfileItems], ","))
+	rr = postForm(webClientSharePath+"/"+shareID, form)
+	checkResponseCode(t, http.StatusSeeOther, rr)
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

@@ -518,15 +518,27 @@ func updateUserProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if userMerged.CanManagePublicKeys() {
+		if err := dataprovider.CheckProfileItems(user.PublicKeys, req.PublicKeys); err != nil {
+			sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+			return
+		}
 		user.PublicKeys = req.PublicKeys
 	}
 	if userMerged.CanManageTLSCerts() {
+		if err := dataprovider.CheckProfileItems(user.Filters.TLSCerts, req.TLSCerts); err != nil {
+			sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+			return
+		}
 		user.Filters.TLSCerts = req.TLSCerts
 	}
 	if userMerged.CanChangeAPIKeyAuth() {
 		user.Filters.AllowAPIKeyAuth = req.AllowAPIKeyAuth
 	}
 	if userMerged.CanChangeInfo() {
+		if err := dataprovider.CheckDescription(user.Description, req.Description); err != nil {
+			sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+			return
+		}
 		user.Email = req.Email
 		user.Filters.AdditionalEmails = req.AdditionalEmails
 		user.Description = req.Description

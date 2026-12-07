@@ -66,7 +66,8 @@ const (
 	// MaxNameLength is the maximum length for names such as usernames and folder names
 	MaxNameLength = 255
 	// MaxPathLength is the maximum length for virtual paths, as PATH_MAX
-	MaxPathLength = 4096
+	MaxPathLength  = 4096
+	maxEmailLength = 254
 )
 
 var (
@@ -960,7 +961,7 @@ func GetTLSVersion(val int) uint16 {
 
 // IsEmailValid returns true if the specified email address is valid
 func IsEmailValid(email string) bool {
-	if !emailRegex.MatchString(email) {
+	if len(email) > maxEmailLength || !emailRegex.MatchString(email) {
 		return false
 	}
 	_, err := mail.ParseAddress(email)

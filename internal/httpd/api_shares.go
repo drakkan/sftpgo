@@ -115,6 +115,10 @@ func addShare(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := dataprovider.CheckShareLimits(nil, &share); err != nil {
+		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+		return
+	}
 	err = dataprovider.AddShare(&share, claims.Username, util.GetIPFromRemoteAddress(r.RemoteAddr), claims.Role)
 	if err != nil {
 		sendAPIResponse(w, r, err, "", getRespStatus(err))
@@ -167,6 +171,10 @@ func updateShare(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := user.CheckMaxShareExpiration(util.GetTimeFromMsecSinceEpoch(updatedShare.ExpiresAt)); err != nil {
 		sendAPIResponse(w, r, err, "", getRespStatus(err))
+		return
+	}
+	if err := dataprovider.CheckShareLimits(&share, &updatedShare); err != nil {
+		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
 		return
 	}
 	err = dataprovider.UpdateShare(&updatedShare, claims.Username, util.GetIPFromRemoteAddress(r.RemoteAddr), claims.Role)

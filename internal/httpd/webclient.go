@@ -1574,6 +1574,10 @@ func (s *httpdServer) handleClientAddSharePost(w http.ResponseWriter, r *http.Re
 		), true)
 		return
 	}
+	if err := dataprovider.CheckShareLimits(nil, share); err != nil {
+		s.renderAddUpdateSharePage(w, r, share, util.NewI18nError(err, util.I18nErrorInvalidInput), true)
+		return
+	}
 	err = dataprovider.AddShare(share, claims.Username, ipAddr, claims.Role)
 	if err == nil {
 		http.Redirect(w, r, webClientSharesPath, http.StatusSeeOther)
@@ -1643,6 +1647,10 @@ func (s *httpdServer) handleClientUpdateSharePost(w http.ResponseWriter, r *http
 				},
 			),
 		), false)
+		return
+	}
+	if err := dataprovider.CheckShareLimits(&share, updatedShare); err != nil {
+		s.renderAddUpdateSharePage(w, r, updatedShare, util.NewI18nError(err, util.I18nErrorInvalidInput), false)
 		return
 	}
 	err = dataprovider.UpdateShare(updatedShare, claims.Username, ipAddr, claims.Role)
@@ -1729,6 +1737,10 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 				r.Form.Add("public_keys", r.Form.Get(k))
 			}
 		}
+		if err := dataprovider.CheckProfileItems(user.PublicKeys, r.Form["public_keys"]); err != nil {
+			s.renderClientProfilePage(w, r, util.NewI18nError(err, util.I18nErrorInvalidInput))
+			return
+		}
 		user.PublicKeys = r.Form["public_keys"]
 	}
 	if userMerged.CanManageTLSCerts() {
@@ -1737,12 +1749,20 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 				r.Form.Add("tls_certs", r.Form.Get(k))
 			}
 		}
+		if err := dataprovider.CheckProfileItems(user.Filters.TLSCerts, r.Form["tls_certs"]); err != nil {
+			s.renderClientProfilePage(w, r, util.NewI18nError(err, util.I18nErrorInvalidInput))
+			return
+		}
 		user.Filters.TLSCerts = r.Form["tls_certs"]
 	}
 	if userMerged.CanChangeAPIKeyAuth() {
 		user.Filters.AllowAPIKeyAuth = r.Form.Get("allow_api_key_auth") != ""
 	}
 	if userMerged.CanChangeInfo() {
+		if err := dataprovider.CheckDescription(user.Description, r.Form.Get("description")); err != nil {
+			s.renderClientProfilePage(w, r, util.NewI18nError(err, util.I18nErrorInvalidInput))
+			return
+		}
 		user.Email = strings.TrimSpace(r.Form.Get("email"))
 		user.Description = r.Form.Get("description")
 		for k := range r.Form {

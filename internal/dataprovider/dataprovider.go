@@ -3418,7 +3418,13 @@ func validateCombinedUserFilters(user *User) error {
 	return nil
 }
 
-const maxUserEmails = 10
+const (
+	maxUserEmails        = 10
+	maxDescriptionLength = 512
+	// MaxProfileItems is the maximum number of public keys and TLS certificates
+	// users can set in their profile and of allow from entries for shares
+	MaxProfileItems = 10
+)
 
 func validateEmails(user *User) error {
 	numEmails := len(user.Filters.AdditionalEmails)
@@ -3443,6 +3449,48 @@ func validateEmails(user *User) error {
 		}
 	}
 	return nil
+}
+
+// CheckProfileItems returns an error if users try to set more items than
+// allowed, such as public keys, TLS certificates or allow from entries. The
+// stored items are accepted even if they exceed the limit
+func CheckProfileItems(current, updated []string) error {
+	numUpdated := 0
+	for _, item := range updated {
+		if item != "" {
+			numUpdated++
+		}
+	}
+	if numUpdated > MaxProfileItems && numUpdated > len(current) {
+		return util.NewValidationError(fmt.Sprintf("too many items, the maximum allowed is %d", MaxProfileItems))
+	}
+	return nil
+}
+
+// CheckDescription returns an error if users try to set a description longer
+// than allowed. A description that is not changed is accepted
+func CheckDescription(current, updated string) error {
+	if updated != current && utf8.RuneCountInString(updated) > maxDescriptionLength {
+		return util.NewValidationError(fmt.Sprintf("description is too long, the maximum allowed length is %d characters",
+			maxDescriptionLength))
+	}
+	return nil
+}
+
+// CheckShareLimits returns an error if users try to set a description or more
+// allow from entries than allowed. current is the stored share, nil for a new
+// share
+func CheckShareLimits(current, updated *Share) error {
+	var description string
+	var allowFrom []string
+	if current != nil {
+		description = current.Description
+		allowFrom = current.AllowFrom
+	}
+	if err := CheckDescription(description, updated.Description); err != nil {
+		return err
+	}
+	return CheckProfileItems(allowFrom, updated.AllowFrom)
 }
 
 func validateBaseParams(user *User) error {
