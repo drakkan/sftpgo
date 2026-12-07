@@ -1482,9 +1482,20 @@ func (s *httpdServer) handleClientAddShareGet(w http.ResponseWriter, r *http.Req
 			s.renderClientBadRequestPage(w, r, err)
 			return
 		}
+		if len(filesList) > dataprovider.MaxSharePaths {
+			s.renderClientBadRequestPage(w, r, util.NewValidationError(
+				fmt.Sprintf("too many shared paths, the maximum allowed is %d", dataprovider.MaxSharePaths)))
+			return
+		}
 		for _, f := range filesList {
 			if f != "" {
-				share.Paths = append(share.Paths, path.Join(dirName, f))
+				sharedPath := path.Join(dirName, f)
+				if len(sharedPath) > util.MaxPathLength {
+					s.renderClientBadRequestPage(w, r, util.NewI18nError(
+						util.NewValidationError("shared path too long"), util.I18nErrorPathInvalid))
+					return
+				}
+				share.Paths = append(share.Paths, sharedPath)
 			}
 		}
 	}

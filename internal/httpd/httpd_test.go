@@ -22980,6 +22980,34 @@ func TestWebUserShare(t *testing.T) {
 	setJWTCookieForReq(req, token)
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusOK, rr)
+	// the number of files and the length of the resulting paths are limited
+	files, err := json.Marshal(slices.Repeat([]string{"a"}, dataprovider.MaxSharePaths))
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodGet, webClientSharePath+"?path=%2F&files="+url.QueryEscape(string(files)), nil)
+	assert.NoError(t, err)
+	req.RemoteAddr = defaultRemoteAddr
+	setJWTCookieForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+
+	files, err = json.Marshal(slices.Repeat([]string{"a"}, dataprovider.MaxSharePaths+1))
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodGet, webClientSharePath+"?path=%2F&files="+url.QueryEscape(string(files)), nil)
+	assert.NoError(t, err)
+	req.RemoteAddr = defaultRemoteAddr
+	setJWTCookieForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), util.I18nError400Message)
+
+	req, err = http.NewRequest(http.MethodGet, webClientSharePath+"?path=%2F"+strings.Repeat("a", util.MaxPathLength)+
+		"&files=%5B\"adir\"%5D", nil)
+	assert.NoError(t, err)
+	req.RemoteAddr = defaultRemoteAddr
+	setJWTCookieForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), util.I18nErrorPathInvalid)
 
 	req, err = http.NewRequest(http.MethodGet, webClientSharePath+"/unknown", nil)
 	assert.NoError(t, err)

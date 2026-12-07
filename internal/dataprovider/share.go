@@ -192,7 +192,8 @@ func (s *Share) hashPassword() error {
 	return nil
 }
 
-const maxSharePaths = 1000
+// MaxSharePaths defines the maximum number of paths allowed for a share
+const MaxSharePaths = 1000
 
 func (s *Share) validatePaths() error {
 	var paths []string
@@ -209,8 +210,8 @@ func (s *Share) validatePaths() error {
 		s.Paths[idx] = util.CleanPath(s.Paths[idx])
 	}
 	s.Paths = util.RemoveDuplicates(s.Paths, false)
-	if len(s.Paths) > maxSharePaths {
-		return util.NewValidationError(fmt.Sprintf("too many shared paths, the maximum allowed is %d", maxSharePaths))
+	if len(s.Paths) > MaxSharePaths {
+		return util.NewValidationError(fmt.Sprintf("too many shared paths, the maximum allowed is %d", MaxSharePaths))
 	}
 	if s.Scope >= ShareScopeWrite && len(s.Paths) != 1 {
 		return util.NewI18nError(util.NewValidationError("the write share scope requires exactly one path"), util.I18nErrorShareWriteScope)
