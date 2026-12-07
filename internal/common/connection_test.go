@@ -2430,6 +2430,30 @@ func TestPathLengthLimit(t *testing.T) {
 	assert.DirExists(t, filepath.Join(root, "a", "b", "c"))
 }
 
+func TestPermissionsPathLengthLimit(t *testing.T) {
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			HomeDir: t.TempDir(),
+			Permissions: map[string][]string{
+				"/":                    {dataprovider.PermAny},
+				"/customers/*/private": {dataprovider.PermListItems},
+			},
+		},
+	}
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", user)
+	name := strings.Repeat("x", util.MaxPathLength/2)
+	dir := "/customers/" + name + "/private"
+	assert.Equal(t, []string{dataprovider.PermAny}, user.GetPermissionsForPath("/customers/"+name))
+	assert.Equal(t, []string{dataprovider.PermListItems}, user.GetPermissionsForPath(dir))
+	assert.Equal(t, []string{dataprovider.PermListItems}, user.GetPermissionsForPath(dir+"/a/b"))
+	// no permissions are granted on the paths exceeding the maximum length
+	longPath := dir + strings.Repeat("/a", util.MaxPathLength/4)
+	assert.Empty(t, user.GetPermissionsForPath(longPath))
+	assert.False(t, user.HasPerm(dataprovider.PermListItems, longPath))
+	_, err := conn.ListDir(longPath)
+	assert.ErrorIs(t, err, conn.GetPermissionDeniedError())
+}
+
 func TestOsFsWalkNonUTF8Name(t *testing.T) {
 	if runtime.GOOS == osWindows || runtime.GOOS == "darwin" {
 		t.Skip("non-UTF-8 names are not allowed by the filesystem")

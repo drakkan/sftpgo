@@ -581,6 +581,9 @@ func (u *User) GetPermissionsForPath(p string) []string {
 		// fallback permissions
 		permissions = perms
 	}
+	if len(p) > util.MaxPathLength {
+		return []string{}
+	}
 	p, ok := u.keyPath(p, permissionKeys)
 	if !ok {
 		return []string{}
