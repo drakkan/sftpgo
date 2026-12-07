@@ -207,8 +207,6 @@ func (c *sshCommand) getSourcePath() string {
 }
 
 func (c *sshCommand) cleanCommandPath(name string) string {
-	name = strings.Trim(name, "'")
-	name = strings.Trim(name, "\"")
 	result := c.connection.User.GetCleanedPath(name)
 	if strings.HasSuffix(name, "/") && !strings.HasSuffix(result, "/") {
 		result += "/"

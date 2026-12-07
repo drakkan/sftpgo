@@ -514,6 +514,17 @@ func TestSSHCommandPath(t *testing.T) {
 
 	sshCommand.args = []string{"-f", "/a space.txt"}
 	assert.Equal(t, "/a space.txt", sshCommand.getDestPath())
+	for _, cmd := range []string{`test '/dir/name'"'"''`, `test "/dir/name'"`, `test /dir/name\'`} {
+		_, args, err := parseCommandPayload(cmd)
+		assert.NoError(t, err)
+		sshCommand.args = args
+		assert.Equal(t, "/dir/name'", sshCommand.getDestPath())
+	}
+	sshCommand.args = []string{"/dir/'"}
+	assert.Equal(t, "/dir/'", sshCommand.getDestPath())
+	sshCommand.args = []string{"\"/dir/name\"", "'/dir/name'/"}
+	assert.Equal(t, "/\"/dir/name\"", sshCommand.getSourcePath())
+	assert.Equal(t, "/'/dir/name'/", sshCommand.getDestPath())
 }
 
 func TestSSHParseCommandPayload(t *testing.T) {
