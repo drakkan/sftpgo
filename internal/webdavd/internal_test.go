@@ -671,9 +671,9 @@ func TestCheckRequestMethodWithPrefix(t *testing.T) {
 	}
 	req, err := http.NewRequest(http.MethodGet, "/../dav", nil)
 	require.NoError(t, err)
-	server.checkRequestMethod(context.Background(), req, connection)
-	require.Equal(t, "PROPFIND", req.Method)
-	require.Equal(t, "1", req.Header.Get("Depth"))
+	require.True(t, server.checkRequestMethod(context.Background(), req, connection))
+	require.Equal(t, http.MethodGet, req.Method)
+	require.Empty(t, req.Header.Get("Depth"))
 }
 
 func TestConnectionStatContentType(t *testing.T) {

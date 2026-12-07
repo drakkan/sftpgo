@@ -3029,8 +3029,8 @@ func TestHEAD(t *testing.T) {
 		req.SetBasicAuth(u.Username, u.Password)
 		resp, err := httpClient.Do(req)
 		if assert.NoError(t, err) {
-			assert.Equal(t, http.StatusMultiStatus, resp.StatusCode)
-			assert.Equal(t, "text/xml; charset=utf-8", resp.Header.Get("Content-Type"))
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "text/plain; charset=utf-8", resp.Header.Get("Content-Type"))
 			resp.Body.Close()
 		}
 	}
@@ -3041,7 +3041,89 @@ func TestHEAD(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestGETAsPROPFIND(t *testing.T) {
+func TestGETCollectionConcurrentStats(t *testing.T) {
+	u := getTestUser()
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				common.Connections.GetStats("")
+			}
+		}
+	})
+	rootPath := fmt.Sprintf("http://%v/", webDavServerAddr)
+	httpClient := httpclient.GetHTTPClient()
+	for range 50 {
+		req, err := http.NewRequest(http.MethodGet, rootPath, nil)
+		require.NoError(t, err)
+		req.SetBasicAuth(u.Username, u.Password)
+		for i := range 200 {
+			req.Header.Set(fmt.Sprintf("X-Padding-%d", i), "a")
+		}
+		resp, err := httpClient.Do(req)
+		if assert.NoError(t, err) {
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			resp.Body.Close()
+		}
+	}
+	close(done)
+	wg.Wait()
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestGETAsPROPFINDConcurrentStats(t *testing.T) {
+	u := getTestUser()
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				common.Connections.GetStats("")
+			}
+		}
+	})
+	rootPath := fmt.Sprintf("http://%v/", webDavServerAddr)
+	httpClient := httpclient.GetHTTPClient()
+	for range 50 {
+		req, err := http.NewRequest(http.MethodGet, rootPath, nil)
+		require.NoError(t, err)
+		req.SetBasicAuth(u.Username, u.Password)
+		for i := range 200 {
+			req.Header.Set(fmt.Sprintf("X-Padding-%d", i), "a")
+		}
+		resp, err := httpClient.Do(req)
+		if assert.NoError(t, err) {
+			assert.Equal(t, http.StatusMultiStatus, resp.StatusCode)
+			resp.Body.Close()
+		}
+	}
+	close(done)
+	wg.Wait()
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestGETCollection(t *testing.T) {
 	u := getTestUser()
 	subDir1 := "/sub1"
 	u.Permissions[subDir1] = []string{dataprovider.PermUpload, dataprovider.PermCreateDirs}
@@ -3054,7 +3136,11 @@ func TestGETAsPROPFIND(t *testing.T) {
 		req.SetBasicAuth(u.Username, u.Password)
 		resp, err := httpClient.Do(req)
 		if assert.NoError(t, err) {
-			assert.Equal(t, http.StatusMultiStatus, resp.StatusCode)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "text/plain; charset=utf-8", resp.Header.Get("Content-Type"))
+			respBody, err := io.ReadAll(resp.Body)
+			assert.NoError(t, err)
+			assert.Equal(t, "OK\r\n", string(respBody))
 			resp.Body.Close()
 		}
 	}
@@ -3067,9 +3153,7 @@ func TestGETAsPROPFIND(t *testing.T) {
 		req.SetBasicAuth(u.Username, u.Password)
 		resp, err := httpClient.Do(req)
 		if assert.NoError(t, err) {
-			// before the performance patch we have a 500 here, now we have 207 but an empty list
-			//assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-			assert.Equal(t, http.StatusMultiStatus, resp.StatusCode)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			resp.Body.Close()
 		}
 	}
@@ -3080,7 +3164,7 @@ func TestGETAsPROPFIND(t *testing.T) {
 		req.SetBasicAuth(u.Username, u.Password)
 		resp, err := httpClient.Do(req)
 		if assert.NoError(t, err) {
-			// here the stat will fail, so the request will not be changed in propfind
+			// here the stat will fail, so the request is handled by the WebDAV handler
 			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 			resp.Body.Close()
 		}
@@ -3098,7 +3182,7 @@ func TestGETAsPROPFIND(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Len(t, files, 1)
 	// PROPFIND with infinity depth is forbidden
-	req, err = http.NewRequest(http.MethodGet, rootPath, nil)
+	req, err = http.NewRequest("PROPFIND", rootPath, nil)
 	if assert.NoError(t, err) {
 		req.SetBasicAuth(u.Username, u.Password)
 		req.Header.Set("Depth", "infinity")

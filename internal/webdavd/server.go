@@ -133,7 +133,7 @@ func (s *webDavServer) verifyTLSConnection(state tls.ConnectionState) error {
 	return nil
 }
 
-// returns true if we have to handle a HEAD response, for a directory, ourself
+// returns true if we have to handle a HEAD/GET response, for a directory, ourself
 func (s *webDavServer) checkRequestMethod(ctx context.Context, r *http.Request, connection *Connection) bool {
 	// see RFC4918, section 9.4
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -143,13 +143,7 @@ func (s *webDavServer) checkRequestMethod(ctx context.Context, r *http.Request, 
 		}
 		info, err := connection.Stat(ctx, p)
 		if err == nil && info.IsDir() {
-			if r.Method == http.MethodHead {
-				return true
-			}
-			r.Method = "PROPFIND"
-			if r.Header.Get("Depth") == "" {
-				r.Header.Add("Depth", "1")
-			}
+			return true
 		}
 	}
 	return false
@@ -249,10 +243,11 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	dataprovider.UpdateLastLogin(&user)
 
 	if s.checkRequestMethod(ctx, r, connection) {
-		w.Header().Set("Content-Type", "text/xml; charset=utf-8")
-		w.WriteHeader(http.StatusMultiStatus)
-		_, _ = w.Write([]byte(""))
-		writeLog(r, http.StatusMultiStatus, nil)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("OK\r\n"))
+		}
+		writeLog(r, http.StatusOK, nil)
 		return
 	}
 
