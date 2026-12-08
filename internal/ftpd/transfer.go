@@ -114,6 +114,7 @@ func (t *transfer) Seek(offset int64, whence int) (int64, error) {
 		ret, err := t.File.Seek(offset, whence)
 		if err != nil {
 			t.TransferError(err)
+			err = t.ConvertError(err)
 		} else {
 			t.seekOffset = ret
 		}
