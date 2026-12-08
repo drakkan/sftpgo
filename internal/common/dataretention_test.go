@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -360,4 +361,86 @@ func TestRetentionResults(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.Equal(t, "/", results[0].Path)
 	assert.Contains(t, results[0].Info, "report truncated")
+}
+
+func TestRetentionCheckContinuesAfterErrors(t *testing.T) {
+	homeDir := t.TempDir()
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "retention_errors",
+			HomeDir:  homeDir,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+		VirtualFolders: []vfs.VirtualFolder{{
+			BaseVirtualFolder: vfs.BaseVirtualFolder{
+				Name: "retention_errors",
+				// no passphrase, this filesystem cannot be used
+				FsConfig: vfs.Filesystem{Provider: sdk.CryptedFilesystemProvider},
+			},
+			VirtualPath: "/inbox",
+		}},
+	}
+	mtime := time.Now().Add(-48 * time.Hour)
+	createExpiredFile := func(name string) string {
+		p := filepath.Join(homeDir, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), os.ModePerm))
+		require.NoError(t, os.WriteFile(p, []byte("data"), 0666))
+		require.NoError(t, os.Chtimes(p, mtime, mtime))
+		return p
+	}
+	folders := []dataprovider.FolderRetention{
+		{Path: "/inbox", Retention: 24},
+		{Path: "/records", Retention: 24},
+	}
+	// a configured folder that cannot be checked does not stop the check of the other ones
+	expiredFile := createExpiredFile("records/file")
+	check := RetentionChecks.Add(RetentionCheck{Folders: folders}, &user)
+	require.NotNil(t, check)
+	assert.Error(t, check.Start())
+	assert.NoFileExists(t, expiredFile)
+	require.Len(t, check.results, 2)
+	assert.Equal(t, "/inbox", check.results[0].Path)
+	assert.NotEmpty(t, check.results[0].Error)
+	assert.Equal(t, "/records", check.results[1].Path)
+	assert.Empty(t, check.results[1].Error)
+	assert.Equal(t, 1, check.results[1].DeletedFiles)
+	check = RetentionChecks.Add(RetentionCheck{Folders: folders}, &user)
+	require.NotNil(t, check)
+	var expiredFiles []string
+	for i := range 5 {
+		expiredFiles = append(expiredFiles, createExpiredFile(fmt.Sprintf("records/file%d", i)))
+		createExpiredFile(fmt.Sprintf("records/dir%d/file", i))
+	}
+	if runtime.GOOS != osWindows {
+		// a directory that cannot be listed does not stop the check of the other entries
+		for i := range 5 {
+			require.NoError(t, os.Chmod(filepath.Join(homeDir, "records", fmt.Sprintf("dir%d", i)), 0001))
+		}
+		err := check.cleanupFolder("/records", 0)
+		assert.Error(t, err)
+		assert.NotErrorIs(t, err, util.ErrRecursionTooDeep)
+		for _, p := range expiredFiles {
+			assert.NoFileExists(t, p)
+		}
+		for i := range 5 {
+			require.NoError(t, os.Chmod(filepath.Join(homeDir, "records", fmt.Sprintf("dir%d", i)), os.ModePerm))
+		}
+	}
+	// a directory nested too deep stops the check of the folder
+	err := check.cleanupFolder("/records", util.MaxRecursion-1)
+	assert.ErrorIs(t, err, util.ErrRecursionTooDeep)
+	numSkipped := 0
+	for _, result := range check.results {
+		if result.Info == "data retention check skipped: recursion too deep" {
+			numSkipped++
+		}
+	}
+	assert.Equal(t, 1, numSkipped)
+	for i := range 5 {
+		assert.FileExists(t, filepath.Join(homeDir, "records", fmt.Sprintf("dir%d", i), "file"))
+	}
+	assert.NoError(t, check.conn.CloseFS())
+	assert.True(t, RetentionChecks.remove(user.Username))
 }
