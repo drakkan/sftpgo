@@ -1117,8 +1117,8 @@ func (c *sftpConnection) openConnNoLock() error {
 		return fmt.Errorf("sftpfs: unable to create SFTP client: %w", err)
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
-		sftpClient.Close()
 		sshClient.Close()
+		sftpClient.Close()
 		return fmt.Errorf("sftpfs: unable to reset the connection deadline: %w", err)
 	}
 	c.sshClient = sshClient
@@ -1204,15 +1204,12 @@ func (c *sftpConnection) Close() error {
 	defer c.mu.Unlock()
 
 	logger.Debug(c.logSender, "", "closing connection")
-	var sftpErr, sshErr error
-	if c.sftpClient != nil {
-		sftpErr = c.sftpClient.Close()
-	}
+	var sshErr error
 	if c.sshClient != nil {
 		sshErr = c.sshClient.Close()
 	}
-	if sftpErr != nil {
-		return sftpErr
+	if c.sftpClient != nil {
+		c.sftpClient.Close()
 	}
 	c.isConnected = false
 	return sshErr
