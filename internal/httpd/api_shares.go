@@ -337,7 +337,8 @@ func (s *httpdServer) downloadFromShare(w http.ResponseWriter, r *http.Request) 
 			baseDir = share.Paths[0]
 			files = []string{"/"}
 		}
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"share-%v.zip\"", share.Name))
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q",
+			fmt.Sprintf("share-%s.zip", share.Name)))
 		renderCompressedFiles(w, connection, baseDir, files)
 		return
 	}

@@ -29,6 +29,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -19827,6 +19828,89 @@ func TestWebGetFiles(t *testing.T) {
 	setBearerForReq(req, webAPIToken)
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusForbidden, rr)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestZipDownloadFileNameEscaping(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("double quotes are not allowed in file names on Windows")
+	}
+	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
+	assert.NoError(t, err)
+	// the double quotes must not terminate the filename parameter
+	testFileName := `file"; filename*=UTF-8''file.html; x=".txt`
+	err = os.MkdirAll(user.GetHomeDir(), os.ModePerm)
+	assert.NoError(t, err)
+	err = os.WriteFile(filepath.Join(user.GetHomeDir(), testFileName), []byte("file contents"), os.ModePerm)
+	assert.NoError(t, err)
+	baseName := strings.TrimSuffix(testFileName, ".txt")
+	checkContentDisposition := func(rr *httptest.ResponseRecorder, expectedName string) {
+		checkResponseCode(t, http.StatusOK, rr)
+		mediaType, params, err := mime.ParseMediaType(rr.Header().Get("Content-Disposition"))
+		assert.NoError(t, err)
+		assert.Equal(t, "attachment", mediaType)
+		assert.Equal(t, map[string]string{"filename": expectedName}, params)
+	}
+
+	webAPIToken, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	asJSON, err := json.Marshal([]string{testFileName})
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, userStreamZipPath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, webAPIToken)
+	rr := executeRequest(req)
+	checkContentDisposition(rr, fmt.Sprintf("%s-%s.zip", defaultUsername, baseName))
+
+	webToken, err := getJWTWebClientTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	csrfToken, err := getCSRFTokenFromInternalPageMock(webClientProfilePath, webToken)
+	assert.NoError(t, err)
+	form := make(url.Values)
+	form.Set(csrfFormToken, csrfToken)
+	form.Set("files", string(asJSON))
+	req, err = http.NewRequest(http.MethodPost, webClientDownloadZipPath+"?path="+url.QueryEscape("/"),
+		bytes.NewBuffer([]byte(form.Encode())))
+	assert.NoError(t, err)
+	req.RemoteAddr = defaultRemoteAddr
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	setJWTCookieForReq(req, webToken)
+	rr = executeRequest(req)
+	checkContentDisposition(rr, fmt.Sprintf("%s-%s.zip", defaultUsername, baseName))
+
+	share := dataprovider.Share{
+		Name:  "test share",
+		Scope: dataprovider.ShareScopeRead,
+		Paths: []string{"/"},
+	}
+	shareAsJSON, err := json.Marshal(share)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, userSharesPath, bytes.NewBuffer(shareAsJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, webAPIToken)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusCreated, rr)
+	objectID := rr.Header().Get("X-Object-ID")
+	assert.NotEmpty(t, objectID)
+
+	form = make(url.Values)
+	form.Set("files", string(asJSON))
+	req, err = http.NewRequest(http.MethodPost, path.Join(webClientPubSharesPath, objectID, "partial"),
+		bytes.NewBuffer([]byte(form.Encode())))
+	assert.NoError(t, err)
+	req.RemoteAddr = defaultRemoteAddr
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr = executeRequest(req)
+	checkContentDisposition(rr, fmt.Sprintf("share-%s-%s.zip", share.Name, baseName))
+
+	req, err = http.NewRequest(http.MethodGet, path.Join(sharesPath, objectID), nil)
+	assert.NoError(t, err)
+	rr = executeRequest(req)
+	checkContentDisposition(rr, fmt.Sprintf("share-%s.zip", share.Name))
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

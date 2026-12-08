@@ -465,7 +465,7 @@ func getUserFilesAsZipStream(w http.ResponseWriter, r *http.Request) {
 		filesList[idx] = util.CleanPath(filesList[idx])
 	}
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"",
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q",
 		getCompressedFileName(connection.GetUsername(), filesList)))
 	renderCompressedFiles(w, connection, baseDir, filesList)
 }

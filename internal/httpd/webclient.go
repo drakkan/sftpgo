@@ -956,7 +956,7 @@ func (s *httpdServer) handleWebClientDownloadZip(w http.ResponseWriter, r *http.
 		return
 	}
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"",
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q",
 		getCompressedFileName(connection.GetUsername(), filesList)))
 	renderCompressedFiles(w, connection, name, filesList)
 }
@@ -1013,7 +1013,7 @@ func (s *httpdServer) handleClientSharePartialDownload(w http.ResponseWriter, r 
 		s.renderClientMessagePage(w, r, util.I18nShareAccessErrorTitle, getRespStatus(err), err, "")
 		return
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"",
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q",
 		getCompressedFileName(fmt.Sprintf("share-%s", share.Name), filesList)))
 	renderCompressedFiles(w, connection, name, filesList)
 }
