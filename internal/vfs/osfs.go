@@ -347,13 +347,14 @@ func (fs *OsFs) Create(name string, flag, _ int) (File, PipeWriter, func(), erro
 	if writeFlag == 0 {
 		writeFlag = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
-	f, err := root.OpenFile(rel, withNonBlock(writeFlag), 0666)
+	r, w, err := createPipeFn(fs.sideDir(), 0)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	r, w, err := createPipeFn(fs.sideDir(), 0)
+	f, err := root.OpenFile(rel, withNonBlock(writeFlag), 0666)
 	if err != nil {
-		f.Close()
+		r.Close()
+		w.Close()
 		return nil, nil, nil, err
 	}
 	p := NewPipeWriter(w)

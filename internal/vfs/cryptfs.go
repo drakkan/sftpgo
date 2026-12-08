@@ -163,29 +163,28 @@ func (fs *CryptFs) Create(name string, flag, _ int) (File, PipeWriter, func(), e
 	if flag&os.O_EXCL != 0 {
 		writeFlag = os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	}
-	f, err := root.OpenFile(rel, withNonBlock(writeFlag), 0666)
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	header := encryptedFileHeader{
 		version: version10,
 		nonce:   make([]byte, 32),
 	}
 	_, err = io.ReadFull(rand.Reader, header.nonce)
 	if err != nil {
-		f.Close()
 		return nil, nil, nil, err
 	}
 	var key [32]byte
 	keyMaterial, err := hkdf.Key(sha256.New, fs.masterKey, header.nonce, "", len(key))
 	if err != nil {
-		f.Close()
 		return nil, nil, nil, err
 	}
 	copy(key[:], keyMaterial)
 	r, w, err := createPipeFn(fs.sideDir(), 0)
 	if err != nil {
-		f.Close()
+		return nil, nil, nil, err
+	}
+	f, err := root.OpenFile(rel, withNonBlock(writeFlag), 0666)
+	if err != nil {
+		r.Close()
+		w.Close()
 		return nil, nil, nil, err
 	}
 	err = header.Store(f)
