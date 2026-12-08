@@ -2712,6 +2712,35 @@ func TestInvalidateTokenErrors(t *testing.T) {
 	assert.True(t, isTokenInvalidated(req))
 }
 
+func TestTokenInvalidationExpiry(t *testing.T) {
+	for _, audience := range []tokenAudience{tokenAudienceAPI, tokenAudienceAPIUser, tokenAudienceWebShare,
+		tokenAudienceWebAdminPartial, tokenAudienceWebClientPartial} {
+		claims := jwt.NewClaims(audience, "", getTokenDuration(audience))
+		assert.Equal(t, claims.Expiry.Time().Add(1*time.Minute).UTC(), getTokenInvalidationExpiry(claims), audience)
+	}
+	for _, audience := range []tokenAudience{tokenAudienceWebAdmin, tokenAudienceWebClient} {
+		claims := jwt.NewClaims(audience, "", 2*time.Minute)
+		assert.WithinDuration(t, time.Now().Add(cookieTokenDuration+time.Minute), getTokenInvalidationExpiry(claims),
+			5*time.Second, audience)
+		claims.SetExpiry(time.Now().Add(2 * cookieTokenDuration))
+		assert.Equal(t, claims.Expiry.Time().Add(1*time.Minute).UTC(), getTokenInvalidationExpiry(claims), audience)
+	}
+	// the invalidation of an expiring cookie is kept after the cleanup, a renewed
+	// copy with the same ID can still be valid
+	for _, audience := range []tokenAudience{tokenAudienceWebAdmin, tokenAudienceWebClient, tokenAudienceAPI} {
+		claims := jwt.NewClaims(audience, "", getTokenDuration(audience))
+		claims.ID = xid.New().String()
+		claims.SetExpiry(time.Now().Add(-2 * time.Minute))
+		req, err := http.NewRequest(http.MethodGet, versionPath, nil)
+		require.NoError(t, err)
+		req = req.WithContext(jwt.NewContext(req.Context(), claims, nil))
+		require.NoError(t, invalidateToken(req))
+		assert.True(t, isTokenInvalidated(req), audience)
+		invalidatedJWTTokens.Cleanup()
+		assert.Equal(t, audience != tokenAudienceAPI, isTokenInvalidated(req), audience)
+	}
+}
+
 func TestDbTokenManager(t *testing.T) {
 	if !isSharedProviderSupported() {
 		t.Skip("this test it is not available with this provider")

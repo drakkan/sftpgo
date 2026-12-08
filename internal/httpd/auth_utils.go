@@ -191,7 +191,17 @@ func invalidateToken(r *http.Request) error {
 	if token.ID == "" {
 		return errInvalidToken
 	}
-	return invalidatedJWTTokens.Add(token.ID, token.Expiry.Time().Add(1*time.Minute).UTC())
+	return invalidatedJWTTokens.Add(token.ID, getTokenInvalidationExpiry(token))
+}
+
+func getTokenInvalidationExpiry(token *jwt.Claims) time.Time {
+	expiresAt := token.Expiry.Time()
+	if token.HasAnyAudience([]string{tokenAudienceWebAdmin, tokenAudienceWebClient}) {
+		if renewedExpiry := time.Now().Add(cookieTokenDuration); renewedExpiry.After(expiresAt) {
+			expiresAt = renewedExpiry
+		}
+	}
+	return expiresAt.Add(1 * time.Minute).UTC()
 }
 
 func getUserFromToken(r *http.Request) *dataprovider.User {
