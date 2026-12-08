@@ -707,6 +707,22 @@ func TestDataTransferExceeded(t *testing.T) {
 	transfer.CurrentULSize = 1
 	res = checker.isDataTransferExceeded(user, transfer, 512*1024+1, 0)
 	assert.True(t, res)
+	// an exceeded download limit must not hide an exceeded upload limit
+	user.DownloadDataTransfer = 1
+	user.UsedDownloadDataTransfer = 1024*1024 + 1
+	res = checker.isDataTransferExceeded(user, transfer, 512*1024+1, 0)
+	assert.True(t, res)
+	res = checker.isDataTransferExceeded(user, transfer, 512*1024, 0)
+	assert.False(t, res)
+	transfer.CurrentULSize = 0
+	transfer.CurrentDLSize = 1
+	res = checker.isDataTransferExceeded(user, transfer, 512*1024, 1)
+	assert.True(t, res)
+	res = checker.isDataTransferExceeded(user, transfer, 512*1024+1, 1)
+	assert.True(t, res)
+	transfer.CurrentDLSize = 0
+	res = checker.isDataTransferExceeded(user, transfer, 512*1024+1, 1)
+	assert.False(t, res)
 }
 
 func TestGetUsersForQuotaCheck(t *testing.T) {

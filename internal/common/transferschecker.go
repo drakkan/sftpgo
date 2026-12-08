@@ -70,8 +70,8 @@ func (t *baseTransferChecker) isDataTransferExceeded(user dataprovider.User, tra
 	}
 	if dlQuota > 0 {
 		allowedSize := dlQuota - user.UsedDownloadDataTransfer
-		if dlSize > allowedSize {
-			return transfer.CurrentDLSize > 0
+		if dlSize > allowedSize && transfer.CurrentDLSize > 0 {
+			return true
 		}
 	}
 	if ulQuota > 0 {
