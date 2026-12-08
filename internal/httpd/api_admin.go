@@ -152,7 +152,7 @@ func updateAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	executor := claims.Username
-	if username == claims.Username {
+	if admin.Username == claims.Username {
 		executor = dataprovider.ActionExecutorSelf
 		updatedAdmin.UpdatedAt = admin.UpdatedAt
 		if claims.APIKeyID != "" {
@@ -198,12 +198,17 @@ func deleteAdmin(w http.ResponseWriter, r *http.Request) {
 		sendAPIResponse(w, r, err, "Invalid token claims", http.StatusBadRequest)
 		return
 	}
-	if username == claims.Username {
+	admin, err := dataprovider.AdminExists(username)
+	if err != nil {
+		sendAPIResponse(w, r, err, "", getRespStatus(err))
+		return
+	}
+	if admin.Username == claims.Username {
 		sendAPIResponse(w, r, errors.New("you cannot delete yourself"), "", http.StatusBadRequest)
 		return
 	}
 
-	err = dataprovider.DeleteAdmin(username, claims.Username, util.GetIPFromRemoteAddress(r.RemoteAddr), claims.Role)
+	err = dataprovider.DeleteAdmin(admin.Username, claims.Username, util.GetIPFromRemoteAddress(r.RemoteAddr), claims.Role)
 	if err != nil {
 		sendAPIResponse(w, r, err, "", getRespStatus(err))
 		return

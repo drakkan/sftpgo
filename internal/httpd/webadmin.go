@@ -3232,7 +3232,7 @@ func (s *httpdServer) handleWebUpdateAdminPost(w http.ResponseWriter, r *http.Re
 		return
 	}
 	executor := claims.Username
-	if username == claims.Username {
+	if admin.Username == claims.Username {
 		executor = dataprovider.ActionExecutorSelf
 		updatedAdmin.UpdatedAt = admin.UpdatedAt
 		if !util.SlicesEqual(admin.Permissions, updatedAdmin.Permissions) {
