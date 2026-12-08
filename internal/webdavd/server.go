@@ -71,7 +71,7 @@ func (s *webDavServer) listenAndServe(compressor *middleware.Compressor) error {
 			OptionsSuccessStatus: s.config.Cors.OptionsSuccessStatus,
 			AllowPrivateNetwork:  s.config.Cors.AllowPrivateNetwork,
 		})
-		handler = c.Handler(handler)
+		handler = setRequestDeadlines(c.Handler(handler))
 	}
 	httpServer.Handler = handler
 	if mgr := certMgr.Load(); mgr != nil && s.binding.EnableHTTPS {
@@ -393,6 +393,17 @@ func (s *webDavServer) checkRemoteAddress(r *http.Request) string {
 		}
 	}
 	return ipAddr
+}
+
+func setRequestDeadlines(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		responseControllerDeadlines(
+			http.NewResponseController(w),
+			time.Now().Add(60*time.Second),
+			time.Now().Add(60*time.Second),
+		)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func responseControllerDeadlines(rc *http.ResponseController, read, write time.Time) {
