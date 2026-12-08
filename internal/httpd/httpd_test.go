@@ -30217,6 +30217,23 @@ func TestResetCodeBoundToEmails(t *testing.T) {
 	u.Filters.AdditionalEmails = []string{"user6@test.com"}
 	user, _, err = httpdtest.AddUser(u, http.StatusCreated)
 	assert.NoError(t, err)
+	// the code was also sent to user5@test.com, no longer associated with the account
+	rr = resetPassword(userPath, user.Username, code)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), "Unable to associate the confirmation code")
+	// removing one of the recipients invalidates the code
+	code = requestCode(userPath, user.Username)
+	user.Filters.AdditionalEmails = nil
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	rr = resetPassword(userPath, user.Username, code)
+	checkResponseCode(t, http.StatusBadRequest, rr)
+	assert.Contains(t, rr.Body.String(), "Unable to associate the confirmation code")
+	// adding an email address does not invalidate the code
+	code = requestCode(userPath, user.Username)
+	user.Filters.AdditionalEmails = []string{"user8@test.com"}
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
 	rr = resetPassword(userPath, user.Username, code)
 	checkResponseCode(t, http.StatusOK, rr)
 

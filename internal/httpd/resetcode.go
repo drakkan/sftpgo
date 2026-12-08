@@ -62,15 +62,20 @@ type resetCode struct {
 	Emails    []string  `json:"emails,omitempty"`
 }
 
+// isSentTo returns true if all the email addresses the code was sent to are
+// included in the given ones
 func (c *resetCode) isSentTo(emails []string) bool {
+	if len(c.Emails) == 0 {
+		return false
+	}
 	for _, email := range c.Emails {
-		if slices.ContainsFunc(emails, func(e string) bool {
+		if !slices.ContainsFunc(emails, func(e string) bool {
 			return strings.EqualFold(e, email)
 		}) {
-			return true
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func newResetCode(username string, isAdmin bool) *resetCode {
