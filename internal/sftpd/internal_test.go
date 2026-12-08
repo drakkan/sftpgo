@@ -2848,13 +2848,14 @@ func TestUploadWriteAfterError(t *testing.T) {
 	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
 	conn := common.NewBaseConnection("", common.ProtocolSFTP, "", "", user)
 	data := []byte("1234567890")
+	transferQuota := dataprovider.TransferQuota{}
 	newResume := func() *transfer {
 		err := os.WriteFile(testfile, data, 0666)
 		require.NoError(t, err)
 		file, err := os.OpenFile(testfile, os.O_WRONLY, 0666)
 		require.NoError(t, err)
 		baseTransfer := common.NewBaseTransfer(file, conn, nil, testfile, testfile, "/testfile_after_error",
-			common.TransferUpload, 10, 10, 0, 0, false, fs, dataprovider.TransferQuota{})
+			common.TransferUpload, 10, 10, 0, 0, false, fs, transferQuota)
 		return newTransfer(baseTransfer, nil, nil, nil)
 	}
 	// the writes in flight when the transfer is aborted fill the holes
@@ -2908,6 +2909,40 @@ func TestUploadWriteAfterError(t *testing.T) {
 	content, err = os.ReadFile(testfile)
 	assert.NoError(t, err)
 	assert.Equal(t, data, content)
+	// the holes cannot be filled if the transfer is aborted because the user is over quota
+	tr = newResume()
+	tr.SignalClose(conn.GetQuotaExceededError())
+	n, err = tr.WriteAt(data, 20)
+	assert.ErrorIs(t, err, common.ErrQuotaExceeded)
+	assert.Equal(t, 10, n)
+	n, err = tr.WriteAt(data, 10)
+	assert.ErrorIs(t, err, common.ErrQuotaExceeded)
+	assert.Equal(t, 0, n)
+	assert.Error(t, tr.Close())
+	content, err = os.ReadFile(testfile)
+	assert.NoError(t, err)
+	assert.Equal(t, data, content)
+	// or if its limits are exceeded, also if it was aborted for another reason
+	transferQuota = dataprovider.TransferQuota{AllowedULSize: 15}
+	for _, aborted := range []bool{false, true} {
+		tr = newResume()
+		n, err = tr.WriteAt(data, 30)
+		assert.NoError(t, err)
+		assert.Equal(t, 10, n)
+		if aborted {
+			tr.SignalClose(common.ErrTransferAborted)
+		}
+		n, err = tr.WriteAt(data, 20)
+		assert.Error(t, err)
+		assert.Equal(t, 10, n)
+		n, err = tr.WriteAt(data, 10)
+		assert.Error(t, err)
+		assert.Equal(t, 0, n)
+		assert.Error(t, tr.Close())
+		content, err = os.ReadFile(testfile)
+		assert.NoError(t, err)
+		assert.Equal(t, data, content)
+	}
 	assert.NoError(t, os.Remove(testfile))
 	assert.Len(t, conn.GetTransfers(), 0)
 }

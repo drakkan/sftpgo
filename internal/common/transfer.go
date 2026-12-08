@@ -284,6 +284,10 @@ func (t *BaseTransfer) CheckWrite() error {
 	if t.abortTransfer.Load() {
 		return t.GetAbortError()
 	}
+	return t.checkWriteLimits()
+}
+
+func (t *BaseTransfer) checkWriteLimits() error {
 	if t.hasWriteLimit && t.BytesReceived.Load() > t.MaxWriteSize {
 		return t.Connection.GetQuotaExceededError()
 	}
@@ -319,8 +323,15 @@ func (t *BaseTransfer) isHoleTooLarge(offset int64) bool {
 }
 
 // CanFillHoles returns true if the file still has holes not covered by the
-// written data and writing size bytes at offset does not extend it
+// written data, writing size bytes at offset does not extend it and the
+// transfer has not exceeded its limits or been aborted because of them
 func (t *BaseTransfer) CanFillHoles(off, size int64) bool {
+	if t.checkWriteLimits() != nil {
+		return false
+	}
+	if t.abortTransfer.Load() && t.Connection.IsQuotaExceededError(t.GetAbortError()) {
+		return false
+	}
 	logicalSize := max(t.InitialSize-t.truncatedSize, t.writeExtent.Load())
 	return off >= 0 && size >= 0 && off+size <= logicalSize && logicalSize > t.openSize+t.writtenBytes.Load()
 }
