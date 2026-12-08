@@ -1197,27 +1197,62 @@ func TestUploadErrorPreviousContent(t *testing.T) {
 	checkFile(fsPath, []byte("01234abcde"))
 	assert.NoFileExists(t, tempPath)
 	checkQuota(1, 10)
-	// a failing upload hook does not remove the file of a failed upload: the
-	// content kept for resume ...
+	// a failing upload hook does not remove the target of a failed upload that
+	// did not write to it: a resume that received no data ...
 	actionsCopy := Config.Actions
 	Config.Actions = ProtocolActions{
 		ExecuteOn:   []string{operationUpload},
 		ExecuteSync: []string{operationUpload},
 		Hook:        fmt.Sprintf("http://%v/404", httpAddr),
 	}
-	transfer, file = newUpload(UploadModeAtomicWithResume, true)
-	write(transfer, file, int64(len(original)), added)
-	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
-	checkFile(fsPath, appended)
-	checkQuota(1, int64(len(appended)))
+	for _, uploadMode := range []int{0, UploadModeAtomicWithResume} {
+		transfer, file = newUpload(uploadMode, true)
+		assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+		checkFile(fsPath, original)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(1, int64(len(original)))
+	}
 	// ... and the original kept by an overwrite
 	transfer, file = newUpload(UploadModeAtomic, false)
 	write(transfer, file, 0, added)
 	assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
-	Config.Actions = actionsCopy
 	checkFile(fsPath, original)
 	assert.NoFileExists(t, tempPath)
 	checkQuota(1, int64(len(original)))
+	// the content written by a failed upload is not kept if the hook fails,
+	// even if the file had previous content: data appended ...
+	for _, uploadMode := range []int{0, UploadModeAtomicWithResume} {
+		transfer, file = newUpload(uploadMode, true)
+		write(transfer, file, int64(len(original)), added)
+		assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+		assert.NoFileExists(t, fsPath)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(0, 0)
+		// ... written over the previous content ...
+		transfer, file = newUpload(uploadMode, true)
+		write(transfer, file, 1, added)
+		assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+		assert.NoFileExists(t, fsPath)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(0, 0)
+		// ... written both over and after the previous content ...
+		transfer, file = newUpload(uploadMode, true)
+		write(transfer, file, 0, added[:1])
+		write(transfer, file, int64(len(original))+1, added)
+		assert.Error(t, closeUpload(transfer, file, ErrTransferAborted))
+		assert.NoFileExists(t, fsPath)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(0, 0)
+		// ... or left by an upload with a hole once the added content is removed
+		transfer, file = newUpload(uploadMode, true)
+		write(transfer, file, 1, added)
+		write(transfer, file, int64(len(original))+100, added[:1])
+		assert.Error(t, closeUpload(transfer, file, nil))
+		assert.NoFileExists(t, fsPath)
+		assert.NoFileExists(t, tempPath)
+		checkQuota(0, 0)
+	}
+	Config.Actions = actionsCopy
 
 	assert.NoError(t, fs.Close())
 	assert.NoError(t, conn.CloseFS())

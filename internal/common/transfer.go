@@ -740,7 +740,7 @@ func (t *BaseTransfer) executeUploadHook(numFiles int, fileSize, elapsed int64) 
 		fileSize, t.ErrTransfer, elapsed, t.metadata)
 	if err != nil {
 		if t.isUploadDiscarded() || (t.isAtomicUpload() && !t.published) ||
-			(t.ErrTransfer != nil && t.hasPreviousContent()) {
+			(t.ErrTransfer != nil && t.hasPreviousContent() && t.writtenBytes.Load() == 0) {
 			t.Connection.Log(logger.LevelWarn, "upload hook failed for the failed upload %q, the target is not removed: %v",
 				t.fsPath, err)
 			return numFiles, fileSize
