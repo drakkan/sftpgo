@@ -579,6 +579,7 @@ func (p *MemoryProvider) getRecentlyUpdatedUsers(after int64) ([]User, error) {
 				if err != nil {
 					continue
 				}
+				p.addVirtualFoldersToGroup(&group)
 				groupMapping[group.Name] = group
 			}
 			user.applyGroupSettings(groupMapping)
@@ -633,6 +634,7 @@ func (p *MemoryProvider) getUsersForQuotaCheck(toFetch map[string]bool) ([]User,
 					if err != nil {
 						continue
 					}
+					p.addVirtualFoldersToGroup(&group)
 					groupMapping[group.Name] = group
 				}
 				user.applyGroupSettings(groupMapping)

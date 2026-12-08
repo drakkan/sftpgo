@@ -807,6 +807,73 @@ func TestGetUsersForQuotaCheck(t *testing.T) {
 	assert.Len(t, users, 0)
 }
 
+func TestGetUsersForQuotaCheckGroupFolder(t *testing.T) {
+	username := "quota_check_group_username"
+	folderName := "quota_check_group_folder"
+	groupName := "quota_check_group"
+	folder := vfs.BaseVirtualFolder{
+		Name:       folderName,
+		MappedPath: filepath.Join(os.TempDir(), folderName),
+	}
+	group := dataprovider.Group{
+		BaseGroup: sdk.BaseGroup{
+			Name: groupName,
+		},
+		VirtualFolders: []vfs.VirtualFolder{
+			{
+				BaseVirtualFolder: vfs.BaseVirtualFolder{
+					Name: folderName,
+				},
+				VirtualPath: "/vfolder",
+				QuotaSize:   100,
+			},
+		},
+	}
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: username,
+			Password: "pwd",
+			HomeDir:  filepath.Join(os.TempDir(), username),
+			Status:   1,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+		Groups: []sdk.GroupMapping{
+			{
+				Name: groupName,
+				Type: sdk.GroupTypePrimary,
+			},
+		},
+	}
+	err := dataprovider.AddFolder(&folder, "", "", "")
+	assert.NoError(t, err)
+	err = dataprovider.AddGroup(&group, "", "", "")
+	assert.NoError(t, err)
+	err = dataprovider.AddUser(&user, "", "", "")
+	assert.NoError(t, err)
+	err = dataprovider.UpdateVirtualFolderQuota(&vfs.BaseVirtualFolder{Name: folderName}, 1, 50, false)
+	assert.NoError(t, err)
+	// the used quota must be set also for the folders inherited from the groups
+	users, err := dataprovider.GetUsersForQuotaCheck(map[string]bool{username: true})
+	assert.NoError(t, err)
+	if assert.Len(t, users, 1) {
+		if assert.Len(t, users[0].VirtualFolders, 1) {
+			assert.Equal(t, folderName, users[0].VirtualFolders[0].Name)
+			assert.Equal(t, int64(100), users[0].VirtualFolders[0].QuotaSize)
+			assert.Equal(t, int64(50), users[0].VirtualFolders[0].UsedQuotaSize)
+			assert.Equal(t, 1, users[0].VirtualFolders[0].UsedQuotaFiles)
+		}
+	}
+
+	err = dataprovider.DeleteUser(username, "", "", "")
+	assert.NoError(t, err)
+	err = dataprovider.DeleteGroup(groupName, "", "", "")
+	assert.NoError(t, err)
+	err = dataprovider.DeleteFolder(folderName, "", "", "")
+	assert.NoError(t, err)
+}
+
 func TestGetUsersForQuotaCheckRolePlaceholder(t *testing.T) {
 	username := "quota_check_role_username"
 	folderName := "quota_check_role_folder"

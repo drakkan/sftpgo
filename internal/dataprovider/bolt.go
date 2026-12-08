@@ -934,7 +934,11 @@ func (p *BoltProvider) getRecentlyUpdatedUsers(after int64) ([]User, error) {
 			if len(user.Groups) > 0 {
 				groupMapping := make(map[string]Group)
 				for idx := range user.Groups {
-					group, err := p.groupExistsInternal(user.Groups[idx].Name, groupsBucket)
+					g := groupsBucket.Get([]byte(user.Groups[idx].Name))
+					if g == nil {
+						continue
+					}
+					group, err := p.joinGroupAndFolders(g, foldersBucket)
 					if err != nil {
 						continue
 					}
@@ -1018,7 +1022,11 @@ func (p *BoltProvider) getUsersForQuotaCheck(toFetch map[string]bool) ([]User, e
 				if len(user.Groups) > 0 {
 					groupMapping := make(map[string]Group)
 					for idx := range user.Groups {
-						group, err := p.groupExistsInternal(user.Groups[idx].Name, groupsBucket)
+						g := groupsBucket.Get([]byte(user.Groups[idx].Name))
+						if g == nil {
+							continue
+						}
+						group, err := p.joinGroupAndFolders(g, foldersBucket)
 						if err != nil {
 							continue
 						}
@@ -3387,17 +3395,6 @@ func (p *BoltProvider) joinUserAndFolders(u []byte, foldersBucket *bolt.Bucket) 
 	}
 	user.SetEmptySecretsIfNil()
 	return user, err
-}
-
-func (p *BoltProvider) groupExistsInternal(name string, bucket *bolt.Bucket) (Group, error) {
-	var group Group
-	g := bucket.Get([]byte(name))
-	if g == nil {
-		err := util.NewRecordNotFoundError(fmt.Sprintf("group %q does not exist", name))
-		return group, err
-	}
-	err := json.Unmarshal(g, &group)
-	return group, err
 }
 
 func (p *BoltProvider) folderExistsInternal(name string, bucket *bolt.Bucket) (vfs.BaseVirtualFolder, error) {
