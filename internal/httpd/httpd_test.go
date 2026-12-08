@@ -26154,6 +26154,8 @@ func TestUserPlaceholders(t *testing.T) {
 	form.Set("username", u.Username)
 	form.Set("home_dir", u.HomeDir)
 	form.Set("password", u.Password)
+	form.Set("description", "%username% %password%")
+	form.Set("additional_info", "%username% %password%")
 	form.Set("status", strconv.Itoa(u.Status))
 	form.Set("expiration_date", "")
 	form.Set("permissions", "*")
@@ -26185,6 +26187,9 @@ func TestUserPlaceholders(t *testing.T) {
 	user, _, err := httpdtest.GetUserByUsername(defaultUsername, http.StatusOK)
 	assert.NoError(t, err)
 	assert.Equal(t, filepath.Join(os.TempDir(), fmt.Sprintf("%v_%v", defaultUsername, defaultPassword)), user.HomeDir)
+	// the password is not expanded in the fields stored in plain text
+	assert.Equal(t, defaultUsername+" %password%", user.Description)
+	assert.Equal(t, defaultUsername+" %password%", user.AdditionalInfo)
 
 	dbUser, err := dataprovider.UserExists(defaultUsername, "")
 	assert.NoError(t, err)
@@ -26208,6 +26213,22 @@ func TestUserPlaceholders(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, dbUser.IsPasswordHashed())
 	assert.Equal(t, hashedPwd, dbUser.Password)
+	// update with a new password
+	newPassword := defaultPassword + "1"
+	form.Set("password", newPassword)
+	b, contentType, _ = getMultipartFormData(form, "", "")
+	req, err = http.NewRequest(http.MethodPost, path.Join(webUserPath, defaultUsername), &b)
+	assert.NoError(t, err)
+	setJWTCookieForReq(req, token)
+	req.Header.Set("Content-Type", contentType)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusSeeOther, rr)
+
+	user, _, err = httpdtest.GetUserByUsername(defaultUsername, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, filepath.Join(os.TempDir(), fmt.Sprintf("%v_%v", defaultUsername, newPassword)), user.HomeDir)
+	assert.Equal(t, defaultUsername+" %password%", user.Description)
+	assert.Equal(t, defaultUsername+" %password%", user.AdditionalInfo)
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

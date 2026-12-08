@@ -1966,8 +1966,9 @@ func getUserFromTemplate(user dataprovider.User, template userTemplateFields) (d
 		vfolders = append(vfolders, vfolder)
 	}
 	user.VirtualFolders = vfolders
-	user.Description = replacePlaceholders(user.Description, replacements)
-	user.AdditionalInfo = replacePlaceholders(user.AdditionalInfo, replacements)
+	infoReplacements := map[string]string{"%username%": user.Username}
+	user.Description = replacePlaceholders(user.Description, infoReplacements)
+	user.AdditionalInfo = replacePlaceholders(user.AdditionalInfo, infoReplacements)
 	user.Filters.StartDirectory = replacePlaceholders(user.Filters.StartDirectory, replacements)
 
 	switch user.FsConfig.Provider {

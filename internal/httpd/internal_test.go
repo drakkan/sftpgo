@@ -2600,6 +2600,13 @@ func TestGetUserFromTemplate(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, userTemplate.VirtualFolders, 1)
 	require.Equal(t, "Folder"+username, userTemplate.VirtualFolders[0].Name)
+	// the password is not expanded in the fields stored in plain text
+	user.Description = "desc %username% %password%"
+	user.AdditionalInfo = "info %username% %password%"
+	userTemplate, err = getUserFromTemplate(user, templateFields)
+	require.NoError(t, err)
+	require.Equal(t, "desc "+username+" %password%", userTemplate.Description)
+	require.Equal(t, "info "+username+" %password%", userTemplate.AdditionalInfo)
 
 	user.FsConfig.Provider = sdk.CryptedFilesystemProvider
 	user.FsConfig.CryptConfig.Passphrase = kms.NewPlainSecret("%password%")
