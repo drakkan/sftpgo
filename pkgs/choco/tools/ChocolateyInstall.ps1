@@ -1,8 +1,8 @@
 ﻿$ErrorActionPreference  = 'Stop'
 $packageName    = 'sftpgo'
 $softwareName   = 'SFTPGo'
-$url            = 'https://github.com/drakkan/sftpgo/releases/download/v2.7.6/sftpgo_v2.7.6_windows_x86_64.exe'
-$checksum       = '63D29355DBCB7690BA1A2F58A4F8E6DB4320275C056E9D48141D258204BEC31B'
+$url            = 'https://github.com/drakkan/sftpgo/releases/download/v2.8.0/sftpgo_v2.8.0_windows_x86_64.exe'
+$checksum       = 'F4341290D8F4336532D97283A61E3828E4FA51DE01F4FDD4C57F18951A86E2C8'
 $silentArgs     = '/VERYSILENT'
 $validExitCodes = @(0)
 
