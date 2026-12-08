@@ -673,9 +673,10 @@ func getUsersForQuotaCheckQuery(numArgs int) string {
 	if sb.Len() > 0 {
 		sb.WriteString(")")
 	}
-	return fmt.Sprintf(`SELECT id,username,quota_size,used_quota_size,total_data_transfer,upload_data_transfer,
-		download_data_transfer,used_upload_data_transfer,used_download_data_transfer,filters FROM %s WHERE username IN %s`,
-		sqlTableUsers, sb.String())
+	return fmt.Sprintf(`SELECT u.id,u.username,u.quota_size,u.used_quota_size,u.total_data_transfer,u.upload_data_transfer,
+		u.download_data_transfer,u.used_upload_data_transfer,u.used_download_data_transfer,u.filters,r.name
+		FROM %s u LEFT JOIN %s r on r.id = u.role_id WHERE u.username IN %s`,
+		sqlTableUsers, sqlTableRoles, sb.String())
 }
 
 func getRecentlyUpdatedUsersQuery() string {

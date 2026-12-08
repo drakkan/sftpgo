@@ -1784,11 +1784,15 @@ func sqlCommonGetUsersRangeForQuotaCheck(usernames []string, dbHandle sqlQuerier
 	for rows.Next() {
 		var user User
 		var filters []byte
+		var role sql.NullString
 		err = rows.Scan(&user.ID, &user.Username, &user.QuotaSize, &user.UsedQuotaSize, &user.TotalDataTransfer,
 			&user.UploadDataTransfer, &user.DownloadDataTransfer, &user.UsedUploadDataTransfer,
-			&user.UsedDownloadDataTransfer, &filters)
+			&user.UsedDownloadDataTransfer, &filters, &role)
 		if err != nil {
 			return users, err
+		}
+		if role.Valid {
+			user.Role = role.String
 		}
 		var userFilters UserFilters
 		err = json.Unmarshal(filters, &userFilters)
