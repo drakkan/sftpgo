@@ -163,6 +163,15 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		time.Now().Add(60*time.Second),
 		time.Now().Add(60*time.Second),
 	)
+	if r.ProtoMajor == 1 {
+		defer func() {
+			responseControllerDeadlines(
+				http.NewResponseController(w),
+				time.Now().Add(60*time.Second),
+				time.Now().Add(60*time.Second),
+			)
+		}()
+	}
 	w.Header().Set("Server", version.GetServerVersion("/", false))
 	ipAddr := s.checkRemoteAddress(r)
 

@@ -1131,6 +1131,15 @@ func (s *httpdServer) parseHeaders(next http.Handler) http.Handler {
 			time.Now().Add(60*time.Second),
 			time.Now().Add(60*time.Second),
 		)
+		if r.ProtoMajor == 1 {
+			defer func() {
+				responseControllerDeadlines(
+					http.NewResponseController(w),
+					time.Now().Add(60*time.Second),
+					time.Now().Add(60*time.Second),
+				)
+			}()
+		}
 		w.Header().Set("Server", version.GetServerVersion("/", false))
 		ipAddr := util.GetIPFromRemoteAddress(r.RemoteAddr)
 		var ip net.IP
