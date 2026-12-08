@@ -2435,6 +2435,12 @@ func TestHTTPRuleActionBodyEscaping(t *testing.T) {
 		"text/json":                           1,
 		"application/vnd.api+json":            1,
 		"application/merge-patch+json ; a=b":  1,
+		"application/x-ndjson":                1,
+		"application/ndjson; charset=utf-8":   1,
+		"application/jsonl":                   1,
+		"application/x-jsonlines":             1,
+		"application/json-seq":                1,
+		"text/x-json":                         1,
 		"text/html; charset=utf-8":            2,
 		"application/x-www-form-urlencoded":   3,
 		"application/x-www-form-urlencoded; ": 3,
@@ -2526,6 +2532,18 @@ func TestHTTPRuleActionBodyEscaping(t *testing.T) {
 	assert.Len(t, jb, 3)
 	assert.Equal(t, params.ObjectName, jb["f"])
 	assert.Equal(t, string(metadata), jb["s"])
+	assert.Equal(t, "share", jb["o"].(map[string]any)["name"])
+	// newline delimited JSON, a value cannot add records
+	lines := strings.Split(getBody("application/x-ndjson",
+		`{"index":{}}`+lf+`{"f":"{{.ObjectName}}","o":{{.ObjectData}}}`+lf), lf)
+	require.Len(t, lines, 3)
+	assert.Equal(t, `{"index":{}}`, lines[0])
+	assert.Empty(t, lines[2])
+	clear(jb)
+	err = json.Unmarshal([]byte(lines[1]), &jb)
+	require.NoError(t, err)
+	assert.Len(t, jb, 2)
+	assert.Equal(t, params.ObjectName, jb["f"])
 	assert.Equal(t, "share", jb["o"].(map[string]any)["name"])
 	// HTML
 	assert.Equal(t, "<p>"+html.EscapeString(params.ObjectName)+"</p>", getBody("text/html", "<p>{{.ObjectName}}</p>"))

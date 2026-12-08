@@ -831,8 +831,8 @@ func getBodyEscapeMode(contentType string) int {
 	mediaType, _, _ := strings.Cut(strings.ToLower(contentType), ";")
 	mediaType = strings.TrimSpace(mediaType)
 	switch {
-	case strings.Contains(mediaType, "application/json"), mediaType == "text/json",
-		strings.HasSuffix(mediaType, "+json"):
+	case strings.Contains(mediaType, "json"):
+		// JSON based media types, including the line delimited ones
 		return 1
 	case mediaType == "text/html":
 		return 2
