@@ -377,7 +377,7 @@ func (s *httpdServer) handleWebClientTwoFactorRecoveryPost(w http.ResponseWriter
 			util.NewI18nError(dataprovider.ErrInvalidCredentials, util.I18nErrorInvalidCredentials))
 		return
 	}
-	if !userMerged.Filters.TOTPConfig.Enabled || !slices.Contains(userMerged.Filters.TOTPConfig.Protocols, common.ProtocolHTTP) {
+	if !isTOTPRequiredForHTTP(&userMerged) {
 		s.renderClientTwoFactorPage(w, r, util.NewI18nError(
 			util.NewValidationError("two factory authentication is not enabled"), util.I18n2FADisabled))
 		return
@@ -409,6 +409,16 @@ func (s *httpdServer) handleWebClientTwoFactorRecoveryPost(w http.ResponseWriter
 	_ = handleDefenderEventLoginFailed(ipAddr, dataprovider.ErrInvalidCredentials)
 	s.renderClientTwoFactorRecoveryPage(w, r,
 		util.NewI18nError(dataprovider.ErrInvalidCredentials, util.I18nErrorInvalidCredentials))
+}
+
+// isTOTPRequiredForHTTP returns true if the user has two-factor authentication
+// enabled and HTTP is included in the configured or in the required protocols
+func isTOTPRequiredForHTTP(user *dataprovider.User) bool {
+	if !user.Filters.TOTPConfig.Enabled {
+		return false
+	}
+	return slices.Contains(user.Filters.TOTPConfig.Protocols, common.ProtocolHTTP) ||
+		slices.Contains(user.Filters.TwoFactorAuthProtocols, common.ProtocolHTTP)
 }
 
 func (s *httpdServer) handleWebClientTwoFactorPost(w http.ResponseWriter, r *http.Request) {
@@ -445,7 +455,7 @@ func (s *httpdServer) handleWebClientTwoFactorPost(w http.ResponseWriter, r *htt
 		s.renderClientTwoFactorPage(w, r, util.NewI18nError(err, util.I18nErrorInvalidCredentials))
 		return
 	}
-	if !user.Filters.TOTPConfig.Enabled || !slices.Contains(user.Filters.TOTPConfig.Protocols, common.ProtocolHTTP) {
+	if !isTOTPRequiredForHTTP(&user) {
 		updateLoginMetrics(&user, dataprovider.LoginMethodPassword, ipAddr, common.ErrInternalFailure, r)
 		s.renderClientTwoFactorPage(w, r, util.NewI18nError(common.ErrInternalFailure, util.I18n2FADisabled))
 		return
@@ -783,8 +793,7 @@ func (s *httpdServer) loginUser(
 	c.Subject = user.GetSignature()
 
 	audience := tokenAudienceWebClient
-	if user.Filters.TOTPConfig.Enabled && slices.Contains(user.Filters.TOTPConfig.Protocols, common.ProtocolHTTP) &&
-		len(mfa.GetAvailableTOTPConfigs()) > 0 && !isSecondFactorAuth {
+	if isTOTPRequiredForHTTP(user) && len(mfa.GetAvailableTOTPConfigs()) > 0 && !isSecondFactorAuth {
 		audience = tokenAudienceWebClientPartial
 	}
 
@@ -911,7 +920,7 @@ func (s *httpdServer) getUserToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if user.Filters.TOTPConfig.Enabled && slices.Contains(user.Filters.TOTPConfig.Protocols, common.ProtocolHTTP) {
+	if isTOTPRequiredForHTTP(&user) {
 		passcode := r.Header.Get(otpHeaderCode)
 		if passcode == "" {
 			logger.Debug(logSender, "", "TOTP enabled for user %q and not passcode provided, authentication refused", user.Username)
