@@ -2334,8 +2334,7 @@ func GetActiveTransfers(from time.Time) ([]ActiveTransfer, error) {
 func AddSharedSession(session Session) error {
 	err := provider.addSharedSession(session)
 	if err != nil {
-		providerLog(logger.LevelError, "unable to add shared session, key %q, type: %v, err: %v",
-			session.Key, session.Type, err)
+		providerLog(logger.LevelError, "unable to add shared session, type: %v, err: %v", session.Type, err)
 	}
 	return err
 }
@@ -2346,8 +2345,7 @@ func AddSharedSession(session Session) error {
 func AddUniqueSharedSession(session Session) error {
 	err := provider.addUniqueSharedSession(session)
 	if err != nil && !errors.Is(err, ErrDuplicatedKey) {
-		providerLog(logger.LevelError, "unable to add unique shared session, key %q, type: %v, err: %v",
-			session.Key, session.Type, err)
+		providerLog(logger.LevelError, "unable to add unique shared session, type: %v, err: %v", session.Type, err)
 	}
 	return err
 }
@@ -2356,8 +2354,7 @@ func AddUniqueSharedSession(session Session) error {
 func DeleteSharedSession(key string, sessionType SessionType) error {
 	err := provider.deleteSharedSession(key, sessionType)
 	if err != nil && !errors.Is(err, util.ErrNotFound) {
-		providerLog(logger.LevelError, "unable to delete shared session, key %q, type: %v, err: %v",
-			key, sessionType, err)
+		providerLog(logger.LevelError, "unable to delete shared session, type: %v, err: %v", sessionType, err)
 	}
 	return err
 }

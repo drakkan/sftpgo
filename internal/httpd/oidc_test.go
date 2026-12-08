@@ -2543,6 +2543,7 @@ func TestOIDCWithLoginFormsDisabled(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, csrfClaims.Ref)
 	assert.NotEqual(t, tokenCookie, csrfClaims.Ref)
+	assert.Equal(t, getOIDCTokenID(tokenCookie), csrfClaims.Ref)
 	// we should be able to create admins without setting a password
 	adminUsername := "testAdmin"
 	form := make(url.Values)

@@ -483,6 +483,15 @@ func (t *oidcToken) getRoleFromField(claims map[string]any, roleField string) {
 	}
 }
 
+func getOIDCTokenID(cookie string) string {
+	hash := sha256.Sum256([]byte(cookie))
+	return hex.EncodeToString(hash[:])
+}
+
+func (t *oidcToken) getID() string {
+	return getOIDCTokenID(t.Cookie)
+}
+
 func (t *oidcToken) isAdmin() bool {
 	switch v := t.Role.(type) {
 	case string:
@@ -533,7 +542,7 @@ func (t *oidcToken) isExpired() bool {
 
 func (t *oidcToken) refresh(ctx context.Context, config OAuth2Config, verifier OIDCTokenVerifier, r *http.Request) error {
 	if t.RefreshToken == "" {
-		logger.Debug(logSender, "", "refresh token not set, unable to refresh cookie %q", t.Cookie)
+		logger.Debug(logSender, "", "refresh token not set, unable to refresh token with id %q", t.getID())
 		return errors.New("refresh token not set")
 	}
 	oauth2Token := oauth2.Token{
@@ -547,12 +556,12 @@ func (t *oidcToken) refresh(ctx context.Context, config OAuth2Config, verifier O
 
 	newToken, err := config.TokenSource(ctx, &oauth2Token).Token()
 	if err != nil {
-		logger.Debug(logSender, "", "unable to refresh token for cookie %q: %v", t.Cookie, err)
+		logger.Debug(logSender, "", "unable to refresh token with id %q: %v", t.getID(), err)
 		return err
 	}
 	rawIDToken, ok := newToken.Extra("id_token").(string)
 	if !ok {
-		logger.Debug(logSender, "", "the refreshed token has no id token, cookie %q", t.Cookie)
+		logger.Debug(logSender, "", "the refreshed token has no id token, token id %q", t.getID())
 		return errors.New("the refreshed token has no id token")
 	}
 
@@ -563,18 +572,18 @@ func (t *oidcToken) refresh(ctx context.Context, config OAuth2Config, verifier O
 	t.ExpiresAt = getOIDCTokenExpiration(newToken.Expiry)
 	idToken, err := verifier.Verify(ctx, rawIDToken)
 	if err != nil {
-		logger.Debug(logSender, "", "unable to verify refreshed id token for cookie %q: %v", t.Cookie, err)
+		logger.Debug(logSender, "", "unable to verify refreshed id token for token id %q: %v", t.getID(), err)
 		return err
 	}
 	if idToken.Nonce != "" && idToken.Nonce != t.Nonce {
-		logger.Warn(logSender, "", "unable to verify refreshed id token for cookie %q: nonce mismatch, expected: %q, actual: %q",
-			t.Cookie, t.Nonce, idToken.Nonce)
+		logger.Warn(logSender, "", "unable to verify refreshed id token for token id %q: nonce mismatch, expected: %q, actual: %q",
+			t.getID(), t.Nonce, idToken.Nonce)
 		return errors.New("the refreshed token nonce mismatch")
 	}
 	claims := make(map[string]any)
 	err = idToken.Claims(&claims)
 	if err != nil {
-		logger.Warn(logSender, "", "unable to get refreshed id token claims for cookie %q: %v", t.Cookie, err)
+		logger.Warn(logSender, "", "unable to get refreshed id token claims for token id %q: %v", t.getID(), err)
 		return err
 	}
 	sid, ok := claims["sid"].(string)
@@ -583,10 +592,10 @@ func (t *oidcToken) refresh(ctx context.Context, config OAuth2Config, verifier O
 	}
 	err = t.refreshUser(r)
 	if err != nil {
-		logger.Debug(logSender, "", "unable to refresh user after token refresh for cookie %q: %v", t.Cookie, err)
+		logger.Debug(logSender, "", "unable to refresh user after token refresh for token id %q: %v", t.getID(), err)
 		return err
 	}
-	logger.Debug(logSender, "", "oidc token refreshed for user %q, cookie %q", t.Username, t.Cookie)
+	logger.Debug(logSender, "", "oidc token refreshed for user %q, token id %q", t.Username, t.getID())
 	oidcMgr.addToken(*t)
 
 	return nil
@@ -720,13 +729,13 @@ func (s *httpdServer) validateOIDCToken(w http.ResponseWriter, r *http.Request, 
 	}
 	token, err := oidcMgr.getToken(cookie.Value)
 	if err != nil {
-		logger.Debug(logSender, "", "error getting oidc token associated with cookie %q: %v", cookie.Value, err)
+		logger.Debug(logSender, "", "error getting oidc token: %v", err)
 		doRedirect()
 		return oidcToken{}, errInvalidToken
 	}
 	if tokenValidationMode&tokenValidationModeUserSignature != 0 {
 		if err := token.checkSignature(); err != nil {
-			logger.Debug(logSender, "", "oidc token associated with cookie %q is no longer valid: %v", token.Cookie, err)
+			logger.Debug(logSender, "", "oidc token with id %q is no longer valid: %v", token.getID(), err)
 			oidcMgr.removeToken(token.Cookie)
 			doRedirect()
 			return oidcToken{}, errInvalidToken
@@ -734,13 +743,12 @@ func (s *httpdServer) validateOIDCToken(w http.ResponseWriter, r *http.Request, 
 	}
 	if ipAddr := util.GetIPFromRemoteAddress(r.RemoteAddr); tokenValidationMode&tokenValidationModeNoIPMatch == 0 &&
 		token.IP != ipAddr {
-		logger.Debug(logSender, "", "oidc token associated with cookie %q is not valid for IP address %q",
-			token.Cookie, ipAddr)
+		logger.Debug(logSender, "", "oidc token with id %q is not valid for IP address %q", token.getID(), ipAddr)
 		doRedirect()
 		return oidcToken{}, errInvalidToken
 	}
 	if token.isExpired() {
-		logger.Debug(logSender, "", "oidc token associated with cookie %q is expired", token.Cookie)
+		logger.Debug(logSender, "", "oidc token with id %q is expired", token.getID())
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
@@ -754,7 +762,7 @@ func (s *httpdServer) validateOIDCToken(w http.ResponseWriter, r *http.Request, 
 	}
 	if isAdmin {
 		if !token.isAdmin() {
-			logger.Debug(logSender, "", "oidc token associated with cookie %q is not valid for admin users", token.Cookie)
+			logger.Debug(logSender, "", "oidc token with id %q is not valid for admin users", token.getID())
 			setFlashMessage(w, r, newFlashMessage(
 				"Your OpenID token is not valid for the SFTPGo Web Admin UI. Please logout from your OpenID server and log-in as an SFTPGo admin",
 				util.I18nOIDCTokenInvalidAdmin,
@@ -765,7 +773,7 @@ func (s *httpdServer) validateOIDCToken(w http.ResponseWriter, r *http.Request, 
 		return token, nil
 	}
 	if token.isAdmin() {
-		logger.Debug(logSender, "", "oidc token associated with cookie %q is valid for admin users", token.Cookie)
+		logger.Debug(logSender, "", "oidc token with id %q is valid for admin users", token.getID())
 		setFlashMessage(w, r, newFlashMessage(
 			"Your OpenID token is not valid for the SFTPGo Web Client UI. Please logout from your OpenID server and log-in as an SFTPGo user",
 			util.I18nOIDCTokenInvalidUser,
@@ -793,8 +801,7 @@ func (s *httpdServer) oidcTokenAuthenticator(audience tokenAudience) func(next h
 				Role:                 token.TokenRole,
 				HideUserPageSections: token.HideUserPageSections,
 			}
-			cookieHash := sha256.Sum256([]byte(token.Cookie))
-			claims.ID = hex.EncodeToString(cookieHash[:])
+			claims.ID = token.getID()
 			if audience == tokenAudienceWebClient {
 				claims.MustSetTwoFactorAuth = token.MustSetTwoFactorAuth
 				claims.MustChangePassword = token.MustChangePassword
