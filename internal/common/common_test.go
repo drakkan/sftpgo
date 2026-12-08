@@ -2426,6 +2426,10 @@ func TestIPList(t *testing.T) {
 		{ip: "2001:4860:4860:0000:0000:0000:0000:8989", protocol: ProtocolFTP, expectedMatch: true, expectedMode: dataprovider.ListModeAllow, expectedErr: false},
 		{ip: "2001:4860:4860:0000:0000:0000:0000:89F1", protocol: ProtocolSSH, expectedMatch: true, expectedMode: dataprovider.ListModeAllow, expectedErr: false},
 		{ip: "2001:4860:4860:0000:0000:0000:0000:89F1", protocol: ProtocolHTTP, expectedMatch: false, expectedMode: 0, expectedErr: false},
+		// IPv4-mapped IPv6 addresses must be matched against the IPv4 entries only
+		{ip: "::ffff:1.1.1.1", protocol: ProtocolWebDAV, expectedMatch: false, expectedMode: 0, expectedErr: false},
+		{ip: "::ffff:192.168.0.3", protocol: ProtocolWebDAV, expectedMatch: true, expectedMode: dataprovider.ListModeAllow, expectedErr: false},
+		{ip: "::ffff:192.168.0.156", protocol: ProtocolSSH, expectedMatch: true, expectedMode: dataprovider.ListModeDeny, expectedErr: false},
 	}
 
 	for _, tc := range tests {

@@ -686,19 +686,18 @@ func sqlCommonGetListEntriesForIP(ip string, listType IPListType, dbHandle sqlQu
 	defer cancel()
 
 	var rows *sql.Rows
-	var err error
 
 	entries := make([]IPListEntry, 0, 2)
+	ipAddr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return entries, fmt.Errorf("invalid ip address %s", ip)
+	}
 	if config.Driver == PGSQLDataProviderName || config.Driver == CockroachDataProviderName {
-		rows, err = dbHandle.QueryContext(ctx, getIPListEntriesForIPQueryPg(), listType, ip)
+		rows, err = dbHandle.QueryContext(ctx, getIPListEntriesForIPQueryPg(), listType, ipAddr.Unmap().String())
 		if err != nil {
 			return entries, err
 		}
 	} else {
-		ipAddr, err := netip.ParseAddr(ip)
-		if err != nil {
-			return entries, fmt.Errorf("invalid ip address %s", ip)
-		}
 		var netType int
 		var ipBytes []byte
 		if ipAddr.Is4() || ipAddr.Is4In6() {
