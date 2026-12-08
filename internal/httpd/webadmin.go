@@ -1193,7 +1193,7 @@ func (s *httpdServer) renderFolderPage(w http.ResponseWriter, r *http.Request, f
 
 func getFoldersForTemplate(r *http.Request) []string {
 	var res []string
-	for k := range r.Form {
+	for _, k := range sortedRepeaterKeys(r.Form) {
 		if hasPrefixAndSuffix(k, "template_folders[", "][tpl_foldername]") {
 			r.Form.Add("tpl_foldername", r.Form.Get(k))
 		}
@@ -1816,7 +1816,7 @@ func getAdminFromPostFields(r *http.Request) (dataprovider.Admin, error) {
 		}
 		admin.Filters.Preferences.DefaultUsersExpiration = defaultUsersExpiration
 	}
-	for k := range r.Form {
+	for _, k := range sortedRepeaterKeys(r.Form) {
 		if hasPrefixAndSuffix(k, "groups[", "][group]") {
 			groupName := strings.TrimSpace(r.Form.Get(k))
 			if groupName != "" {
@@ -2018,7 +2018,7 @@ func getQuotaLimits(r *http.Request) (int64, int, error) {
 }
 
 func updateRepeaterFormFields(r *http.Request) {
-	for k := range r.Form {
+	for _, k := range sortedRepeaterKeys(r.Form) {
 		if hasPrefixAndSuffix(k, "public_keys[", "][public_key]") {
 			key := r.Form.Get(k)
 			if strings.TrimSpace(key) != "" {
@@ -2673,7 +2673,7 @@ func getEventRuleActionsFromPostFields(r *http.Request) []dataprovider.EventActi
 }
 
 func updateRepeaterFormRuleFields(r *http.Request) {
-	for k := range r.Form {
+	for _, k := range sortedRepeaterKeys(r.Form) {
 		if hasPrefixAndSuffix(k, "schedules[", "][schedule_hour]") {
 			base, _ := strings.CutSuffix(k, "[schedule_hour]")
 			r.Form.Add("schedule_hour", strings.TrimSpace(r.Form.Get(k)))

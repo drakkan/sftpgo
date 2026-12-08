@@ -1732,7 +1732,7 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 		return
 	}
 	if userMerged.CanManagePublicKeys() {
-		for k := range r.Form {
+		for _, k := range sortedRepeaterKeys(r.Form) {
 			if hasPrefixAndSuffix(k, "public_keys[", "][public_key]") {
 				r.Form.Add("public_keys", r.Form.Get(k))
 			}
@@ -1744,7 +1744,7 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 		user.PublicKeys = r.Form["public_keys"]
 	}
 	if userMerged.CanManageTLSCerts() {
-		for k := range r.Form {
+		for _, k := range sortedRepeaterKeys(r.Form) {
 			if hasPrefixAndSuffix(k, "tls_certs[", "][tls_cert]") {
 				r.Form.Add("tls_certs", r.Form.Get(k))
 			}
@@ -1765,7 +1765,7 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 		}
 		user.Email = strings.TrimSpace(r.Form.Get("email"))
 		user.Description = r.Form.Get("description")
-		for k := range r.Form {
+		for _, k := range sortedRepeaterKeys(r.Form) {
 			if hasPrefixAndSuffix(k, "additional_emails[", "][additional_email]") {
 				email := strings.TrimSpace(r.Form.Get(k))
 				if email != "" {
@@ -1803,7 +1803,7 @@ func getShareFromPostFields(r *http.Request) (*dataprovider.Share, error) {
 	if err := r.ParseForm(); err != nil {
 		return share, util.NewI18nError(err, util.I18nErrorInvalidForm)
 	}
-	for k := range r.Form {
+	for _, k := range sortedRepeaterKeys(r.Form) {
 		if hasPrefixAndSuffix(k, "paths[", "][path]") {
 			r.Form.Add("paths", r.Form.Get(k))
 		}

@@ -5193,6 +5193,32 @@ func TestRenameCopyFieldsOrder(t *testing.T) {
 	}
 }
 
+func TestUserRepeaterFieldsOrder(t *testing.T) {
+	const rows = 12
+	form := url.Values{}
+	// set in reverse to also cover the lexicographic order of "10" < "2"
+	for i := rows - 1; i >= 0; i-- {
+		base := fmt.Sprintf("src_bandwidth_limits[%d]", i)
+		form.Set(base+"[bandwidth_limit_sources]", fmt.Sprintf("10.%d.0.0/16", i))
+		form.Set(base+"[upload_bandwidth_source]", fmt.Sprintf("%d", i))
+		form.Set(base+"[download_bandwidth_source]", fmt.Sprintf("%d", i+rows))
+		form.Set(fmt.Sprintf("public_keys[%d][public_key]", i), fmt.Sprintf("key%d", i))
+	}
+	r := &http.Request{Form: form}
+	updateRepeaterFormFields(r)
+
+	limits, err := getBandwidthLimitsFromPostFields(r)
+	require.NoError(t, err)
+	require.Len(t, limits, rows)
+	require.Len(t, r.Form["public_keys"], rows)
+	for i := range rows {
+		assert.Equal(t, []string{fmt.Sprintf("10.%d.0.0/16", i)}, limits[i].Sources)
+		assert.Equal(t, int64(i), limits[i].UploadBandwidth)
+		assert.Equal(t, int64(i+rows), limits[i].DownloadBandwidth)
+		assert.Equal(t, fmt.Sprintf("key%d", i), r.Form["public_keys"][i])
+	}
+}
+
 func TestDisconnectAfterHandlerReturned(t *testing.T) {
 	var conn *Connection
 	handled := make(chan struct{})
