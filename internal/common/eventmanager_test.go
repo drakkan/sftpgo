@@ -2991,6 +2991,113 @@ func TestSyncActionStopOnFailureSkipsAsyncActions(t *testing.T) {
 	assert.Equal(t, []string{"/check", "/next", "/failure"}, getCalls())
 }
 
+func TestSyncRulesAsyncActionsConcurrencyLimit(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.URL.Path)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	countCalls := func(urlPath string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		count := 0
+		for _, c := range calls {
+			if c == urlPath {
+				count++
+			}
+		}
+		return count
+	}
+	newAction := func(name string, options dataprovider.EventActionOptions) dataprovider.EventAction {
+		action := dataprovider.EventAction{
+			BaseEventAction: dataprovider.BaseEventAction{
+				Name: name,
+				Type: dataprovider.ActionTypeHTTP,
+				Options: dataprovider.BaseEventActionOptions{
+					HTTPConfig: dataprovider.EventActionHTTPConfig{
+						Endpoint: server.URL + "/" + name,
+						Method:   http.MethodGet,
+						Timeout:  5,
+					},
+				},
+			},
+			Options: options,
+		}
+		action.BaseEventAction.Options.SetEmptySecretsIfNil()
+		return action
+	}
+	syncRule := dataprovider.EventRule{
+		Name: "sync only",
+		Actions: []dataprovider.EventAction{
+			newAction("sync", dataprovider.EventActionOptions{ExecuteSync: true}),
+			newAction("failure", dataprovider.EventActionOptions{IsFailureAction: true}),
+		},
+	}
+	rule := dataprovider.EventRule{
+		Name: "sync and async",
+		Actions: []dataprovider.EventAction{
+			newAction("sync", dataprovider.EventActionOptions{ExecuteSync: true}),
+			newAction("async", dataprovider.EventActionOptions{}),
+		},
+	}
+	idpRule := dataprovider.EventRule{
+		Name: "account check and failure",
+		Actions: []dataprovider.EventAction{
+			{
+				BaseEventAction: dataprovider.BaseEventAction{
+					Name: "check",
+					Type: dataprovider.ActionTypeIDPAccountCheck,
+				},
+			},
+			newAction("idpfailure", dataprovider.EventActionOptions{IsFailureAction: true}),
+		},
+	}
+	assert.False(t, hasRuleAsyncActions(&syncRule, nil, false))
+	assert.True(t, hasRuleAsyncActions(&syncRule, []string{"sync"}, true))
+	assert.True(t, hasRuleAsyncActions(&rule, nil, false))
+	assert.False(t, hasRuleAsyncActions(&rule, []string{"sync"}, true))
+
+	// take all the slots for the asynchronous tasks
+	for range cap(eventManager.concurrencyGuard) {
+		eventManager.addAsyncTask()
+	}
+	slotsReleased := false
+	releaseSlots := func() {
+		if !slotsReleased {
+			slotsReleased = true
+			for range cap(eventManager.concurrencyGuard) {
+				eventManager.removeAsyncTask()
+			}
+		}
+	}
+	defer releaseSlots()
+
+	// the sync actions are executed, the async and the failure ones have to
+	// wait for a free slot
+	numEvents := 5
+	for range numEvents {
+		err := executeSyncRulesActions([]dataprovider.EventRule{rule, syncRule}, EventParams{})
+		assert.NoError(t, err)
+	}
+	_, _, err := executeIDPAccountCheckRule(idpRule, EventParams{Event: "invalid"})
+	assert.Error(t, err)
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(t, 2*numEvents, countCalls("/sync"))
+	assert.Equal(t, 0, countCalls("/async"))
+	assert.Equal(t, 0, countCalls("/idpfailure"))
+
+	releaseSlots()
+	assert.Eventually(t, func() bool {
+		return countCalls("/async") == numEvents && countCalls("/idpfailure") == 1
+	}, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, 0, countCalls("/failure"))
+}
+
 func TestVirtualPathBase64Placeholders(t *testing.T) {
 	params := EventParams{
 		Event:             operationRename,

@@ -2872,7 +2872,10 @@ func executeIDPAccountCheckRule(rule dataprovider.EventRule, params EventParams)
 					action.Name, rule.Name, time.Since(startTime))
 			}
 			// execute async actions if any, including failure actions
-			go executeRuleAsyncActions(rule, paramsCopy, failedActions, err != nil && action.Options.StopOnFailure)
+			skipActions := err != nil && action.Options.StopOnFailure
+			if hasRuleAsyncActions(&rule, failedActions, skipActions) {
+				go executeRuleAsyncActionsTask(rule, paramsCopy, failedActions, skipActions)
+			}
 			return user, admin, err
 		}
 	}
@@ -2907,7 +2910,9 @@ func executeSyncRulesActions(rules []dataprovider.EventRule, params EventParams)
 			}
 		}
 		// execute async actions if any, including failure actions
-		go executeRuleAsyncActions(rule, paramsCopy, failedActions, stopped)
+		if hasRuleAsyncActions(&rule, failedActions, stopped) {
+			go executeRuleAsyncActionsTask(rule, paramsCopy, failedActions, stopped)
+		}
 	}
 
 	return errRes
@@ -2921,6 +2926,28 @@ func executeAsyncRulesActions(rules []dataprovider.EventRule, params EventParams
 	for _, rule := range rules {
 		executeRuleAsyncActions(rule, params.getACopy(), nil, false)
 	}
+}
+
+func hasRuleAsyncActions(rule *dataprovider.EventRule, failedActions []string, skipActions bool) bool {
+	for _, action := range rule.Actions {
+		if action.Options.IsFailureAction {
+			if len(failedActions) > 0 {
+				return true
+			}
+		} else if !skipActions && !action.Options.ExecuteSync {
+			return true
+		}
+	}
+	return false
+}
+
+func executeRuleAsyncActionsTask(rule dataprovider.EventRule, params *EventParams, failedActions []string,
+	skipActions bool,
+) {
+	eventManager.addAsyncTask()
+	defer eventManager.removeAsyncTask()
+
+	executeRuleAsyncActions(rule, params, failedActions, skipActions)
 }
 
 func executeRuleAsyncActions(rule dataprovider.EventRule, params *EventParams, failedActions []string,
