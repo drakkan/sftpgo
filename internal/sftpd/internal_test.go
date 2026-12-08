@@ -200,6 +200,14 @@ func TestGetOSOpenFlags(t *testing.T) {
 	// append flag should be ignored to allow resume
 	assert.NotEqual(t, 0, osFlags&os.O_WRONLY)
 	assert.NotEqual(t, 0, osFlags&os.O_EXCL)
+
+	// an append only open is a write without truncation, the flags must not be 0
+	// since vfs.Fs.Create truncates the file in this case
+	assert.Equal(t, os.O_WRONLY, getOSOpenFlags(sftp.FileOpenFlags{Append: true}))
+	assert.Equal(t, os.O_RDWR, getOSOpenFlags(sftp.FileOpenFlags{Read: true, Append: true}))
+	assert.Equal(t, os.O_WRONLY|os.O_CREATE, getOSOpenFlags(sftp.FileOpenFlags{Creat: true}))
+	assert.Equal(t, os.O_WRONLY|os.O_TRUNC, getOSOpenFlags(sftp.FileOpenFlags{Trunc: true}))
+	assert.Equal(t, os.O_RDWR|os.O_CREATE|os.O_TRUNC, getOSOpenFlags(sftp.FileOpenFlags{Read: true, Write: true, Creat: true, Trunc: true}))
 }
 
 func TestUploadResumeInvalidOffset(t *testing.T) {

@@ -647,11 +647,11 @@ func (c *Connection) updateQuotaAfterTruncate(requestPath string, fileSize int64
 }
 
 func getOSOpenFlags(requestFlags sftp.FileOpenFlags) (flags int) {
-	var osFlags int
-	if requestFlags.Read && requestFlags.Write {
-		osFlags |= os.O_RDWR
-	} else if requestFlags.Write {
-		osFlags |= os.O_WRONLY
+	// pkg/sftp calls the write handlers only if at least one of the Write,
+	// Append, Creat and Trunc flags is set
+	osFlags := os.O_WRONLY
+	if requestFlags.Read {
+		osFlags = os.O_RDWR
 	}
 	// we ignore Append flag since pkg/sftp use WriteAt that cannot work with os.O_APPEND
 	/*if requestFlags.Append {

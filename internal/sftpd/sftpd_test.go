@@ -1398,6 +1398,61 @@ func TestOpenReadWrite(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestOpenAppendNoTruncate(t *testing.T) {
+	usePubKey := false
+	u := getTestUser(usePubKey)
+	u.QuotaSize = 6553600
+	localUser, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	u = getTestSFTPUser(usePubKey)
+	u.QuotaSize = 6553600
+	sftpUser, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	testData := []byte("sample test data")
+	for _, user := range []dataprovider.User{localUser, sftpUser} {
+		conn, client, err := getSftpClient(user, usePubKey)
+		if assert.NoError(t, err) {
+			defer conn.Close()
+			defer client.Close()
+			sftpFile, err := client.OpenFile(testFileName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+			if assert.NoError(t, err) {
+				n, err := sftpFile.Write(testData)
+				assert.NoError(t, err)
+				assert.Equal(t, len(testData), n)
+				err = sftpFile.Close()
+				assert.NoError(t, err)
+			}
+			// the append flag without the write, create and truncate ones must not truncate the file
+			sftpFile, err = client.OpenFile(testFileName, os.O_RDONLY|os.O_APPEND)
+			if assert.NoError(t, err) {
+				err = sftpFile.Close()
+				assert.NoError(t, err)
+			}
+			info, err := client.Stat(testFileName)
+			if assert.NoError(t, err) {
+				assert.Equal(t, int64(len(testData)), info.Size())
+			}
+			user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, user.UsedQuotaFiles)
+			assert.Equal(t, int64(len(testData)), user.UsedQuotaSize)
+			// without the create flag a missing file is not created
+			_, err = client.OpenFile(testFileName+".missing", os.O_RDONLY|os.O_APPEND)
+			assert.ErrorIs(t, err, os.ErrNotExist)
+			_, err = client.Stat(testFileName + ".missing")
+			assert.ErrorIs(t, err, os.ErrNotExist)
+			err = client.Remove(testFileName)
+			assert.NoError(t, err)
+		}
+	}
+	_, err = httpdtest.RemoveUser(sftpUser, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(localUser, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(localUser.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestOpenReadWritePerm(t *testing.T) {
 	usePubKey := true
 	u := getTestUser(usePubKey)
