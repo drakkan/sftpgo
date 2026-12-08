@@ -17,10 +17,15 @@ package sftpd
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -168,6 +173,19 @@ func newMockOsFs(err, statErr error, atomicUpload bool, connectionID, rootDir st
 
 func TestRemoveNonexistentQuotaScan(t *testing.T) {
 	assert.False(t, common.QuotaScans.RemoveUserQuotaScan("username"))
+}
+
+func TestConnectionIDFromSessionID(t *testing.T) {
+	for _, size := range []int{0, 20, sha256.Size, sha512.Size384, sha512.Size} {
+		sessionID := make([]byte, size)
+		_, err := rand.Read(sessionID)
+		assert.NoError(t, err)
+		connID := getConnectionID(sessionID)
+		assert.Equal(t, hex.EncodeToString(sessionID[:min(size, sha256.Size)]), connID)
+		conn := common.NewBaseConnection(fmt.Sprintf("%s_%d", connID, int64(math.MaxInt64)), common.ProtocolSFTP,
+			"", "", dataprovider.User{})
+		assert.LessOrEqual(t, len(conn.GetID()), 100)
+	}
 }
 
 func TestGetOSOpenFlags(t *testing.T) {

@@ -60,6 +60,7 @@ const (
 	extraDataUserKey                  = "user"
 	extraDataKeyIDKey                 = "keyID"
 	extraDataLoginMethodKey           = "login_method"
+	maxSessionIDLen                   = 32
 )
 
 var (
@@ -267,7 +268,7 @@ func (c *Configuration) getServerConfig() *ssh.ServerConfig {
 		},
 		VerifiedPublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, signatureAlgorithm string) (*ssh.Permissions, error) {
 			if partialErr, ok := permissions.ExtraData[extraDataPartialSuccessErrKey]; ok {
-				logger.Info(logSender, hex.EncodeToString(conn.SessionID()), "user %q authenticated with partial success, signature algorithm %q",
+				logger.Info(logSender, getConnectionID(conn.SessionID()), "user %q authenticated with partial success, signature algorithm %q",
 					conn.User(), signatureAlgorithm)
 				return nil, partialErr.(error)
 			}
@@ -670,7 +671,7 @@ func (c *Configuration) AcceptInboundConnection(conn net.Conn, config *ssh.Serve
 
 	user := sconn.Permissions.ExtraData[extraDataUserKey].(dataprovider.User)
 	loginType := sconn.Permissions.ExtraData[extraDataLoginMethodKey].(string)
-	connectionID := hex.EncodeToString(sconn.SessionID())
+	connectionID := getConnectionID(sconn.SessionID())
 
 	sshConnection := common.NewSSHConnection(connectionID, sconn, &user, string(sconn.ClientVersion()),
 		conn.RemoteAddr().String())
@@ -927,10 +928,14 @@ func checkAuthError(ip string, err error) {
 	}
 }
 
+func getConnectionID(sessionID []byte) string {
+	return hex.EncodeToString(sessionID[:min(len(sessionID), maxSessionIDLen)])
+}
+
 func loginUser(user *dataprovider.User, loginMethod, publicKey string, conn ssh.ConnMetadata) (*ssh.Permissions, error) {
 	connectionID := ""
 	if conn != nil {
-		connectionID = hex.EncodeToString(conn.SessionID())
+		connectionID = getConnectionID(conn.SessionID())
 	}
 	if !filepath.IsAbs(user.HomeDir) {
 		logger.Warn(logSender, connectionID, "user %q has an invalid home dir: %q. Home dir must be an absolute path, login not allowed",
