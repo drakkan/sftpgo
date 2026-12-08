@@ -408,6 +408,10 @@ func checkTokenSignature(r *http.Request, token *jwt.Claims) error {
 	if _, ok := r.Context().Value(oidcTokenKey).(string); ok {
 		return nil
 	}
+	// the tokens issued by checkNodeToken have no account signature
+	if token.NodeID != "" {
+		return nil
+	}
 	var err error
 	if tokenValidationMode&tokenValidationModeUserSignature != 0 {
 		for _, audience := range token.Audience {

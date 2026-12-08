@@ -2839,6 +2839,35 @@ func TestShareTokenSignatureValidation(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestNodeTokenSignatureValidation(t *testing.T) {
+	oldMode := tokenValidationMode
+	defer func() { tokenValidationMode = oldMode }()
+
+	ipAddr := "127.0.0.1"
+	validate := func(username, nodeID string) (int, error) {
+		claims := &jwt.Claims{Username: username, NodeID: nodeID}
+		claims.ID = xid.New().String()
+		claims.Audience = []string{tokenAudienceAPI, ipAddr}
+		req, err := http.NewRequest(http.MethodGet, activeConnectionsPath, nil)
+		require.NoError(t, err)
+		req.RemoteAddr = ipAddr + ":1234"
+		req = req.WithContext(jwt.NewContext(req.Context(), claims, nil))
+		rr := httptest.NewRecorder()
+		err = validateJWTToken(rr, req, tokenAudienceAPI)
+		return rr.Code, err
+	}
+	for _, mode := range []int{tokenValidationModeDefault, tokenValidationModeUserSignature} {
+		tokenValidationMode = mode
+		for _, username := range []string{defaultAdminUsername, dataprovider.ActionExecutorSystem} {
+			_, err := validate(username, "node1")
+			assert.NoError(t, err)
+		}
+	}
+	code, err := validate(defaultAdminUsername, "")
+	assert.ErrorIs(t, err, errInvalidToken)
+	assert.Equal(t, http.StatusUnauthorized, code)
+}
+
 func TestDatabaseSharedSessions(t *testing.T) {
 	if !isSharedProviderSupported() {
 		t.Skip("this test it is not available with this provider")
