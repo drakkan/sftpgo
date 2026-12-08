@@ -3079,15 +3079,31 @@ func TestContentTypeGET(t *testing.T) {
 		true, testFileSize, client)
 	assert.NoError(t, err)
 	remotePath := fmt.Sprintf("http://%v/%v", webDavServerAddr, testFileName+".sftpgo")
-	req, err := http.NewRequest(http.MethodGet, remotePath, nil)
+	httpClient := httpclient.GetHTTPClient()
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		req, err := http.NewRequest(method, remotePath, nil)
+		if assert.NoError(t, err) {
+			req.SetBasicAuth(user.Username, defaultPassword)
+			resp, err := httpClient.Do(req)
+			if assert.NoError(t, err) {
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, "application/sftpgo", resp.Header.Get("Content-Type"))
+				assert.Equal(t, "attachment", resp.Header.Get("Content-Disposition"))
+				assert.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+				assert.Equal(t, "sandbox", resp.Header.Get("Content-Security-Policy"))
+				resp.Body.Close()
+			}
+		}
+	}
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%v/", webDavServerAddr), nil)
 	if assert.NoError(t, err) {
-		httpClient := httpclient.GetHTTPClient()
 		req.SetBasicAuth(user.Username, defaultPassword)
 		resp, err := httpClient.Do(req)
 		if assert.NoError(t, err) {
-			defer resp.Body.Close()
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			assert.Equal(t, "application/sftpgo", resp.Header.Get("Content-Type"))
+			assert.Empty(t, resp.Header.Get("Content-Disposition"))
+			assert.Empty(t, resp.Header.Get("Content-Security-Policy"))
+			resp.Body.Close()
 		}
 	}
 
