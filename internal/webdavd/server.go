@@ -20,6 +20,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -267,6 +269,10 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox")
 	}
 
+	if r.Method == http.MethodPut {
+		limitToExpectedEntityLength(r)
+	}
+
 	handler := webdav.Handler{
 		Prefix:     s.binding.Prefix,
 		FileSystem: connection,
@@ -494,4 +500,37 @@ func updateLoginMetrics(user *dataprovider.User, ip, loginMethod string, err err
 	}
 	metric.AddLoginResult(loginMethod, err)
 	dataprovider.ExecutePostLoginHook(user, loginMethod, ip, common.ProtocolWebDAV, err)
+}
+
+// expectedLengthReader fails a request body that does not have the length
+// announced in X-Expected-Entity-Length.
+type expectedLengthReader struct {
+	io.ReadCloser
+	remaining int64
+}
+
+func (r *expectedLengthReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	r.remaining -= int64(n)
+	if r.remaining < 0 {
+		// do not pass on the bytes past the announced length
+		n += int(r.remaining)
+		r.remaining = 0
+		return n, errors.New("request body is longer than X-Expected-Entity-Length")
+	}
+	if err == io.EOF && r.remaining > 0 {
+		return n, fmt.Errorf("request body ended %d bytes before X-Expected-Entity-Length: %w", r.remaining, io.ErrUnexpectedEOF)
+	}
+	return n, err
+}
+
+// limitToExpectedEntityLength makes an upload fail if its body does not have the
+// length in X-Expected-Entity-Length. macOS Finder sends chunked uploads with
+// this header and may end the body early when the upload fails on its side.
+func limitToExpectedEntityLength(r *http.Request) {
+	expected, err := strconv.ParseInt(r.Header.Get("X-Expected-Entity-Length"), 10, 64)
+	if err != nil || expected < 0 || r.Body == nil {
+		return
+	}
+	r.Body = &expectedLengthReader{ReadCloser: r.Body, remaining: expected}
 }
