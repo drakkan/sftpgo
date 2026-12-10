@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -2298,6 +2299,74 @@ func TestUploadErrors(t *testing.T) {
 
 	err = os.Remove(testFilePath)
 	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestUploadTruncatedExpectedEntityLength(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	common.Config.UploadMode = 1
+	defer func() {
+		common.Config.UploadMode = oldUploadMode
+	}()
+
+	user, _, err := httpdtest.AddUser(getTestUser(), http.StatusCreated)
+	assert.NoError(t, err)
+
+	// macOS Finder uploads with chunked encoding (ContentLength -1 below) and
+	// declares the file size in X-Expected-Entity-Length. A body that ends
+	// early must be rejected.
+	body := io.MultiReader(bytes.NewReader(make([]byte, 32*1024)))
+	req, err := http.NewRequest(http.MethodPut, fmt.Sprintf("http://%v/%v", webDavServerAddr, testFileName), body)
+	assert.NoError(t, err)
+	req.SetBasicAuth(user.Username, defaultPassword)
+	req.ContentLength = -1
+	req.Header.Set("X-Expected-Entity-Length", strconv.Itoa(1024*1024))
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	defer httpClient.CloseIdleConnections()
+	resp, err := httpClient.Do(req)
+	if assert.NoError(t, err) {
+		assert.NotEqual(t, http.StatusCreated, resp.StatusCode)
+		resp.Body.Close()
+	}
+	client := getWebDavClient(user, false, nil)
+	_, err = client.Stat(testFileName)
+	assert.Error(t, err)
+
+	// a body longer than announced is rejected too
+	req, err = http.NewRequest(http.MethodPut, fmt.Sprintf("http://%v/%v", webDavServerAddr, testFileName),
+		io.MultiReader(bytes.NewReader(make([]byte, 32*1024))))
+	assert.NoError(t, err)
+	req.SetBasicAuth(user.Username, defaultPassword)
+	req.ContentLength = -1
+	req.Header.Set("X-Expected-Entity-Length", strconv.Itoa(1024))
+	resp, err = httpClient.Do(req)
+	if assert.NoError(t, err) {
+		assert.NotEqual(t, http.StatusCreated, resp.StatusCode)
+		resp.Body.Close()
+	}
+	_, err = client.Stat(testFileName)
+	assert.Error(t, err)
+
+	// a body of the expected length is accepted
+	req, err = http.NewRequest(http.MethodPut, fmt.Sprintf("http://%v/%v", webDavServerAddr, testFileName),
+		io.MultiReader(bytes.NewReader(make([]byte, 32*1024))))
+	assert.NoError(t, err)
+	req.SetBasicAuth(user.Username, defaultPassword)
+	req.ContentLength = -1
+	req.Header.Set("X-Expected-Entity-Length", strconv.Itoa(32*1024))
+	resp, err = httpClient.Do(req)
+	if assert.NoError(t, err) {
+		assert.Equal(t, http.StatusCreated, resp.StatusCode)
+		resp.Body.Close()
+	}
+	info, err := client.Stat(testFileName)
+	if assert.NoError(t, err) {
+		assert.Equal(t, int64(32*1024), info.Size())
+	}
+
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
 	err = os.RemoveAll(user.GetHomeDir())
