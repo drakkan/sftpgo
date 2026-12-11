@@ -4865,6 +4865,57 @@ func TestValidateBaseURL(t *testing.T) {
 	}
 }
 
+func TestValidateDateTimeFormats(t *testing.T) {
+	tests := []struct {
+		name         string
+		dateFormat   string
+		timeFormat   string
+		expectedDate string
+		expectedTime string
+		expectErr    bool
+	}{
+		{name: "both empty", dateFormat: "", timeFormat: ""},
+		{name: "dash date 24h time", dateFormat: "DD-MM-YYYY", timeFormat: "HH:mm",
+			expectedDate: "DD-MM-YYYY", expectedTime: "HH:mm"},
+		{name: "ISO", dateFormat: "YYYY-MM-DD", timeFormat: "HH:mm:ss",
+			expectedDate: "YYYY-MM-DD", expectedTime: "HH:mm:ss"},
+		{name: "short tokens 12h", dateFormat: "D.M.YY", timeFormat: "h:mm A",
+			expectedDate: "D.M.YY", expectedTime: "h:mm A"},
+		{name: "only date", dateFormat: "DD/MM/YYYY", timeFormat: "",
+			expectedDate: "DD/MM/YYYY", expectedTime: defaultTimeFormat},
+		{name: "only time", dateFormat: "", timeFormat: "HH.mm",
+			expectedDate: defaultDateFormat, expectedTime: "HH.mm"},
+		{name: "unsupported token length", dateFormat: "DD-MMM-YYYY", timeFormat: "HH:mm", expectErr: true},
+		{name: "three digit year", dateFormat: "DD-MM-YYY", timeFormat: "HH:mm", expectErr: true},
+		{name: "single minute", dateFormat: "DD-MM-YYYY", timeFormat: "HH:m", expectErr: true},
+		{name: "invalid date char", dateFormat: "DD-MM-YYYY<", timeFormat: "HH:mm", expectErr: true},
+		{name: "time token in date", dateFormat: "DD-MM-YYYY HH", timeFormat: "HH:mm", expectErr: true},
+		{name: "date token in time", dateFormat: "DD-MM-YYYY", timeFormat: "DD HH:mm", expectErr: true},
+		{name: "quote in time", dateFormat: "DD-MM-YYYY", timeFormat: "HH:mm'", expectErr: true},
+		{name: "separators only date", dateFormat: "--", timeFormat: "HH:mm", expectErr: true},
+		{name: "separators only time", dateFormat: "DD-MM-YYYY", timeFormat: "::", expectErr: true},
+		{name: "too long", dateFormat: strings.Repeat("D", maxDateTimeFormatLen+1), timeFormat: "HH:mm",
+			expectErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &Binding{
+				DateFormat: tt.dateFormat,
+				TimeFormat: tt.timeFormat,
+			}
+			err := b.validateDateTimeFormats()
+			if tt.expectErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expectedDate, b.DateFormat)
+			assert.Equal(t, tt.expectedTime, b.TimeFormat)
+		})
+	}
+}
+
 func getCSRFTokenFromBody(body io.Reader) (string, error) {
 	doc, err := html.Parse(body)
 	if err != nil {
