@@ -94,6 +94,8 @@ const (
 	StatAttrSize   = 8
 )
 
+const maxClientVersionLength = 255
+
 // Transfer types
 const (
 	TransferUpload = iota
@@ -1539,6 +1541,13 @@ func (conns *ActiveConnections) IsNewConnectionAllowed(ipAddr, protocol string) 
 	return nil
 }
 
+func truncateClientVersion(version string) string {
+	if len(version) > maxClientVersionLength {
+		return version[:maxClientVersionLength]
+	}
+	return version
+}
+
 // GetStats returns stats for active connections
 func (conns *ActiveConnections) GetStats(role string) []ConnectionStatus {
 	conns.RLock()
@@ -1555,7 +1564,7 @@ func (conns *ActiveConnections) GetStats(role string) []ConnectionStatus {
 			stat := ConnectionStatus{
 				Username:       c.GetUsername(),
 				ConnectionID:   c.GetID(),
-				ClientVersion:  c.GetClientVersion(),
+				ClientVersion:  truncateClientVersion(c.GetClientVersion()),
 				RemoteAddress:  c.GetRemoteAddress(),
 				ConnectionTime: util.GetTimeAsMsSinceEpoch(c.GetConnectionTime()),
 				LastActivity:   util.GetTimeAsMsSinceEpoch(c.GetLastActivity()),
@@ -1575,7 +1584,7 @@ func (conns *ActiveConnections) GetStats(role string) []ConnectionStatus {
 		stats = append(stats, ConnectionStatus{
 			Username:       c.username,
 			ConnectionID:   c.GetID(),
-			ClientVersion:  c.clientVersion,
+			ClientVersion:  truncateClientVersion(c.clientVersion),
 			RemoteAddress:  c.remoteAddr,
 			ConnectionTime: util.GetTimeAsMsSinceEpoch(c.connectionTime),
 			LastActivity:   util.GetTimeAsMsSinceEpoch(c.GetLastActivity()),

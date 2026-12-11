@@ -1483,7 +1483,8 @@ func (s *httpdServer) setupRESTAPIRoutes() {
 						render.JSON(w, r, getServicesStatus())
 					})
 
-				router.With(s.checkPerms(dataprovider.PermAdminViewConnections)).Get(activeConnectionsPath, getActiveConnections)
+				router.With(s.checkPerms(dataprovider.PermAdminViewConnections), compressor.Handler).
+					Get(activeConnectionsPath, getActiveConnections)
 				router.With(s.checkPerms(dataprovider.PermAdminCloseConnections)).
 					Delete(activeConnectionsPath+"/{connectionID}", handleCloseConnection)
 				router.With(s.checkPerms(dataprovider.PermAdminQuotaScans)).Get(quotasBasePath+"/users/scans", getUsersQuotaScans)

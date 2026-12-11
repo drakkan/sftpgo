@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -75,6 +76,13 @@ func (c *fakeConnection) AddUser(user dataprovider.User) error {
 func (c *fakeConnection) Disconnect() error {
 	Connections.Remove(c.GetID())
 	return nil
+}
+
+func TestTruncateClientVersion(t *testing.T) {
+	assert.Equal(t, "SSH-2.0-OpenSSH_9.9", truncateClientVersion("SSH-2.0-OpenSSH_9.9"))
+	version := strings.Repeat("a", maxClientVersionLength)
+	assert.Equal(t, version, truncateClientVersion(version))
+	assert.Equal(t, version, truncateClientVersion(version+"b"))
 }
 
 func (c *fakeConnection) GetClientVersion() string {

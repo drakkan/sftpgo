@@ -55,6 +55,8 @@ var (
 	errNoClusterNodes  = errors.New("no cluster node defined")
 	activeNodeTimeDiff = -2 * time.Minute
 	nodeReqTimeout     = 8 * time.Second
+	// maximum size of a node response body, after decompression
+	maxNodeResponseSize int64 = 52428800
 )
 
 // NodeConfig defines the node configuration
@@ -228,7 +230,7 @@ func (n *Node) SendGetRequest(username, role, relativeURL string, permissions []
 	if resp.StatusCode < http.StatusOK || resp.StatusCode > http.StatusNoContent {
 		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10485760))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxNodeResponseSize))
 	if err != nil {
 		return fmt.Errorf("unable to read response body: %w", err)
 	}
