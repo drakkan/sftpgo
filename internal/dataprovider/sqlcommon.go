@@ -1435,6 +1435,14 @@ func sqlCommonAddUser(user *User, dbHandle *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	createdAt := util.GetTimeAsMsSinceEpoch(time.Now())
+	lastLogin := int64(0)
+	if user.IsRestore {
+		if user.CreatedAt > 0 {
+			createdAt = user.CreatedAt
+		}
+		lastLogin = user.LastLogin
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSQLQueryTimeout)
 	defer cancel()
 
@@ -1448,8 +1456,8 @@ func sqlCommonAddUser(user *User, dbHandle *sql.DB) error {
 		q := getAddUserQuery(user.Role)
 		_, err := tx.ExecContext(ctx, q, user.Username, user.Password, publicKeys, user.HomeDir, user.UID, user.GID,
 			user.MaxSessions, user.QuotaSize, user.QuotaFiles, permissions, user.UploadBandwidth,
-			user.DownloadBandwidth, user.Status, user.ExpirationDate, filters, fsConfig, user.AdditionalInfo,
-			user.Description, user.Email, util.GetTimeAsMsSinceEpoch(time.Now()), util.GetTimeAsMsSinceEpoch(time.Now()),
+			user.DownloadBandwidth, user.Status, lastLogin, user.ExpirationDate, filters, fsConfig, user.AdditionalInfo,
+			user.Description, user.Email, createdAt, util.GetTimeAsMsSinceEpoch(time.Now()),
 			user.UploadDataTransfer, user.DownloadDataTransfer, user.TotalDataTransfer, user.Role, user.LastPasswordChange)
 		if err != nil {
 			return err

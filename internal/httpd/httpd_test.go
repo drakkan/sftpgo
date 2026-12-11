@@ -9481,6 +9481,61 @@ func TestRestoreShares(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestRestoreUsers(t *testing.T) {
+	group := getTestGroup()
+	group.UserSettings.ExpiresIn = 30
+	group, _, err := httpdtest.AddGroup(group, http.StatusCreated)
+	assert.NoError(t, err)
+	user := getTestUser()
+	user.Groups = []sdk.GroupMapping{
+		{
+			Name: group.Name,
+			Type: sdk.GroupTypePrimary,
+		},
+	}
+	user.CreatedAt = util.GetTimeAsMsSinceEpoch(time.Now().Add(-40 * 24 * time.Hour))
+	user.LastLogin = util.GetTimeAsMsSinceEpoch(time.Now().Add(-35 * 24 * time.Hour))
+	backupData := dataprovider.BackupData{
+		Version: dataprovider.DumpVersion,
+		Users:   []dataprovider.User{user},
+	}
+	backupContent, err := json.Marshal(backupData)
+	assert.NoError(t, err)
+	_, _, err = httpdtest.LoaddataFromPostBody(backupContent, "0", "0", http.StatusOK)
+	assert.NoError(t, err)
+	restoredUser, _, err := httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, user.CreatedAt, restoredUser.CreatedAt)
+	assert.Equal(t, user.LastLogin, restoredUser.LastLogin)
+	assert.GreaterOrEqual(t, restoredUser.InactivityDays(time.Now()), 35)
+	// the user is still expired
+	_, err = getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.Error(t, err)
+	_, err = httpdtest.RemoveUser(restoredUser, http.StatusOK)
+	assert.NoError(t, err)
+
+	token, err := getJWTAPITokenFromTestServer(defaultTokenAuthUser, defaultTokenAuthPass)
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, userPath, bytes.NewBuffer(getUserAsJSON(t, user)))
+	assert.NoError(t, err)
+	setBearerForReq(req, token)
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusCreated, rr)
+	addedUser, _, err := httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Greater(t, addedUser.CreatedAt, user.CreatedAt)
+	assert.Equal(t, int64(0), addedUser.LastLogin)
+	_, err = getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+
+	_, err = httpdtest.RemoveUser(addedUser, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveGroup(group, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestLoaddataFromPostBody(t *testing.T) {
 	mappedPath := filepath.Join(os.TempDir(), "restored_folder")
 	folderName := filepath.Base(mappedPath)

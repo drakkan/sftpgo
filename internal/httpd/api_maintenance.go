@@ -550,6 +550,7 @@ func RestoreUsers(users []dataprovider.User, inputFile string, mode, scanQuota i
 				disconnectUser(user.Username, executor, role)
 			}
 		} else {
+			user.IsRestore = true
 			err = dataprovider.AddUser(&user, executor, ipAddress, role)
 			logger.Debug(logSender, "", "adding new user: %q, dump file: %q, error: %v", user.Username, inputFile, err)
 		}

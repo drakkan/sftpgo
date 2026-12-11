@@ -712,10 +712,15 @@ func (p *BoltProvider) addUser(user *User) error {
 		user.UsedQuotaFiles = 0
 		user.UsedUploadDataTransfer = 0
 		user.UsedDownloadDataTransfer = 0
-		user.LastLogin = 0
 		user.FirstDownload = 0
 		user.FirstUpload = 0
-		user.CreatedAt = util.GetTimeAsMsSinceEpoch(time.Now())
+		if !user.IsRestore {
+			user.LastLogin = 0
+			user.CreatedAt = 0
+		}
+		if user.CreatedAt <= 0 {
+			user.CreatedAt = util.GetTimeAsMsSinceEpoch(time.Now())
+		}
 		user.UpdatedAt = util.GetTimeAsMsSinceEpoch(time.Now())
 		if err := p.addUserToRole(user.Username, user.Role, rolesBucket); err != nil {
 			return err

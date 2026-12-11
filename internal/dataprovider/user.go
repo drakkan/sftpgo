@@ -153,6 +153,9 @@ type User struct {
 	fsCache *fsCache `json:"-"`
 	// true if group settings are already applied for this user
 	groupSettingsApplied bool `json:"-"`
+	// set for restores, a user added from a backup keeps its creation time and
+	// last login
+	IsRestore bool `json:"-"`
 	// plainPassword is true if the password is the one provided at login and
 	// so it is plain text, even if it looks like a hash
 	plainPassword bool `json:"-"`
