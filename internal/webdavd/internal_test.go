@@ -911,6 +911,53 @@ func TestTransferReadWriteErrors(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestTransferReadAfterError(t *testing.T) {
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			HomeDir: filepath.Clean(os.TempDir()),
+		},
+	}
+	user.Permissions = make(map[string][]string)
+	user.Permissions["/"] = []string{dataprovider.PermAny}
+	r, w, err := pipeat.Pipe()
+	require.NoError(t, err)
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := w.Write([]byte("1234567890"))
+		if err == nil {
+			err = w.Close()
+		}
+		writeDone <- err
+	}()
+	fs := newMockOsFs(true, "connID", user.HomeDir, r, nil)
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection(fs.ConnectionID(), common.ProtocolWebDAV, "", "", user),
+	}
+	testFilePath := filepath.Join(user.HomeDir, testFile)
+	baseTransfer := common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
+		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedDLSize: 4})
+	davFile := newWebDavFile(baseTransfer, nil, nil)
+	buf := make([]byte, 4)
+	n, err := davFile.Read(buf)
+	assert.NoError(t, err)
+	assert.Equal(t, 4, n)
+	n, err = davFile.Read(buf)
+	assert.ErrorIs(t, err, common.ErrReadQuotaExceeded)
+	assert.Equal(t, 4, n)
+	n, err = davFile.Read(buf)
+	assert.ErrorIs(t, err, common.ErrReadQuotaExceeded)
+	assert.Equal(t, 0, n)
+	_, err = davFile.Seek(0, io.SeekStart)
+	assert.ErrorIs(t, err, common.ErrReadQuotaExceeded)
+	n, err = davFile.Read(buf)
+	assert.ErrorIs(t, err, common.ErrReadQuotaExceeded)
+	assert.Equal(t, 0, n)
+	assert.Equal(t, int64(8), davFile.BytesSent.Load())
+	assert.Error(t, davFile.Close())
+	assert.Len(t, connection.GetTransfers(), 0)
+	assert.NoError(t, <-writeDone)
+}
+
 func TestTransferSeek(t *testing.T) {
 	user := dataprovider.User{
 		BaseUser: sdk.BaseUser{
@@ -1023,6 +1070,8 @@ func TestTransferSeek(t *testing.T) {
 	assert.NoError(t, err)
 
 	// the transferred bytes survive a seek, the read position does not depend on them
+	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
+		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
 	r, _, err = pipeat.Pipe()
 	assert.NoError(t, err)
 	davFile = newWebDavFile(baseTransfer, nil, nil)
@@ -1036,6 +1085,8 @@ func TestTransferSeek(t *testing.T) {
 	err = davFile.Close()
 	assert.NoError(t, err)
 	// nothing is opened by a seek or a read after the file is closed
+	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
+		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
 	r, _, err = pipeat.Pipe()
 	assert.NoError(t, err)
 	davFile = newWebDavFile(baseTransfer, nil, nil)

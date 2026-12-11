@@ -185,6 +185,9 @@ func (f *webDavFile) Read(p []byte) (n int, err error) {
 		}
 	}
 	f.Connection.UpdateLastActivity()
+	if err := f.GetTransferError(); err != nil {
+		return 0, f.ConvertError(err)
+	}
 
 	// the file is read sequentially we don't need to check for concurrent reads and so
 	// lock the transfer while opening the remote file
@@ -300,6 +303,9 @@ func (f *webDavFile) seekFile(offset int64, whence int) (int64, error) {
 // It returns the new offset and an error, if any.
 func (f *webDavFile) Seek(offset int64, whence int) (int64, error) {
 	f.Connection.UpdateLastActivity()
+	if err := f.GetTransferError(); err != nil {
+		return 0, f.ConvertError(err)
+	}
 	if err := f.checkFile(); err != nil {
 		return 0, err
 	}

@@ -57,6 +57,9 @@ func newTransfer(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, p
 // Read reads the contents to downloads.
 func (t *transfer) Read(p []byte) (n int, err error) {
 	t.Connection.UpdateLastActivity()
+	if err := t.GetTransferError(); err != nil {
+		return 0, t.ConvertError(err)
+	}
 
 	n, err = t.reader.Read(p)
 	t.BytesSent.Add(int64(n))

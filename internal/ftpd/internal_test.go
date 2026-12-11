@@ -1018,6 +1018,50 @@ func TestUploadSeekExceedsLimit(t *testing.T) {
 	assert.Len(t, connection.GetTransfers(), 0)
 }
 
+func TestDownloadReadAfterError(t *testing.T) {
+	testfile := filepath.Join(os.TempDir(), "testfile_read_after_error")
+	data := []byte("1234567890")
+	err := os.WriteFile(testfile, data, 0666)
+	require.NoError(t, err)
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "user",
+			HomeDir:  filepath.Clean(os.TempDir()),
+		},
+	}
+	user.Permissions = make(map[string][]string)
+	user.Permissions["/"] = []string{dataprovider.PermAny}
+	mockCC := &mockFTPClientContext{}
+	connID := fmt.Sprintf("%v", mockCC.ID())
+	fs := newMockOsFs(connID, user.GetHomeDir())
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection(connID, common.ProtocolFTP, "", "", user),
+	}
+	file, err := os.Open(testfile)
+	require.NoError(t, err)
+	baseTransfer := common.NewBaseTransfer(file, connection.BaseConnection, nil, testfile, testfile,
+		"/testfile_read_after_error", common.TransferDownload, 0, 0, 0, 0, false, fs,
+		dataprovider.TransferQuota{AllowedDLSize: 4})
+	tr := newTransfer(baseTransfer, nil, nil, 0)
+	buf := make([]byte, 4)
+	n, err := tr.Read(buf)
+	assert.NoError(t, err)
+	assert.Equal(t, 4, n)
+	// the limit is exceeded, the error is returned together with the data
+	n, err = tr.Read(buf)
+	assert.ErrorIs(t, err, common.ErrReadQuotaExceeded)
+	assert.Equal(t, 4, n)
+	// a reader that ignores an error returned with some data, such as the
+	// ASCII converter, must not be able to read more data
+	n, err = tr.Read(buf)
+	assert.ErrorIs(t, err, common.ErrReadQuotaExceeded)
+	assert.Equal(t, 0, n)
+	assert.Equal(t, int64(8), tr.BytesSent.Load())
+	assert.Error(t, tr.Close())
+	assert.Len(t, connection.GetTransfers(), 0)
+	assert.NoError(t, os.Remove(testfile))
+}
+
 func TestVerifyTLSConnection(t *testing.T) {
 	oldCertMgr := certMgr.Load()
 
