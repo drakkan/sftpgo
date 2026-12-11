@@ -286,7 +286,10 @@ func sqlCommonGetAPIKeyByID(keyID string, dbHandle sqlQuerier) (APIKey, error) {
 	if err != nil {
 		return apiKey, err
 	}
-	return getAPIKeyWithRelatedFields(ctx, apiKey, dbHandle)
+	if isAPIKeyOwnerMissing(apiKey) {
+		return apiKey, util.NewRecordNotFoundError(fmt.Sprintf("the owner of API key %q does not exist", apiKey.KeyID))
+	}
+	return apiKey, nil
 }
 
 func sqlCommonAddAPIKey(apiKey *APIKey, dbHandle *sql.DB) error {
@@ -362,19 +365,14 @@ func sqlCommonGetAPIKeys(limit, offset int, order string, dbHandle sqlQuerier) (
 		if err != nil {
 			return apiKeys, err
 		}
+		if isAPIKeyOwnerMissing(k) {
+			continue
+		}
 		k.HideConfidentialData()
 		apiKeys = append(apiKeys, k)
 	}
-	err = rows.Err()
-	if err != nil {
-		return apiKeys, err
-	}
-	apiKeys, err = getRelatedValuesForAPIKeys(ctx, apiKeys, dbHandle, APIKeyScopeAdmin)
-	if err != nil {
-		return apiKeys, err
-	}
 
-	return getRelatedValuesForAPIKeys(ctx, apiKeys, dbHandle, APIKeyScopeUser)
+	return apiKeys, rows.Err()
 }
 
 func sqlCommonDumpAPIKeys(dbHandle sqlQuerier) ([]APIKey, error) {
@@ -394,18 +392,13 @@ func sqlCommonDumpAPIKeys(dbHandle sqlQuerier) ([]APIKey, error) {
 		if err != nil {
 			return apiKeys, err
 		}
+		if isAPIKeyOwnerMissing(k) {
+			continue
+		}
 		apiKeys = append(apiKeys, k)
 	}
-	err = rows.Err()
-	if err != nil {
-		return apiKeys, err
-	}
-	apiKeys, err = getRelatedValuesForAPIKeys(ctx, apiKeys, dbHandle, APIKeyScopeAdmin)
-	if err != nil {
-		return apiKeys, err
-	}
 
-	return getRelatedValuesForAPIKeys(ctx, apiKeys, dbHandle, APIKeyScopeUser)
+	return apiKeys, rows.Err()
 }
 
 func sqlCommonGetAdminByUsername(username string, dbHandle sqlQuerier) (Admin, error) {
@@ -2167,10 +2160,10 @@ func getShareFromDbRow(row sqlScanner) (Share, error) {
 func getAPIKeyFromDbRow(row sqlScanner) (APIKey, error) {
 	var apiKey APIKey
 	var userID, adminID sql.NullInt64
-	var description sql.NullString
+	var description, username, adminUsername sql.NullString
 
 	err := row.Scan(&apiKey.KeyID, &apiKey.Name, &apiKey.Key, &apiKey.Scope, &apiKey.CreatedAt, &apiKey.UpdatedAt,
-		&apiKey.LastUseAt, &apiKey.ExpiresAt, &description, &userID, &adminID)
+		&apiKey.LastUseAt, &apiKey.ExpiresAt, &description, &userID, &adminID, &username, &adminUsername)
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -2188,8 +2181,20 @@ func getAPIKeyFromDbRow(row sqlScanner) (APIKey, error) {
 	if description.Valid {
 		apiKey.Description = description.String
 	}
+	if username.Valid {
+		apiKey.User = username.String
+	}
+	if adminUsername.Valid {
+		apiKey.Admin = adminUsername.String
+	}
 
 	return apiKey, nil
+}
+
+// isAPIKeyOwnerMissing returns true if the API key is bound to a user or an
+// admin that does not exist
+func isAPIKeyOwnerMissing(apiKey APIKey) bool {
+	return (apiKey.userID > 0 && apiKey.User == "") || (apiKey.adminID > 0 && apiKey.Admin == "")
 }
 
 func getAdminFromDbRow(row sqlScanner) (Admin, error) {
@@ -3273,70 +3278,6 @@ func sqlCommonGetFolderUsedQuota(mappedPath string, dbHandle *sql.DB) (int, int6
 		return 0, 0, err
 	}
 	return usedFiles, usedSize, err
-}
-
-func getAPIKeyWithRelatedFields(ctx context.Context, apiKey APIKey, dbHandle sqlQuerier) (APIKey, error) {
-	var apiKeys []APIKey
-	var err error
-
-	scope := APIKeyScopeAdmin
-	if apiKey.userID > 0 {
-		scope = APIKeyScopeUser
-	}
-	apiKeys, err = getRelatedValuesForAPIKeys(ctx, []APIKey{apiKey}, dbHandle, scope)
-	if err != nil {
-		return apiKey, err
-	}
-	if len(apiKeys) > 0 {
-		apiKey = apiKeys[0]
-	}
-	if (apiKey.userID > 0 && apiKey.User == "") || (apiKey.adminID > 0 && apiKey.Admin == "") {
-		return apiKey, util.NewRecordNotFoundError(fmt.Sprintf("the owner of API key %q does not exist", apiKey.KeyID))
-	}
-	return apiKey, nil
-}
-
-func getRelatedValuesForAPIKeys(ctx context.Context, apiKeys []APIKey, dbHandle sqlQuerier, scope APIKeyScope) ([]APIKey, error) {
-	if len(apiKeys) == 0 {
-		return apiKeys, nil
-	}
-	values := make(map[int64]string)
-	var q string
-	if scope == APIKeyScopeUser {
-		q = getRelatedUsersForAPIKeysQuery(apiKeys)
-	} else {
-		q = getRelatedAdminsForAPIKeysQuery(apiKeys)
-	}
-	rows, err := dbHandle.QueryContext(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var valueID int64
-		var valueName string
-		err = rows.Scan(&valueID, &valueName)
-		if err != nil {
-			return apiKeys, err
-		}
-		values[valueID] = valueName
-	}
-	err = rows.Err()
-	if err != nil {
-		return apiKeys, err
-	}
-	if len(values) == 0 {
-		return apiKeys, nil
-	}
-	for idx := range apiKeys {
-		ref := &apiKeys[idx]
-		if scope == APIKeyScopeUser {
-			ref.User = values[ref.userID]
-		} else {
-			ref.Admin = values[ref.adminID]
-		}
-	}
-	return apiKeys, nil
 }
 
 func sqlCommonGetAPIKeyRelatedIDs(apiKey *APIKey) (sql.NullInt64, sql.NullInt64, error) {

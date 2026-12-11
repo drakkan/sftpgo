@@ -31,7 +31,7 @@ const (
 		"u.used_upload_data_transfer,u.used_download_data_transfer,u.deleted_at,u.first_download,u.first_upload,r.name,u.last_password_change"
 	selectFolderFields = "id,path,used_quota_size,used_quota_files,last_quota_update,name,description,filesystem"
 	selectAdminFields  = "a.id,a.username,a.password,a.status,a.email,a.permissions,a.filters,a.additional_info,a.description,a.created_at,a.updated_at,a.last_login,r.name"
-	selectAPIKeyFields = "key_id,name,api_key,scope,created_at,updated_at,last_use_at,expires_at,description,user_id,admin_id"
+	selectAPIKeyFields = "k.key_id,k.name,k.api_key,k.scope,k.created_at,k.updated_at,k.last_use_at,k.expires_at,k.description,k.user_id,k.admin_id,u.username,a.username"
 	selectShareFields  = "s.share_id,s.name,s.description,s.scope,s.paths,u.username,s.created_at,s.updated_at,s.last_use_at," +
 		"s.expires_at,s.password,s.max_tokens,s.used_tokens,s.allow_from"
 	selectGroupFields       = "id,name,description,created_at,updated_at,user_settings"
@@ -567,16 +567,19 @@ func getDeleteShareQuery() string {
 }
 
 func getAPIKeyByIDQuery() string {
-	return fmt.Sprintf(`SELECT %s FROM %s WHERE key_id = %s`, selectAPIKeyFields, sqlTableAPIKeys, sqlPlaceholders[0])
+	return fmt.Sprintf(`SELECT %s FROM %s k LEFT JOIN %s u ON u.id = k.user_id LEFT JOIN %s a ON a.id = k.admin_id WHERE k.key_id = %s`,
+		selectAPIKeyFields, sqlTableAPIKeys, sqlTableUsers, sqlTableAdmins, sqlPlaceholders[0])
 }
 
 func getAPIKeysQuery(order string) string {
-	return fmt.Sprintf(`SELECT %s FROM %s ORDER BY key_id %s LIMIT %s OFFSET %s`, selectAPIKeyFields, sqlTableAPIKeys,
+	return fmt.Sprintf(`SELECT %s FROM %s k LEFT JOIN %s u ON u.id = k.user_id LEFT JOIN %s a ON a.id = k.admin_id
+		ORDER BY k.key_id %s LIMIT %s OFFSET %s`, selectAPIKeyFields, sqlTableAPIKeys, sqlTableUsers, sqlTableAdmins,
 		order, sqlPlaceholders[0], sqlPlaceholders[1])
 }
 
 func getDumpAPIKeysQuery() string {
-	return fmt.Sprintf(`SELECT %s FROM %s`, selectAPIKeyFields, sqlTableAPIKeys)
+	return fmt.Sprintf(`SELECT %s FROM %s k LEFT JOIN %s u ON u.id = k.user_id LEFT JOIN %s a ON a.id = k.admin_id`,
+		selectAPIKeyFields, sqlTableAPIKeys, sqlTableUsers, sqlTableAdmins)
 }
 
 func getAddAPIKeyQuery() string {
@@ -594,48 +597,6 @@ func getUpdateAPIKeyQuery() string {
 
 func getDeleteAPIKeyQuery() string {
 	return fmt.Sprintf(`DELETE FROM %s WHERE key_id = %s`, sqlTableAPIKeys, sqlPlaceholders[0])
-}
-
-func getRelatedUsersForAPIKeysQuery(apiKeys []APIKey) string {
-	var sb strings.Builder
-	for _, k := range apiKeys {
-		if k.userID == 0 {
-			continue
-		}
-		if sb.Len() == 0 {
-			sb.WriteString("(")
-		} else {
-			sb.WriteString(",")
-		}
-		sb.WriteString(strconv.FormatInt(k.userID, 10))
-	}
-	if sb.Len() > 0 {
-		sb.WriteString(")")
-	} else {
-		sb.WriteString("(0)")
-	}
-	return fmt.Sprintf(`SELECT id,username FROM %s WHERE id IN %s ORDER BY username`, sqlTableUsers, sb.String())
-}
-
-func getRelatedAdminsForAPIKeysQuery(apiKeys []APIKey) string {
-	var sb strings.Builder
-	for _, k := range apiKeys {
-		if k.adminID == 0 {
-			continue
-		}
-		if sb.Len() == 0 {
-			sb.WriteString("(")
-		} else {
-			sb.WriteString(",")
-		}
-		sb.WriteString(strconv.FormatInt(k.adminID, 10))
-	}
-	if sb.Len() > 0 {
-		sb.WriteString(")")
-	} else {
-		sb.WriteString("(0)")
-	}
-	return fmt.Sprintf(`SELECT id,username FROM %s WHERE id IN %s ORDER BY username`, sqlTableAdmins, sb.String())
 }
 
 func getUserByUsernameQuery(role string) string {
