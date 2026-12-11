@@ -212,6 +212,32 @@ func (e *IPListEntry) checkProtocols() {
 	e.Protocols = 0
 }
 
+// NormalizeIPOrNet rewrites IPOrNet as the network it defines, in canonical form:
+// host bits cleared, IPv4-mapped addresses as IPv4 and IPv6 addresses
+// lowercase and compressed. Single IPs get the full prefix length. Invalid
+// values are left unchanged
+func (e *IPListEntry) NormalizeIPOrNet() {
+	var prefix netip.Prefix
+	if !strings.Contains(e.IPOrNet, "/") {
+		addr, err := netip.ParseAddr(e.IPOrNet)
+		if err != nil || addr.Zone() != "" {
+			return
+		}
+		prefix = netip.PrefixFrom(addr, addr.BitLen())
+	} else {
+		var err error
+		prefix, err = netip.ParsePrefix(e.IPOrNet)
+		if err != nil {
+			return
+		}
+	}
+	prefix = prefix.Masked()
+	if prefix.Addr().Is4In6() {
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	e.IPOrNet = prefix.String()
+}
+
 func (e *IPListEntry) validate() error {
 	if err := CheckIPListType(e.Type); err != nil {
 		return err

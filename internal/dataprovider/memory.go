@@ -3184,6 +3184,7 @@ func (p *MemoryProvider) restoreConfigs(dump *BackupData) error {
 func (p *MemoryProvider) restoreIPListEntries(dump *BackupData) error {
 	for idx := range dump.IPLists {
 		entry := dump.IPLists[idx]
+		entry.NormalizeIPOrNet()
 		_, err := p.ipListEntryExists(entry.IPOrNet, entry.Type)
 		if err == nil {
 			err = UpdateIPListEntry(&entry, ActionExecutorSystem, "", "")

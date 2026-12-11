@@ -462,6 +462,10 @@ func RestoreIPListEntries(entries []dataprovider.IPListEntry, inputFile string, 
 	for idx := range entries {
 		entry := entries[idx]
 		e, err := dataprovider.IPListEntryExists(entry.IPOrNet, entry.Type)
+		if err != nil {
+			entry.NormalizeIPOrNet()
+			e, err = dataprovider.IPListEntryExists(entry.IPOrNet, entry.Type)
+		}
 		if err == nil {
 			if mode == 1 {
 				logger.Debug(logSender, "", "loaddata mode 1, existing IP list entry %s-%s not updated",

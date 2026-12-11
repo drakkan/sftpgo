@@ -2134,7 +2134,9 @@ func TestBasicIPListEntriesHandling(t *testing.T) {
 	assert.NoError(t, err)
 	entry.Mode = dataprovider.ListModeAllow
 	_, _, err = httpdtest.AddIPListEntry(entry, http.StatusCreated)
-	assert.NoError(t, err)
+	// the network is stored in canonical form
+	assert.Error(t, err)
+	entry.IPOrNet = "2001:4860:4860::8800/120"
 	entry.Protocols = 3
 	entry3, _, err := httpdtest.UpdateIPListEntry(entry, http.StatusOK)
 	assert.NoError(t, err)
@@ -2184,19 +2186,19 @@ func TestSearchIPListEntries(t *testing.T) {
 			Protocols: 0,
 		},
 		{
-			IPOrNet:   "192.168.0.1/24",
+			IPOrNet:   "192.168.1.0/24",
 			Type:      dataprovider.IPListTypeAllowList,
 			Mode:      dataprovider.ListModeAllow,
 			Protocols: 0,
 		},
 		{
-			IPOrNet:   "192.168.0.2/24",
+			IPOrNet:   "192.168.2.0/24",
 			Type:      dataprovider.IPListTypeAllowList,
 			Mode:      dataprovider.ListModeAllow,
 			Protocols: 5,
 		},
 		{
-			IPOrNet:   "192.168.0.3/24",
+			IPOrNet:   "192.168.3.0/24",
 			Type:      dataprovider.IPListTypeAllowList,
 			Mode:      dataprovider.ListModeAllow,
 			Protocols: 8,
@@ -2234,12 +2236,12 @@ func TestSearchIPListEntries(t *testing.T) {
 	results, _, err = httpdtest.GetIPListEntries(dataprovider.IPListTypeAllowList, "", "", dataprovider.OrderDESC, 20, http.StatusOK)
 	assert.NoError(t, err)
 	if assert.Equal(t, len(entries), len(results)) {
-		assert.Equal(t, "192.168.0.3/24", results[0].IPOrNet)
+		assert.Equal(t, "192.168.3.0/24", results[0].IPOrNet)
 	}
-	results, _, err = httpdtest.GetIPListEntries(dataprovider.IPListTypeAllowList, "", "192.168.0.1/24", dataprovider.OrderASC, 1, http.StatusOK)
+	results, _, err = httpdtest.GetIPListEntries(dataprovider.IPListTypeAllowList, "", "192.168.1.0/24", dataprovider.OrderASC, 1, http.StatusOK)
 	assert.NoError(t, err)
 	if assert.Equal(t, 1, len(results), results) {
-		assert.Equal(t, "192.168.0.2/24", results[0].IPOrNet)
+		assert.Equal(t, "192.168.2.0/24", results[0].IPOrNet)
 	}
 	results, _, err = httpdtest.GetIPListEntries(dataprovider.IPListTypeAllowList, "", "10.8.2.0/24", dataprovider.OrderDESC, 1, http.StatusOK)
 	assert.NoError(t, err)
@@ -2261,6 +2263,82 @@ func TestSearchIPListEntries(t *testing.T) {
 
 	for _, e := range entries {
 		_, err := httpdtest.RemoveIPListEntry(e, http.StatusOK)
+		assert.NoError(t, err)
+	}
+}
+
+func TestIPListEntriesNormalization(t *testing.T) {
+	token, err := getJWTAPITokenFromTestServer(defaultTokenAuthUser, defaultTokenAuthPass)
+	assert.NoError(t, err)
+	listType := dataprovider.IPListTypeAllowList
+	for _, tc := range []struct {
+		ipOrNet  string
+		expected string
+	}{
+		{"10.9.1.1/16", "10.9.0.0/16"},
+		{"2001:DB8:0::1", "2001:db8::1/128"},
+		{"::ffff:10.10.1.1/112", "10.10.0.0/16"},
+	} {
+		asJSON, err := json.Marshal(dataprovider.IPListEntry{
+			IPOrNet: tc.ipOrNet,
+			Type:    listType,
+			Mode:    dataprovider.ListModeAllow,
+		})
+		assert.NoError(t, err)
+		req, err := http.NewRequest(http.MethodPost, ipListsPath+"/"+strconv.Itoa(int(listType)), bytes.NewBuffer(asJSON))
+		assert.NoError(t, err)
+		setBearerForReq(req, token)
+		rr := executeRequest(req)
+		checkResponseCode(t, http.StatusCreated, rr)
+		assert.Equal(t, ipListsPath+"/"+strconv.Itoa(int(listType))+"/"+url.PathEscape(tc.expected),
+			rr.Header().Get("Location"))
+		_, _, err = httpdtest.GetIPListEntry(tc.expected, listType, http.StatusOK)
+		assert.NoError(t, err)
+	}
+	// another spelling of an existing network
+	_, _, err = httpdtest.AddIPListEntry(dataprovider.IPListEntry{
+		IPOrNet: "10.9.2.2/16",
+		Type:    listType,
+		Mode:    dataprovider.ListModeAllow,
+	}, http.StatusConflict)
+	assert.NoError(t, err)
+	// a dump with two spellings of the same network restores a single entry
+	backupData := dataprovider.BackupData{
+		IPLists: []dataprovider.IPListEntry{
+			{
+				IPOrNet:     "10.11.1.1/16",
+				Type:        listType,
+				Mode:        dataprovider.ListModeAllow,
+				Description: "first",
+			},
+			{
+				IPOrNet:     "10.11.0.0/16",
+				Type:        listType,
+				Mode:        dataprovider.ListModeAllow,
+				Description: "second",
+			},
+		},
+		Version: dataprovider.DumpVersion,
+	}
+	backupContent, err := json.Marshal(backupData)
+	assert.NoError(t, err)
+	backupFilePath := filepath.Join(backupsPath, "backup_iplist_normalization.json")
+	err = os.WriteFile(backupFilePath, backupContent, os.ModePerm)
+	assert.NoError(t, err)
+	for range 2 {
+		_, _, err = httpdtest.Loaddata(backupFilePath, "", "", http.StatusOK)
+		assert.NoError(t, err)
+		entry, _, err := httpdtest.GetIPListEntry("10.11.0.0/16", listType, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, "second", entry.Description)
+		_, _, err = httpdtest.GetIPListEntry("10.11.1.1/16", listType, http.StatusNotFound)
+		assert.NoError(t, err)
+	}
+	err = os.Remove(backupFilePath)
+	assert.NoError(t, err)
+
+	for _, ipOrNet := range []string{"10.9.0.0/16", "2001:db8::1/128", "10.10.0.0/16", "10.11.0.0/16"} {
+		_, err = httpdtest.RemoveIPListEntry(dataprovider.IPListEntry{IPOrNet: ipOrNet, Type: listType}, http.StatusOK)
 		assert.NoError(t, err)
 	}
 }
@@ -23279,7 +23357,7 @@ func TestAllowList(t *testing.T) {
 			Protocols: 0,
 		},
 		{
-			IPOrNet:   "192.8.7.0/22",
+			IPOrNet:   "192.8.4.0/22",
 			Type:      dataprovider.IPListTypeAllowList,
 			Mode:      dataprovider.ListModeAllow,
 			Protocols: 8,
@@ -28692,7 +28770,7 @@ func TestWebIPListEntries(t *testing.T) {
 	checkResponseCode(t, http.StatusOK, rr)
 
 	entry := dataprovider.IPListEntry{
-		IPOrNet:     "12.34.56.78/20",
+		IPOrNet:     "12.34.48.0/20",
 		Type:        dataprovider.IPListTypeDefender,
 		Mode:        dataprovider.ListModeDeny,
 		Description: "note",

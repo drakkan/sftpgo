@@ -1740,8 +1740,9 @@ func ShareExists(shareID, username string) (Share, error) {
 	return provider.shareExists(shareID, username)
 }
 
-// AddIPListEntry adds a new IP list entry
+// AddIPListEntry adds a new IP list entry, storing IPOrNet in canonical form
 func AddIPListEntry(entry *IPListEntry, executor, ipAddress, executorRole string) error {
+	entry.NormalizeIPOrNet()
 	err := provider.addIPListEntry(entry)
 	if err == nil {
 		executeAction(operationAdd, executor, ipAddress, actionObjectIPListEntry, entry.getName(), executorRole, entry)

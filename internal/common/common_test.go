@@ -2486,6 +2486,7 @@ func TestIPList(t *testing.T) {
 		e := entries[idx]
 		err := dataprovider.AddIPListEntry(&e, "", "", "")
 		assert.NoError(t, err)
+		entries[idx].IPOrNet = e.IPOrNet
 	}
 	tests := []test{
 		{ip: "1.1.1.1", protocol: ProtocolSSH, expectedMatch: false, expectedMode: 0, expectedErr: false},
