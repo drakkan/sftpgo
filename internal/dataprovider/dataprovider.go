@@ -1472,7 +1472,7 @@ func GetUserAfterIDPAuth(username, ip, protocol string, oidcTokenFields *map[str
 // executed if the last login is not recent
 func GetUserAfterAPIKeyAuth(username, ip, protocol string) (User, error) {
 	user, err := GetUserWithGroupSettings(username, "")
-	if err != nil || config.PreLoginHook == "" || isLastActivityRecent(user.LastLogin, user.getLastLoginDelay()) {
+	if err != nil || config.PreLoginHook == "" || isLastActivityRecent(user.LastLogin, lastLoginMinDelay) {
 		return user, err
 	}
 	user, err = executePreLoginHook(user.Username, LoginMethodPassword, ip, protocol, nil)

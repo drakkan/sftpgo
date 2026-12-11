@@ -15312,6 +15312,73 @@ func TestPreLoginHookAPIKeyAuth(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestPreLoginHookAPIKeyAuthExternalAuthCache(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	preLoginPath := filepath.Join(homeBasePath, "prelogin.sh")
+	extAuthPath := filepath.Join(homeBasePath, "extauth.sh")
+	err := os.WriteFile(preLoginPath, getExitCodeScriptContent(1), os.ModePerm)
+	assert.NoError(t, err)
+	err = os.WriteFile(extAuthPath, getExitCodeScriptContent(1), os.ModePerm)
+	assert.NoError(t, err)
+	providerConf := dataprovider.GetProviderConfig()
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	newProviderConf := providerConf
+	newProviderConf.PreLoginHook = preLoginPath
+	newProviderConf.ExternalAuthHook = extAuthPath
+	err = dataprovider.Initialize(newProviderConf, configDir, true)
+	assert.NoError(t, err)
+
+	// the external auth cache time does not extend the period in which API key
+	// logins skip the pre-login hook
+	u := getTestUser()
+	u.Filters.AllowAPIKeyAuth = true
+	u.Filters.ExternalAuthCacheTime = 3600
+	u.LastLogin = util.GetTimeAsMsSinceEpoch(time.Now().Add(-15 * time.Minute))
+	backupData := dataprovider.BackupData{
+		Version: dataprovider.DumpVersion,
+		Users:   []dataprovider.User{u},
+	}
+	backupContent, err := json.Marshal(backupData)
+	assert.NoError(t, err)
+	_, _, err = httpdtest.LoaddataFromPostBody(backupContent, "0", "0", http.StatusOK)
+	assert.NoError(t, err)
+	user, _, err := httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, u.LastLogin, user.LastLogin)
+	assert.Equal(t, u.Filters.ExternalAuthCacheTime, user.Filters.ExternalAuthCacheTime)
+	apiKey, _, err := httpdtest.AddAPIKey(dataprovider.APIKey{
+		Name:  "name",
+		Scope: dataprovider.APIKeyScopeUser,
+		User:  user.Username,
+	}, http.StatusCreated)
+	assert.NoError(t, err)
+
+	req, err := http.NewRequest(http.MethodGet, userDirsPath, nil)
+	assert.NoError(t, err)
+	setAPIKeyForReq(req, apiKey.Key, "")
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusUnauthorized, rr)
+
+	_, err = httpdtest.RemoveAPIKey(apiKey, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = os.Remove(preLoginPath)
+	assert.NoError(t, err)
+	err = os.Remove(extAuthPath)
+	assert.NoError(t, err)
+}
+
 func TestPostConnectHook(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")
