@@ -29,3 +29,5 @@ func init() {
 func initializeSQLiteProvider(_ string) error {
 	return errors.New("SQLite disabled at build time")
 }
+
+func sqlitePeriodicMaintenance() {}

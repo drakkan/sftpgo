@@ -478,10 +478,7 @@ func initializeSQLiteProvider(basePath string) error {
 	providerLog(logger.LevelDebug, "sqlite database handle created, connection string: %q", connectionString)
 	dbHandle.SetMaxOpenConns(1)
 	provider = &SQLiteProvider{dbHandle: dbHandle}
-	if err := checkSQLiteForeignKeys(dbHandle); err != nil {
-		return err
-	}
-	return executePragmaOptimize(dbHandle)
+	return checkSQLiteForeignKeys(dbHandle)
 }
 
 func checkSQLiteForeignKeys(dbHandle *sql.DB) error {
@@ -1088,12 +1085,20 @@ func (p *SQLiteProvider) normalizeError(err error, fieldType int) error {
 	return err
 }
 
-func executePragmaOptimize(dbHandle *sql.DB) error {
+func sqlitePeriodicMaintenance() {
+	p, ok := provider.(*SQLiteProvider)
+	if !ok || p == nil || p.dbHandle == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSQLQueryTimeout)
 	defer cancel()
 
-	_, err := dbHandle.ExecContext(ctx, "PRAGMA optimize;")
-	return err
+	start := time.Now()
+	if _, err := p.dbHandle.ExecContext(ctx, "PRAGMA optimize;"); err != nil {
+		providerLog(logger.LevelWarn, "sqlite PRAGMA optimize failed after %s: %v", time.Since(start), err)
+		return
+	}
+	providerLog(logger.LevelDebug, "sqlite PRAGMA optimize done in %s", time.Since(start))
 }
 
 func updateSQLiteDatabaseFromV33(dbHandle *sql.DB) error {

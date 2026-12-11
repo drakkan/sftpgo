@@ -68,6 +68,11 @@ func startScheduler() error {
 	if err != nil {
 		return fmt.Errorf("unable to schedule nodes cleanup: %w", err)
 	}
+	if config.Driver == SQLiteDataProviderName {
+		if _, err := scheduler.AddFunc("@every 1h", sqlitePeriodicMaintenance); err != nil {
+			return fmt.Errorf("unable to schedule sqlite periodic maintenance: %w", err)
+		}
+	}
 	scheduler.Start()
 	return nil
 }
