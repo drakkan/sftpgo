@@ -2235,7 +2235,7 @@ func UpdateUserPassword(username, plainPwd, executor, ipAddress, role string) er
 	if err := provider.updateUser(&user, user.UpdatedAt); err != nil {
 		return err
 	}
-	webDAVUsersCache.swap(&user, plainPwd)
+	webDAVUsersCache.swap(&user, "")
 	executeAction(operationUpdate, executor, ipAddress, actionObjectUser, username, role, &user)
 	return nil
 }

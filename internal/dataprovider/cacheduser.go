@@ -96,6 +96,11 @@ func (cache *usersCache) swap(userRef *User, plainPassword string) {
 			delete(cache.users, user.Username)
 			return
 		}
+		if cachedUser.User.Filters.Hooks != user.Filters.Hooks {
+			providerLog(logger.LevelDebug, "hooks settings changed for user %q, removing from cache", user.Username)
+			delete(cache.users, user.Username)
+			return
+		}
 		if plainPassword != "" {
 			cachedUser.Password = plainPassword
 		} else {

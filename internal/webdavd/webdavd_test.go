@@ -1785,6 +1785,29 @@ func TestCheckPwdHookCachedUser(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NoError(t, checkBasicFunc(otherClient))
 	assert.Error(t, checkBasicFunc(client))
+	// a password change removes the cached user
+	newPwdUser := user
+	newPwdUser.Password = "new password"
+	err = dataprovider.UpdateUserPassword(user.Username, newPwdUser.Password, "", "", "")
+	assert.NoError(t, err)
+	_, ok = dataprovider.GetCachedWebDAVUser(user.Username)
+	assert.False(t, ok)
+	newPwdClient := getWebDavClient(newPwdUser, false, nil)
+	assert.Error(t, checkBasicFunc(newPwdClient))
+	assert.Error(t, checkBasicFunc(otherClient))
+	// enabling the hook again for the user removes the cached user
+	user.Filters.Hooks.CheckPasswordDisabled = true
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	assert.NoError(t, checkBasicFunc(newPwdClient))
+	_, ok = dataprovider.GetCachedWebDAVUser(user.Username)
+	assert.True(t, ok)
+	user.Filters.Hooks.CheckPasswordDisabled = false
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	_, ok = dataprovider.GetCachedWebDAVUser(user.Username)
+	assert.False(t, ok)
+	assert.Error(t, checkBasicFunc(newPwdClient))
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
