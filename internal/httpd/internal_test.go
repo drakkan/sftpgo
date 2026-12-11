@@ -5196,6 +5196,25 @@ func TestEventsCSVFormulaInjection(t *testing.T) {
 	for _, c := range benign {
 		assert.False(t, strings.HasPrefix(c, "'"), "benign cell must not be modified: %q", c)
 	}
+
+	// a spreadsheet may also split a field on semicolons, tabs, commas and
+	// line breaks, a formula after them must be neutralized too
+	for _, sep := range []string{";", "\t", ",", "\n", "\r\n", "; ", ";\""} {
+		row := (&fsEvent{
+			Timestamp: time.Now().UnixNano(), Action: "upload",
+			Username: safe + sep + payload, VirtualPath: "/" + safe + sep + payload,
+			Protocol: "SFTP", IP: "127.0.0.1",
+		}).getCSVData()
+		assert.Equal(t, "/"+safe+sep+"'"+payload, row[2], "separator %q", sep)
+		assert.Equal(t, safe+sep+"'"+payload, row[7], "separator %q", sep)
+	}
+	row := (&fsEvent{
+		Timestamp: time.Now().UnixNano(), Action: "rename",
+		Username: "a;b", VirtualPath: "/a, b/c-d", VirtualTargetPath: "/e=f",
+		Protocol: "SFTP", IP: "127.0.0.1",
+	}).getCSVData()
+	assert.Equal(t, "/a, b/c-d => /e=f", row[2])
+	assert.Equal(t, "a;b", row[7])
 }
 
 // fakeDirLister returns the configured batches in order, the last one with

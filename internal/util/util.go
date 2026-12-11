@@ -139,18 +139,38 @@ var bytesSizeTable = map[string]uint64{
 	"e":  eByte,
 }
 
-// sanitizeCSVField neutralizes leading characters that spreadsheet
-// applications interpret as the start of a formula, mitigating CSV
-// formula injection when exporting user-controlled data.
+// sanitizeCSVField neutralizes the characters that spreadsheet applications
+// interpret as the start of a formula, at the start of the field and after the
+// separators that importers may split on, mitigating CSV formula injection when
+// exporting user-controlled data.
 func sanitizeCSVField(s string) string {
 	if s == "" {
 		return s
 	}
+	var sb strings.Builder
+	sb.Grow(len(s) + 1)
 	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
+	case '\t', '\r':
+		sb.WriteByte('\'')
 	}
-	return s
+	cellStart := true
+	for i := range len(s) {
+		switch s[i] {
+		case ';', '\t', ',', '\n', '\r':
+			cellStart = true
+		case ' ', '"':
+			// skipped by the importers before the value
+		case '=', '+', '-', '@':
+			if cellStart {
+				sb.WriteByte('\'')
+			}
+			cellStart = false
+		default:
+			cellStart = false
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
 }
 
 // SanitizeCSVRow neutralizes spreadsheet formula triggers in each value of
