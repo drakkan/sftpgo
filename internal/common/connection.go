@@ -115,12 +115,10 @@ func (c *BaseConnection) getUserCreatedAt() int64 {
 	return c.User.CreatedAt
 }
 
-// isAccessAllowed returns true if the user's access conditions are met
+// isAccessAllowed returns true if the time based access restrictions of the
+// connection's user allow access now
 func (c *BaseConnection) isAccessAllowed() bool {
-	if err := c.User.CheckLoginConditions(); err != nil {
-		return false
-	}
-	return true
+	return c.User.CheckAccessTime() == nil
 }
 
 // GetProtocol returns the protocol for the connection

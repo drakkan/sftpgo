@@ -408,6 +408,12 @@ func (u *User) CheckLoginConditions() error {
 	if err := u.CheckAccountValidity(); err != nil {
 		return err
 	}
+	return u.CheckAccessTime()
+}
+
+// CheckAccessTime returns an error if the time based access restrictions do not
+// allow access now
+func (u *User) CheckAccessTime() error {
 	if u.isTimeBasedAccessAllowed(time.Now()) {
 		return nil
 	}

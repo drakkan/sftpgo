@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1418,6 +1419,122 @@ func TestMaxConnectionPerHost(t *testing.T) {
 	Config.defender = oldDefender
 }
 
+func TestIdleChannelsCloseTimeout(t *testing.T) {
+	configCopy := Config
+	Config.IdleTimeout = 1
+	Config.idleTimeoutAsDuration = time.Minute
+	timeoutCopy := idleChannelsCloseTimeout
+	idleChannelsCloseTimeout = 200 * time.Millisecond
+	defer func() {
+		Config = configCopy
+		idleChannelsCloseTimeout = timeoutCopy
+	}()
+
+	user := dataprovider.User{BaseUser: sdk.BaseUser{Username: "stalled_user", Status: 1}}
+	// the idle channels of these SSH connections close only after the
+	// transport is closed, as when the client stops reading
+	var stalled []*atomic.Bool
+	for i := range 20 {
+		id := fmt.Sprintf("sshstalled%d", i)
+		transportClosed := make(chan struct{})
+		isClosed := &atomic.Bool{}
+		stalled = append(stalled, isClosed)
+		Connections.AddSSHConnection(NewSSHConnection(id, closerFunc(func() error {
+			if isClosed.CompareAndSwap(false, true) {
+				Connections.RemoveSSHConnection(id)
+				close(transportClosed)
+			}
+			return nil
+		}), &dataprovider.User{}, "", ""))
+		idle := &blockingDisconnectConn{
+			fakeConnection:  &fakeConnection{BaseConnection: NewBaseConnection(id+"_1", ProtocolSFTP, "", "", user)},
+			transportClosed: transportClosed,
+		}
+		idle.lastActivity.Store(time.Now().Add(-time.Hour).UnixNano())
+		require.NoError(t, Connections.Add(idle))
+		active := &fakeConnection{BaseConnection: NewBaseConnection(id+"_2", ProtocolSFTP, "", "", user)}
+		require.NoError(t, Connections.Add(active))
+	}
+	// the idle channel of this SSH connection closes at once
+	pipeConn, _ := net.Pipe()
+	sshNetConn := &customNetConn{Conn: pipeConn, id: "sshreading"}
+	Connections.AddSSHConnection(NewSSHConnection(sshNetConn.id, sshNetConn, &dataprovider.User{}, "", ""))
+	idle := &fakeConnection{BaseConnection: NewBaseConnection("sshreading_1", ProtocolSFTP, "", "", user)}
+	idle.lastActivity.Store(time.Now().Add(-time.Hour).UnixNano())
+	require.NoError(t, Connections.Add(idle))
+	active := &fakeConnection{BaseConnection: NewBaseConnection("sshreading_2", ProtocolSFTP, "", "", user)}
+	require.NoError(t, Connections.Add(active))
+
+	start := time.Now()
+	Connections.checkIdles()
+	assert.Less(t, time.Since(start), time.Second)
+	for _, isClosed := range stalled {
+		assert.True(t, isClosed.Load())
+	}
+	assert.False(t, sshNetConn.isClosed)
+	// the pending channel closes end once their SSH connection is closed
+	assert.Eventually(t, func() bool { return len(Connections.GetStats("")) == 21 }, time.Second, 50*time.Millisecond)
+	stats := Connections.GetStats("")
+	for _, stat := range stats {
+		assert.True(t, strings.HasSuffix(stat.ConnectionID, "_2"), stat.ConnectionID)
+	}
+
+	for _, stat := range stats {
+		Connections.Remove(stat.ConnectionID)
+	}
+	require.NoError(t, sshNetConn.Close())
+}
+
+func TestCheckAccountsAccessTime(t *testing.T) {
+	u := &dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:    "acc_access_time",
+			Password:    "pwd",
+			HomeDir:     filepath.Join(os.TempDir(), "acc_access_time"),
+			Status:      1,
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+	}
+	require.NoError(t, dataprovider.AddUser(u, "", "", ""))
+	user, err := dataprovider.UserExists(u.Username, "")
+	require.NoError(t, err)
+	allowed := &fakeConnection{BaseConnection: NewBaseConnection("acc_time_1", ProtocolFTP, "", "", user)}
+	require.NoError(t, Connections.Add(allowed))
+	// the account validity is the stored one: the expiration was extended
+	expiredUser := user
+	expiredUser.ExpirationDate = util.GetTimeAsMsSinceEpoch(time.Now().Add(-1 * time.Hour))
+	extended := &fakeConnection{BaseConnection: NewBaseConnection("acc_time_2", ProtocolFTP, "", "", expiredUser)}
+	require.NoError(t, Connections.Add(extended))
+	// the login conditions are the ones loaded with the connection
+	now := time.Now().UTC()
+	if dataprovider.UseLocalTime() {
+		now = time.Now().Local()
+	}
+	user.Filters.AccessTime = []sdk.TimePeriod{
+		{
+			DayOfWeek: (int(now.Weekday()) + 1) % 7,
+			From:      "00:00",
+			To:        "23:59",
+		},
+	}
+	pipeConn, _ := net.Pipe()
+	sshNetConn := &customNetConn{Conn: pipeConn, id: "accsshtime"}
+	Connections.AddSSHConnection(NewSSHConnection(sshNetConn.id, sshNetConn, &dataprovider.User{}, "", ""))
+	notAllowed := &fakeConnection{BaseConnection: NewBaseConnection("accsshtime_1", ProtocolSFTP, "", "", user)}
+	require.NoError(t, Connections.Add(notAllowed))
+
+	Connections.checkAccounts()
+	stats := Connections.GetStats("")
+	require.Len(t, stats, 2)
+	assert.ElementsMatch(t, []string{allowed.GetID(), extended.GetID()},
+		[]string{stats[0].ConnectionID, stats[1].ConnectionID})
+	assert.True(t, sshNetConn.isClosed)
+
+	Connections.Remove(allowed.GetID())
+	Connections.Remove(extended.GetID())
+	require.NoError(t, dataprovider.DeleteUser(u.Username, "", "", ""))
+}
+
 func TestIdleConnections(t *testing.T) {
 	configCopy := Config
 
@@ -1473,23 +1590,8 @@ func TestIdleConnections(t *testing.T) {
 	}
 	err = Connections.Add(fakeConn)
 	assert.NoError(t, err)
-	// the user is expired, this connection will be removed
-	cDAV := NewBaseConnection("id3", ProtocolWebDAV, "", "", dataprovider.User{
-		BaseUser: sdk.BaseUser{
-			Username:       username + "_2",
-			Status:         1,
-			ExpirationDate: util.GetTimeAsMsSinceEpoch(time.Now().Add(-24 * time.Hour)),
-		},
-	})
-	cDAV.lastActivity.Store(time.Now().UnixNano())
-	fakeConn = &fakeConnection{
-		BaseConnection: cDAV,
-	}
-	err = Connections.Add(fakeConn)
-	assert.NoError(t, err)
-
 	assert.Equal(t, 2, Connections.GetActiveSessions(username))
-	assert.Len(t, Connections.GetStats(""), 4)
+	assert.Len(t, Connections.GetStats(""), 3)
 	Connections.RLock()
 	assert.Len(t, Connections.sshConnections, 2)
 	Connections.RUnlock()

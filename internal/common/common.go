@@ -86,6 +86,9 @@ const (
 	periodicTimeoutCheckInterval = 1 * time.Minute
 )
 
+// maximum time to close the idle channels of an SSH connection before closing it
+var idleChannelsCloseTimeout = 15 * time.Second
+
 // Stat flags
 const (
 	StatAttrUIDGID = 1
@@ -1275,6 +1278,9 @@ func (conns *ActiveConnections) checkAccounts() {
 	closedSSHConns := make(map[*SSHConnection]bool)
 	for _, c := range connections {
 		accountErr := checkAccountState(byName[c.conn.GetUsername()], c.conn.GetUsername(), c.createdAt)
+		if accountErr == nil && !c.conn.isAccessAllowed() {
+			accountErr = fmt.Errorf("access conditions not met for user %q", c.conn.GetUsername())
+		}
 		if accountErr == nil {
 			continue
 		}
@@ -1328,22 +1334,18 @@ func (conns *ActiveConnections) checkIdles() {
 		}
 	}
 
+	var idleConns []ActiveConnection
+	idleChannels := make(map[*SSHConnection][]ActiveConnection)
 	for _, c := range conns.connections {
 		idleTime := time.Since(c.GetLastActivity())
 		isUnauthenticatedFTPUser := (c.GetProtocol() == ProtocolFTP && c.GetUsername() == "")
 
 		if idleTime > Config.idleTimeoutAsDuration || (isUnauthenticatedFTPUser && idleTime > Config.idleLoginTimeout) {
-			defer func(conn ActiveConnection) {
-				err := conn.Disconnect()
-				logger.Debug(conn.GetProtocol(), conn.GetID(), "close idle connection, idle time: %s, username: %q close err: %v",
-					time.Since(conn.GetLastActivity()), conn.GetUsername(), err)
-			}(c)
-		} else if !isUnauthenticatedFTPUser && !c.isAccessAllowed() {
-			defer func(conn ActiveConnection, sshConn *SSHConnection) {
-				err := disconnectSession(conn, sshConn)
-				logger.Info(conn.GetProtocol(), conn.GetID(), "access conditions not met for user: %q close connection err: %v",
-					conn.GetUsername(), err)
-			}(c, conns.getSSHConnection(c))
+			if sshConn := conns.getSSHConnection(c); sshConn != nil {
+				idleChannels[sshConn] = append(idleChannels[sshConn], c)
+			} else {
+				idleConns = append(idleConns, c)
+			}
 		}
 	}
 
@@ -1353,6 +1355,47 @@ func (conns *ActiveConnections) checkIdles() {
 		err := c.Close()
 		logger.Debug(logSender, c.GetID(), "close idle SSH connection, idle time: %v, close err: %v",
 			time.Since(c.GetLastActivity()), err)
+	}
+	closeIdleChannels(idleChannels)
+	for _, c := range idleConns {
+		closeIdleConnection(c)
+	}
+}
+
+func closeIdleConnection(c ActiveConnection) {
+	err := c.Disconnect()
+	logger.Debug(c.GetProtocol(), c.GetID(), "close idle connection, idle time: %s, username: %q close err: %v",
+		time.Since(c.GetLastActivity()), c.GetUsername(), err)
+}
+
+func closeIdleChannels(channels map[*SSHConnection][]ActiveConnection) {
+	if len(channels) == 0 {
+		return
+	}
+	done := make(chan *SSHConnection, len(channels))
+	for sshConn, idleConns := range channels {
+		go func() {
+			for _, c := range idleConns {
+				closeIdleConnection(c)
+			}
+			done <- sshConn
+		}()
+	}
+	timer := time.NewTimer(idleChannelsCloseTimeout)
+	defer timer.Stop()
+
+	for range len(channels) {
+		select {
+		case sshConn := <-done:
+			delete(channels, sshConn)
+		case <-timer.C:
+			for sshConn := range channels {
+				err := sshConn.Close()
+				logger.Warn(logSender, sshConn.GetID(), "idle channels not closed within %s, SSH connection closed, close err: %v",
+					idleChannelsCloseTimeout, err)
+			}
+			return
+		}
 	}
 }
 
