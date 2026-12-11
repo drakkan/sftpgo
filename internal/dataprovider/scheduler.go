@@ -131,6 +131,7 @@ func checkUserCache() {
 			}
 			webDAVUsersCache.remove(user.Username)
 			cachedUserPasswords.Remove(user.Username)
+			externalAuthCache.remove(user.Username)
 			delayedQuotaUpdater.resetUserQuota(user.Username)
 			delayedQuotaUpdater.resetUserTransferQuota(user.Username)
 		} else {

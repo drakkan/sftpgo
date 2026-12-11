@@ -1548,14 +1548,11 @@ func UpdateAPIKeyLastUse(apiKey *APIKey) error {
 
 // UpdateLastLogin updates the last login field for the given SFTPGo user
 func UpdateLastLogin(user *User) {
-	delay := lastLoginMinDelay
-	updatedAfterLastLogin := user.LastLogin <= user.UpdatedAt
 	if user.Filters.ExternalAuthCacheTime > 0 {
-		delay = time.Duration(user.Filters.ExternalAuthCacheTime) * time.Second
-		// the last login starts the external auth cache period, see skipExternalAuth
-		updatedAfterLastLogin = false
+		// a completed login approved by the hook starts the external auth cache period
+		externalAuthCache.add(user.Username, user.externalAuthApprovedAt)
 	}
-	if updatedAfterLastLogin || !isLastActivityRecent(user.LastLogin, delay) {
+	if user.LastLogin <= user.UpdatedAt || !isLastActivityRecent(user.LastLogin, lastLoginMinDelay) {
 		err := provider.updateLastLogin(user.Username)
 		if err == nil {
 			webDAVUsersCache.updateLastLogin(user.Username)
@@ -2279,6 +2276,7 @@ func DeleteUser(username, executor, ipAddress, role string) error {
 		delayedQuotaUpdater.resetUserQuota(user.Username)
 		delayedQuotaUpdater.resetUserTransferQuota(user.Username)
 		cachedUserPasswords.Remove(username)
+		externalAuthCache.remove(user.Username)
 		executeAction(operationDelete, executor, ipAddress, actionObjectUser, user.Username, role, &user)
 	}
 	return err
@@ -4734,6 +4732,49 @@ func getExternalAuthResponse(username, password, pkey, keyboardInteractive, ip, 
 	return getCmdOutput(cmd, "external_auth_hook")
 }
 
+var externalAuthCache = externalAuthTimes{
+	approvedAt: make(map[string]int64),
+}
+
+type externalAuthTimes struct {
+	sync.RWMutex
+	approvedAt map[string]int64
+}
+
+func (c *externalAuthTimes) add(username string, approvedAt int64) {
+	if approvedAt <= 0 {
+		return
+	}
+
+	c.Lock()
+	defer c.Unlock()
+
+	if approvedAt > c.approvedAt[username] {
+		c.approvedAt[username] = approvedAt
+	}
+}
+
+func (c *externalAuthTimes) get(username string) int64 {
+	c.RLock()
+	defer c.RUnlock()
+
+	return c.approvedAt[username]
+}
+
+func (c *externalAuthTimes) remove(username string) {
+	c.Lock()
+	defer c.Unlock()
+
+	delete(c.approvedAt, username)
+}
+
+func externalAuthApproved(user User, err error) (User, error) {
+	if err == nil {
+		user.externalAuthApprovedAt = util.GetTimeAsMsSinceEpoch(time.Now())
+	}
+	return user, err
+}
+
 func updateUserFromExtAuthResponse(user *User, password, pkey string) {
 	if password != "" {
 		user.Password = password
@@ -4806,7 +4847,7 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 			return u, util.NewRecordNotFoundError(fmt.Sprintf("username %q does not exist", username))
 		}
 		err = checkPasswordAfterEmptyExtAuthResponse(&u, password, protocol)
-		return u, err
+		return externalAuthApproved(u, err)
 	}
 	err = json.Unmarshal(out, &user)
 	if err != nil {
@@ -4848,13 +4889,13 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 			}
 			cachedUserPasswords.Add(user.Username, password, user.Password)
 		}
-		return user, err
+		return externalAuthApproved(user, err)
 	}
 	err = provider.addUser(&user)
 	if err != nil {
 		return user, err
 	}
-	return provider.userExists(user.Username, "")
+	return externalAuthApproved(provider.userExists(user.Username, ""))
 }
 
 func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
@@ -4892,7 +4933,7 @@ func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
 			return u, util.NewRecordNotFoundError(fmt.Sprintf("username %q does not exist", username))
 		}
 		err = checkPasswordAfterEmptyExtAuthResponse(&u, password, protocol)
-		return u, err
+		return externalAuthApproved(u, err)
 	}
 	err = json.Unmarshal(out, &user)
 	if err != nil {
@@ -4926,13 +4967,13 @@ func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
 			}
 			cachedUserPasswords.Add(user.Username, password, user.Password)
 		}
-		return user, err
+		return externalAuthApproved(user, err)
 	}
 	err = provider.addUser(&user)
 	if err != nil {
 		return user, err
 	}
-	return provider.userExists(user.Username, "")
+	return externalAuthApproved(provider.userExists(user.Username, ""))
 }
 
 func updateUserAfterExternalAuth(user *User) (User, error) {

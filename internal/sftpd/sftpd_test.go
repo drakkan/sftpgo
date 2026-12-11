@@ -5366,7 +5366,8 @@ func TestLoginExternalAuthCache(t *testing.T) {
 	user, _, err = httpdtest.GetUserByUsername(defaultUsername, http.StatusOK)
 	assert.NoError(t, err)
 	assert.Equal(t, lastLogin, user.LastLogin)
-	// updating the user after the last login must not restart the cache period
+	// the cache period is not affected by user updates, the last login is
+	// updated after a user update
 	user.Description = "updated"
 	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
 	assert.NoError(t, err)
@@ -5379,7 +5380,92 @@ func TestLoginExternalAuthCache(t *testing.T) {
 	}
 	user, _, err = httpdtest.GetUserByUsername(defaultUsername, http.StatusOK)
 	assert.NoError(t, err)
-	assert.Equal(t, lastLogin, user.LastLogin)
+	assert.Greater(t, user.LastLogin, lastLogin)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = os.Remove(extAuthPath)
+	assert.NoError(t, err)
+}
+
+func TestExternalAuthCacheLoginWithoutHook(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	u := getTestUser(false)
+	u.PublicKeys = []string{testPubKey}
+	u.Filters.ExternalAuthCacheTime = 2
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	// the hook is not executed for public key logins and it returns an error
+	err = os.WriteFile(extAuthPath, getExtAuthScriptContent(u, true, false, ""), os.ModePerm)
+	assert.NoError(t, err)
+	providerConf.ExternalAuthHook = extAuthPath
+	providerConf.ExternalAuthScope = 5
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	conn, client, err := getSftpClient(u, true)
+	if assert.NoError(t, err) {
+		assert.NoError(t, checkBasicSFTP(client))
+		client.Close()
+		conn.Close()
+	}
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Greater(t, user.LastLogin, int64(0))
+	// a login that did not execute the hook must not start the cache period
+	conn, client, err = getSftpClient(u, false)
+	if !assert.Error(t, err, "the external auth hook must be executed") {
+		client.Close()
+		conn.Close()
+	}
+	// the hook approves this login, the cache period starts
+	err = os.WriteFile(extAuthPath, getExtAuthScriptContent(u, false, false, ""), os.ModePerm)
+	assert.NoError(t, err)
+	conn, client, err = getSftpClient(u, false)
+	if assert.NoError(t, err) {
+		assert.NoError(t, checkBasicSFTP(client))
+		client.Close()
+		conn.Close()
+	}
+	cacheExpiration := time.Now().Add(time.Duration(u.Filters.ExternalAuthCacheTime) * time.Second)
+	err = os.WriteFile(extAuthPath, getExtAuthScriptContent(u, true, false, ""), os.ModePerm)
+	assert.NoError(t, err)
+	// this login starts within the cache period, so the hook is not executed, and
+	// it is completed after its end: it must not start a new cache period
+	authMethods := []ssh.AuthMethod{
+		ssh.KeyboardInteractive(func(_, _ string, _ []string, _ []bool) ([]string, error) {
+			time.Sleep(time.Until(cacheExpiration.Add(500 * time.Millisecond)))
+			return []string{defaultPassword}, nil
+		}),
+	}
+	conn, client, err = getCustomAuthSftpClient(u, authMethods, sftpSrvAddr2228)
+	if assert.NoError(t, err) {
+		assert.NoError(t, checkBasicSFTP(client))
+		client.Close()
+		conn.Close()
+	}
+	assert.True(t, time.Now().After(cacheExpiration))
+	conn, client, err = getSftpClient(u, false)
+	if !assert.Error(t, err, "the external auth hook must be executed") {
+		client.Close()
+		conn.Close()
+	}
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

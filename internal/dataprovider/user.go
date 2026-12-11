@@ -158,6 +158,9 @@ type User struct {
 	plainPassword bool `json:"-"`
 	// in multi node setups we mark the user as deleted to be able to update the webdav cache
 	DeletedAt int64 `json:"-"`
+	// time, as milliseconds since epoch, when the external auth hook, or plugin,
+	// returned this user. 0 if it was not executed
+	externalAuthApprovedAt int64 `json:"-"`
 }
 
 // fsCache holds the per-virtual-path Fs instances used by a connection. In SFTP
@@ -1312,7 +1315,7 @@ func (u *User) skipExternalAuth() bool {
 	if u.Filters.ExternalAuthCacheTime <= 0 {
 		return false
 	}
-	return isLastActivityRecent(u.LastLogin, time.Duration(u.Filters.ExternalAuthCacheTime)*time.Second)
+	return isLastActivityRecent(externalAuthCache.get(u.Username), time.Duration(u.Filters.ExternalAuthCacheTime)*time.Second)
 }
 
 // CanManageShares returns true if the user can add, update and list shares
@@ -2215,11 +2218,12 @@ func (u *User) getACopy() User {
 			UpdatedAt:                u.UpdatedAt,
 			Role:                     u.Role,
 		},
-		Filters:              filters,
-		VirtualFolders:       virtualFolders,
-		Groups:               groups,
-		FsConfig:             u.FsConfig.GetACopy(),
-		groupSettingsApplied: u.groupSettingsApplied,
+		Filters:                filters,
+		VirtualFolders:         virtualFolders,
+		Groups:                 groups,
+		FsConfig:               u.FsConfig.GetACopy(),
+		groupSettingsApplied:   u.groupSettingsApplied,
+		externalAuthApprovedAt: u.externalAuthApprovedAt,
 	}
 }
 
