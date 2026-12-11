@@ -2811,6 +2811,19 @@ func TestGetUserFromTemplate(t *testing.T) {
 		Password: "%username%%username%",
 	})
 	require.NoError(t, err)
+	// the placeholders included in the replaced values are not expanded
+	user.HomeDir = "/home/%username%"
+	user.FsConfig.SFTPConfig.Prefix = "/%password%"
+	for range 20 {
+		userTemplate, err = getUserFromTemplate(user, userTemplateFields{
+			Username: "u%password%",
+			Password: "p%username%",
+		})
+		require.NoError(t, err)
+		require.Equal(t, "p"+"u%password%", userTemplate.Password)
+		require.Equal(t, "/home/u%password%", userTemplate.HomeDir)
+		require.Equal(t, "/p"+"u%password%", userTemplate.FsConfig.SFTPConfig.Prefix)
+	}
 }
 
 func TestJWTTokenCleanup(t *testing.T) {

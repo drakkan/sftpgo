@@ -1841,11 +1841,8 @@ func getAdminFromPostFields(r *http.Request) (dataprovider.Admin, error) {
 	return admin, nil
 }
 
-func replacePlaceholders(field string, replacements map[string]string) string {
-	for k, v := range replacements {
-		field = strings.ReplaceAll(field, k, v)
-	}
-	return field
+func replacePlaceholders(field string, replacer *strings.Replacer) string {
+	return replacer.Replace(field)
 }
 
 func checkTemplateNameLength(name string) error {
@@ -1863,8 +1860,7 @@ func getFolderFromTemplate(folder vfs.BaseVirtualFolder, name string) (vfs.BaseV
 		return folder, err
 	}
 	folder.Name = name
-	replacements := make(map[string]string)
-	replacements["%name%"] = folder.Name
+	replacements := strings.NewReplacer("%name%", folder.Name)
 
 	folder.MappedPath = replacePlaceholders(folder.MappedPath, replacements)
 	folder.Description = replacePlaceholders(folder.Description, replacements)
@@ -1886,7 +1882,7 @@ func getFolderFromTemplate(folder vfs.BaseVirtualFolder, name string) (vfs.BaseV
 	return folder, nil
 }
 
-func getCryptFsFromTemplate(fsConfig vfs.CryptFsConfig, replacements map[string]string) vfs.CryptFsConfig {
+func getCryptFsFromTemplate(fsConfig vfs.CryptFsConfig, replacements *strings.Replacer) vfs.CryptFsConfig {
 	if fsConfig.Passphrase != nil {
 		if fsConfig.Passphrase.IsPlain() {
 			payload := replacePlaceholders(fsConfig.Passphrase.GetPayload(), replacements)
@@ -1896,7 +1892,7 @@ func getCryptFsFromTemplate(fsConfig vfs.CryptFsConfig, replacements map[string]
 	return fsConfig
 }
 
-func getS3FsFromTemplate(fsConfig vfs.S3FsConfig, replacements map[string]string) vfs.S3FsConfig {
+func getS3FsFromTemplate(fsConfig vfs.S3FsConfig, replacements *strings.Replacer) vfs.S3FsConfig {
 	fsConfig.KeyPrefix = replacePlaceholders(fsConfig.KeyPrefix, replacements)
 	fsConfig.AccessKey = replacePlaceholders(fsConfig.AccessKey, replacements)
 	if fsConfig.AccessSecret != nil && fsConfig.AccessSecret.IsPlain() {
@@ -1910,12 +1906,12 @@ func getS3FsFromTemplate(fsConfig vfs.S3FsConfig, replacements map[string]string
 	return fsConfig
 }
 
-func getGCSFsFromTemplate(fsConfig vfs.GCSFsConfig, replacements map[string]string) vfs.GCSFsConfig {
+func getGCSFsFromTemplate(fsConfig vfs.GCSFsConfig, replacements *strings.Replacer) vfs.GCSFsConfig {
 	fsConfig.KeyPrefix = replacePlaceholders(fsConfig.KeyPrefix, replacements)
 	return fsConfig
 }
 
-func getAzBlobFsFromTemplate(fsConfig vfs.AzBlobFsConfig, replacements map[string]string) vfs.AzBlobFsConfig {
+func getAzBlobFsFromTemplate(fsConfig vfs.AzBlobFsConfig, replacements *strings.Replacer) vfs.AzBlobFsConfig {
 	fsConfig.KeyPrefix = replacePlaceholders(fsConfig.KeyPrefix, replacements)
 	fsConfig.AccountName = replacePlaceholders(fsConfig.AccountName, replacements)
 	if fsConfig.AccountKey != nil && fsConfig.AccountKey.IsPlain() {
@@ -1925,7 +1921,7 @@ func getAzBlobFsFromTemplate(fsConfig vfs.AzBlobFsConfig, replacements map[strin
 	return fsConfig
 }
 
-func getSFTPFsFromTemplate(fsConfig vfs.SFTPFsConfig, replacements map[string]string) vfs.SFTPFsConfig {
+func getSFTPFsFromTemplate(fsConfig vfs.SFTPFsConfig, replacements *strings.Replacer) vfs.SFTPFsConfig {
 	fsConfig.Prefix = replacePlaceholders(fsConfig.Prefix, replacements)
 	fsConfig.Username = replacePlaceholders(fsConfig.Username, replacements)
 	if fsConfig.Password != nil && fsConfig.Password.IsPlain() {
@@ -1935,7 +1931,7 @@ func getSFTPFsFromTemplate(fsConfig vfs.SFTPFsConfig, replacements map[string]st
 	return fsConfig
 }
 
-func getHTTPFsFromTemplate(fsConfig vfs.HTTPFsConfig, replacements map[string]string) vfs.HTTPFsConfig {
+func getHTTPFsFromTemplate(fsConfig vfs.HTTPFsConfig, replacements *strings.Replacer) vfs.HTTPFsConfig {
 	fsConfig.Username = replacePlaceholders(fsConfig.Username, replacements)
 	return fsConfig
 }
@@ -1948,14 +1944,14 @@ func getUserFromTemplate(user dataprovider.User, template userTemplateFields) (d
 	user.Password = template.Password
 	user.PublicKeys = template.PublicKeys
 	user.Filters.RequirePasswordChange = template.RequirePwdChange
-	replacements := make(map[string]string)
-	replacements["%username%"] = user.Username
+	usernameReplacer := strings.NewReplacer("%username%", user.Username)
+	replacements := usernameReplacer
 	if user.Password != "" && !user.IsPasswordHashed() {
-		user.Password = replacePlaceholders(user.Password, replacements)
+		user.Password = replacePlaceholders(user.Password, usernameReplacer)
 		if err := dataprovider.ValidatePasswordLength(user.Password); err != nil {
 			return user, err
 		}
-		replacements["%password%"] = user.Password
+		replacements = strings.NewReplacer("%username%", user.Username, "%password%", user.Password)
 	}
 
 	user.HomeDir = replacePlaceholders(user.HomeDir, replacements)
@@ -1967,9 +1963,8 @@ func getUserFromTemplate(user dataprovider.User, template userTemplateFields) (d
 		vfolders = append(vfolders, vfolder)
 	}
 	user.VirtualFolders = vfolders
-	infoReplacements := map[string]string{"%username%": user.Username}
-	user.Description = replacePlaceholders(user.Description, infoReplacements)
-	user.AdditionalInfo = replacePlaceholders(user.AdditionalInfo, infoReplacements)
+	user.Description = replacePlaceholders(user.Description, usernameReplacer)
+	user.AdditionalInfo = replacePlaceholders(user.AdditionalInfo, usernameReplacer)
 	user.Filters.StartDirectory = replacePlaceholders(user.Filters.StartDirectory, replacements)
 
 	switch user.FsConfig.Provider {
