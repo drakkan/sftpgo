@@ -455,7 +455,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 	                newline: "\r\n",
 	                skipEmptyLines: false,
 	                columns: null,
-                    escapeFormulae: true
+                    escapeFormulae: /^[=+\-@\t\r]/
                 });
                 let blob = new Blob([csv], {type: "text/csv"});
                 let ts = moment().format("YYYY_MM_DD_HH_mm_ss");
