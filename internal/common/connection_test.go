@@ -2603,6 +2603,82 @@ func TestOsFsWalkNonUTF8Name(t *testing.T) {
 	assert.Equal(t, int64(7), size)
 }
 
+// mkdirWithLength creates nested directories whose path, relative to r, has the
+// specified length and returns that path
+func mkdirWithLength(t *testing.T, r *os.Root, length int) string {
+	t.Helper()
+	rel := ""
+	for len(rel) < length {
+		n := length - len(rel)
+		if rel != "" {
+			n--
+		}
+		if n > 250 {
+			n = min(250, n-2)
+		}
+		rel = path.Join(rel, strings.Repeat("d", n))
+		require.NoError(t, r.Mkdir(rel, os.ModePerm))
+	}
+	require.Len(t, rel, length)
+	return rel
+}
+
+func TestOsFsWalkPathLengthLimit(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	homeDir := t.TempDir()
+	r, err := os.OpenRoot(homeDir)
+	require.NoError(t, err)
+	defer r.Close()
+
+	maxLength := util.MaxPathLength + util.MaxFolderSubpathLength
+	require.NoError(t, r.WriteFile("file", []byte("0123456789"), 0666))
+	dir := mkdirWithLength(t, r, maxLength-2)
+	// walked, longer than the virtual paths as in a folder with a sub-path
+	require.NoError(t, r.WriteFile(path.Join(dir, "x"), []byte("abc"), 0666))
+
+	fs := vfs.NewOsFs(xid.New().String(), homeDir, "", nil)
+	defer fs.Close()
+
+	fsDir := filepath.Join(homeDir, filepath.FromSlash(dir))
+	walked := make(map[string]bool)
+	err = fs.Walk(homeDir, func(fsPath string, _ os.FileInfo, err error) error {
+		walked[fsPath] = true
+		return err
+	})
+	require.NoError(t, err)
+	assert.True(t, walked[filepath.Join(fsDir, "x")])
+	numFiles, size, err := fs.ScanRootDirContents()
+	require.NoError(t, err)
+	assert.Equal(t, 2, numFiles)
+	assert.Equal(t, int64(13), size)
+	// too long
+	require.NoError(t, r.Mkdir(path.Join(dir, "bbbbb"), os.ModePerm))
+	require.NoError(t, r.WriteFile(path.Join(dir, "bbbbb", "f"), []byte("abc"), 0666))
+	_, _, err = fs.ScanRootDirContents()
+	assert.ErrorIs(t, err, util.ErrRecursionTooDeep)
+	_, _, err = fs.GetDirSize(homeDir)
+	assert.ErrorIs(t, err, util.ErrRecursionTooDeep)
+	err = fs.Walk(filepath.Join(fsDir, "bbbbb"), func(_ string, _ os.FileInfo, _ error) error {
+		assert.Fail(t, "a root longer than the limit must not be walked")
+		return nil
+	})
+	assert.ErrorIs(t, err, util.ErrRecursionTooDeep)
+
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			HomeDir:     homeDir,
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+	})
+	defer conn.CloseFS() //nolint:errcheck
+	topDir := strings.Split(dir, "/")[0]
+	err = conn.checkRecursiveRenameDirPermissions(fs, fs, filepath.Join(homeDir, topDir),
+		filepath.Join(homeDir, "renamed"), "/"+topDir)
+	assert.Error(t, err)
+}
+
 func TestRemoveFileStaleInfo(t *testing.T) {
 	username := "stale_remove_user"
 	user := dataprovider.User{

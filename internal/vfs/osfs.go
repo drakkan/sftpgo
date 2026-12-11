@@ -40,6 +40,9 @@ import (
 const (
 	// osFsName is the name for the local Fs implementation
 	osFsName = "osfs"
+	// maxWalkPathLength is the maximum length of a path walked by Walk, relative
+	// to the root directory. The paths in a virtual folder include its sub-path
+	maxWalkPathLength = util.MaxPathLength + util.MaxFolderSubpathLength
 )
 
 // errNoRoot is returned by OsFs methods invoked after Close, or on a filesystem
@@ -692,16 +695,19 @@ func (fs *OsFs) relativeToRoot(root, name string) string {
 // directory in the tree, including root. The traversal is confined by the os.Root
 // and the walked path passed to walkFn is rebuilt as an absolute fsPath so callers
 // keep seeing the same path format as a plain filepath.Walk.
+// The walk stops with util.ErrRecursionTooDeep at the first path, relative to the
+// root directory, longer than maxWalkPathLength.
 func (fs *OsFs) Walk(root string, walkFn filepath.WalkFunc) error {
 	osRoot, rel, err := fs.toRootRelative(root)
 	if err != nil {
 		return err
 	}
 	return iofs.WalkDir(rootWalkFS{osRoot}, filepath.ToSlash(rel), func(p string, d iofs.DirEntry, err error) error {
-		if len(p) > util.MaxPathLength {
+		absPath := filepath.Join(fs.rootDir, filepath.FromSlash(p))
+		if len(p) > maxWalkPathLength {
+			fsLog(fs, logger.LevelWarn, "unable to walk %q, its path is longer than %d", absPath, maxWalkPathLength)
 			return util.ErrRecursionTooDeep
 		}
-		absPath := filepath.Join(fs.rootDir, filepath.FromSlash(p))
 		var info os.FileInfo
 		if err == nil {
 			info, err = d.Info()

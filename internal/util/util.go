@@ -67,8 +67,13 @@ const (
 	// usernames and folder names
 	MaxNameLength = 255
 	// MaxPathLength is the maximum length for virtual paths, as PATH_MAX
-	MaxPathLength  = 4096
-	maxEmailLength = 254
+	MaxPathLength = 4096
+	// MaxFolderSubpathLength is the maximum length for the sub-path of a virtual
+	// folder. It matches the varchar(191) subpath column: the widest utf8mb4
+	// column whose unique index fits the 767-byte key limit of legacy InnoDB row
+	// formats
+	MaxFolderSubpathLength = 191
+	maxEmailLength         = 254
 )
 
 var (

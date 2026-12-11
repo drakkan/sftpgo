@@ -2898,12 +2898,6 @@ func validateUserGroups(user *User) error {
 	return nil
 }
 
-// maxFolderSubpathLen matches the varchar(191) subpath column: the widest
-// utf8mb4 column whose unique index fits the 767-byte key limit of legacy
-// InnoDB row formats. The limit is enforced on every provider for uniform
-// semantics and portable dumps.
-const maxFolderSubpathLen = 191
-
 func validateFolderSubPathValue(value string) (string, error) {
 	cleaned := util.CleanPath(value)
 	if cleaned == "/" || cleaned != "/"+strings.TrimPrefix(strings.TrimSuffix(value, "/"), "/") {
@@ -2917,10 +2911,10 @@ func validateFolderSubpath(vfolder *vfs.VirtualFolder) error {
 		return nil
 	}
 	cleaned, err := validateFolderSubPathValue(vfolder.Subpath)
-	if err != nil || len(cleaned) > maxFolderSubpathLen {
+	if err != nil || len(cleaned) > util.MaxFolderSubpathLength {
 		return util.NewI18nError(
 			util.NewValidationError(fmt.Sprintf("invalid subpath %q for folder %q, it must be a canonical path of at most %d characters",
-				vfolder.Subpath, vfolder.Name, maxFolderSubpathLen)),
+				vfolder.Subpath, vfolder.Name, util.MaxFolderSubpathLength)),
 			util.I18nErrorPathInvalid,
 		)
 	}
