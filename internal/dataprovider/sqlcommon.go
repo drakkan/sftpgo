@@ -1794,10 +1794,11 @@ func sqlCommonGetUsersRangeForQuotaCheck(usernames []string, dbHandle sqlQuerier
 		if role.Valid {
 			user.Role = role.String
 		}
-		var userFilters UserFilters
-		err = json.Unmarshal(filters, &userFilters)
-		if err == nil {
-			user.Filters = userFilters
+		if len(filters) > 0 {
+			err = json.Unmarshal(filters, &user.Filters)
+			if err != nil {
+				return users, fmt.Errorf("unable to deserialize filters for user %q: %w", user.Username, err)
+			}
 		}
 		users = append(users, user)
 	}
@@ -2136,7 +2137,7 @@ func getShareFromDbRow(row sqlScanner) (Share, error) {
 	var list []string
 	err = json.Unmarshal(paths, &list)
 	if err != nil {
-		return share, err
+		return share, fmt.Errorf("unable to deserialize paths for share %q: %w", share.ShareID, err)
 	}
 	share.Paths = list
 	if description.Valid {
@@ -2145,10 +2146,11 @@ func getShareFromDbRow(row sqlScanner) (Share, error) {
 	if password.Valid {
 		share.Password = password.String
 	}
-	list = nil
-	err = json.Unmarshal(allowFrom, &list)
-	if err == nil {
-		share.AllowFrom = list
+	if len(allowFrom) > 0 {
+		err = json.Unmarshal(allowFrom, &share.AllowFrom)
+		if err != nil {
+			return share, fmt.Errorf("unable to deserialize allow from for share %q: %w", share.ShareID, err)
+		}
 	}
 	return share, nil
 }
@@ -2199,7 +2201,7 @@ func getAdminFromDbRow(row sqlScanner) (Admin, error) {
 	var perms []string
 	err = json.Unmarshal(permissions, &perms)
 	if err != nil {
-		return admin, err
+		return admin, fmt.Errorf("unable to deserialize permissions for admin %q: %w", admin.Username, err)
 	}
 	admin.Permissions = perms
 
@@ -2207,10 +2209,11 @@ func getAdminFromDbRow(row sqlScanner) (Admin, error) {
 		admin.Email = email.String
 	}
 
-	var adminFilters AdminFilters
-	err = json.Unmarshal(filters, &adminFilters)
-	if err == nil {
-		admin.Filters = adminFilters
+	if len(filters) > 0 {
+		err = json.Unmarshal(filters, &admin.Filters)
+		if err != nil {
+			return admin, fmt.Errorf("unable to deserialize filters for admin %q: %w", admin.Username, err)
+		}
 	}
 	if additionalInfo.Valid {
 		admin.AdditionalInfo = additionalInfo.String
@@ -2241,10 +2244,11 @@ func getEventActionFromDbRow(row sqlScanner) (BaseEventAction, error) {
 	if description.Valid {
 		action.Description = description.String
 	}
-	var actionOptions BaseEventActionOptions
-	err = json.Unmarshal(options, &actionOptions)
-	if err == nil {
-		action.Options = actionOptions
+	if len(options) > 0 {
+		err = json.Unmarshal(options, &action.Options)
+		if err != nil {
+			return action, fmt.Errorf("unable to deserialize options for event action %q: %w", action.Name, err)
+		}
 	}
 	return action, nil
 }
@@ -2262,10 +2266,11 @@ func getEventRuleFromDbRow(row sqlScanner) (EventRule, error) {
 		}
 		return rule, err
 	}
-	var ruleConditions EventConditions
-	err = json.Unmarshal(conditions, &ruleConditions)
-	if err == nil {
-		rule.Conditions = ruleConditions
+	if len(conditions) > 0 {
+		err = json.Unmarshal(conditions, &rule.Conditions)
+		if err != nil {
+			return rule, fmt.Errorf("unable to deserialize conditions for event rule %q: %w", rule.Name, err)
+		}
 	}
 
 	if description.Valid {
@@ -2326,10 +2331,11 @@ func getGroupFromDbRow(row sqlScanner) (Group, error) {
 		group.Description = description.String
 	}
 
-	var settings GroupUserSettings
-	err = json.Unmarshal(userSettings, &settings)
-	if err == nil {
-		group.UserSettings = settings
+	if len(userSettings) > 0 {
+		err = json.Unmarshal(userSettings, &group.UserSettings)
+		if err != nil {
+			return group, fmt.Errorf("unable to deserialize user settings for group %q: %w", group.Name, err)
+		}
 	}
 
 	return group, nil
@@ -2363,23 +2369,23 @@ func getUserFromDbRow(row sqlScanner) (User, error) {
 		return user, fmt.Errorf("unable to deserialize permissions for user %q: %v", user.Username, err)
 	}
 	user.Permissions = perms
-	// we can have a empty string or an invalid json in null string
-	// so we do a relaxed test if the field is optional, for example we
-	// populate public keys only if unmarshal does not return an error
-	var pKeys []string
-	err = json.Unmarshal(publicKey, &pKeys)
-	if err == nil {
-		user.PublicKeys = pKeys
+	if len(publicKey) > 0 {
+		err = json.Unmarshal(publicKey, &user.PublicKeys)
+		if err != nil {
+			return user, fmt.Errorf("unable to deserialize public keys for user %q: %w", user.Username, err)
+		}
 	}
-	var userFilters UserFilters
-	err = json.Unmarshal(filters, &userFilters)
-	if err == nil {
-		user.Filters = userFilters
+	if len(filters) > 0 {
+		err = json.Unmarshal(filters, &user.Filters)
+		if err != nil {
+			return user, fmt.Errorf("unable to deserialize filters for user %q: %w", user.Username, err)
+		}
 	}
-	var fs vfs.Filesystem
-	err = json.Unmarshal(fsConfig, &fs)
-	if err == nil {
-		user.FsConfig = fs
+	if len(fsConfig) > 0 {
+		err = json.Unmarshal(fsConfig, &user.FsConfig)
+		if err != nil {
+			return user, fmt.Errorf("unable to deserialize filesystem for user %q: %w", user.Username, err)
+		}
 	}
 	if additionalInfo.Valid {
 		user.AdditionalInfo = additionalInfo.String
@@ -2417,12 +2423,13 @@ func sqlCommonGetFolder(ctx context.Context, name string, dbHandle sqlQuerier) (
 	if description.Valid {
 		folder.Description = description.String
 	}
-	var fs vfs.Filesystem
-	err = json.Unmarshal(fsConfig, &fs)
-	if err == nil {
-		folder.FsConfig = fs
+	if len(fsConfig) > 0 {
+		err = json.Unmarshal(fsConfig, &folder.FsConfig)
+		if err != nil {
+			return folder, fmt.Errorf("unable to deserialize filesystem for folder %q: %w", folder.Name, err)
+		}
 	}
-	return folder, err
+	return folder, nil
 }
 
 func sqlCommonGetFolderByName(ctx context.Context, name string, dbHandle sqlQuerier) (vfs.BaseVirtualFolder, error) {
@@ -2523,10 +2530,11 @@ func sqlCommonDumpFolders(dbHandle sqlQuerier) ([]vfs.BaseVirtualFolder, error) 
 		if description.Valid {
 			folder.Description = description.String
 		}
-		var fs vfs.Filesystem
-		err = json.Unmarshal(fsConfig, &fs)
-		if err == nil {
-			folder.FsConfig = fs
+		if len(fsConfig) > 0 {
+			err = json.Unmarshal(fsConfig, &folder.FsConfig)
+			if err != nil {
+				return folders, fmt.Errorf("unable to deserialize filesystem for folder %q: %w", folder.Name, err)
+			}
 		}
 		folders = append(folders, folder)
 	}
@@ -2565,10 +2573,11 @@ func sqlCommonGetFolders(limit, offset int, order string, minimal bool, dbHandle
 			if description.Valid {
 				folder.Description = description.String
 			}
-			var fs vfs.Filesystem
-			err = json.Unmarshal(fsConfig, &fs)
-			if err == nil {
-				folder.FsConfig = fs
+			if len(fsConfig) > 0 {
+				err = json.Unmarshal(fsConfig, &folder.FsConfig)
+				if err != nil {
+					return folders, fmt.Errorf("unable to deserialize filesystem for folder %q: %w", folder.Name, err)
+				}
 			}
 		}
 		folder.PrepareForRendering()
@@ -2786,7 +2795,7 @@ func getAdminsWithGroups(ctx context.Context, admins []Admin, dbHandle sqlQuerie
 		}
 		err = json.Unmarshal(options, &group.Options)
 		if err != nil {
-			return admins, err
+			return admins, fmt.Errorf("unable to deserialize admin options for group %q: %w", group.Name, err)
 		}
 		adminsGroups[adminID] = append(adminsGroups[adminID], group)
 	}
@@ -2844,10 +2853,11 @@ func getUsersWithVirtualFolders(ctx context.Context, users []User, dbHandle sqlQ
 		if description.Valid {
 			folder.Description = description.String
 		}
-		var fs vfs.Filesystem
-		err = json.Unmarshal(fsConfig, &fs)
-		if err == nil {
-			folder.FsConfig = fs
+		if len(fsConfig) > 0 {
+			err = json.Unmarshal(fsConfig, &folder.FsConfig)
+			if err != nil {
+				return users, fmt.Errorf("unable to deserialize filesystem for folder %q: %w", folder.Name, err)
+			}
 		}
 		usersVirtualFolders[userID] = append(usersVirtualFolders[userID], folder)
 	}
@@ -2995,10 +3005,11 @@ func getGroupsWithVirtualFolders(ctx context.Context, groups []Group, dbHandle s
 		if description.Valid {
 			folder.Description = description.String
 		}
-		var fs vfs.Filesystem
-		err = json.Unmarshal(fsConfig, &fs)
-		if err == nil {
-			folder.FsConfig = fs
+		if len(fsConfig) > 0 {
+			err = json.Unmarshal(fsConfig, &folder.FsConfig)
+			if err != nil {
+				return groups, fmt.Errorf("unable to deserialize filesystem for folder %q: %w", folder.Name, err)
+			}
 		}
 		groupsVirtualFolders[groupID] = append(groupsVirtualFolders[groupID], folder)
 	}
@@ -3476,13 +3487,13 @@ func getRulesWithActions(ctx context.Context, rules []EventRule, dbHandle sqlQue
 		if len(baseOptions) > 0 {
 			err = json.Unmarshal(baseOptions, &action.BaseEventAction.Options)
 			if err != nil {
-				return rules, err
+				return rules, fmt.Errorf("unable to deserialize options for event action %q: %w", action.Name, err)
 			}
 		}
 		if len(options) > 0 {
 			err = json.Unmarshal(options, &action.Options)
 			if err != nil {
-				return rules, err
+				return rules, fmt.Errorf("unable to deserialize options for event action %q: %w", action.Name, err)
 			}
 		}
 		action.BaseEventAction.Options.SetEmptySecretsIfNil()
