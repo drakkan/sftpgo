@@ -943,6 +943,157 @@ func TestRoleAdminUsersOffset(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// bodyReadHook calls onRead when the handler starts reading the request body
+type bodyReadHook struct {
+	io.Reader
+	onRead func()
+}
+
+func (b *bodyReadHook) Read(p []byte) (int, error) {
+	if b.onRead != nil {
+		b.onRead()
+		b.onRead = nil
+	}
+	return b.Reader.Read(p)
+}
+
+func TestRoleAdminUpdateUserMovedToAnotherRole(t *testing.T) {
+	role, _, err := httpdtest.AddRole(getTestRole(), http.StatusCreated)
+	assert.NoError(t, err)
+	r := getTestRole()
+	r.Name += "_other"
+	otherRole, _, err := httpdtest.AddRole(r, http.StatusCreated)
+	assert.NoError(t, err)
+	a := getTestAdmin()
+	a.Username = altAdminUsername
+	a.Password = altAdminPassword
+	a.Role = role.Name
+	a.Permissions = []string{dataprovider.PermAdminChangeUsers, dataprovider.PermAdminViewUsers}
+	admin, _, err := httpdtest.AddAdmin(a, http.StatusCreated)
+	assert.NoError(t, err)
+	u := getTestUser()
+	u.Role = role.Name
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	dbUser, err := dataprovider.UserExists(user.Username, "")
+	assert.NoError(t, err)
+	storedPwd := dbUser.Password
+
+	moveUser := func(roleName string) {
+		user.Role = roleName
+		_, _, err := httpdtest.UpdateUser(user, http.StatusOK, "")
+		assert.NoError(t, err)
+	}
+	checkUser := func() {
+		dbUser, err := dataprovider.UserExists(user.Username, "")
+		assert.NoError(t, err)
+		assert.Equal(t, otherRole.Name, dbUser.Role)
+		assert.Equal(t, storedPwd, dbUser.Password)
+	}
+	// the user is moved to another role while the role admin is still sending the request body
+	update := user
+	update.Password = "chosen by the role admin"
+	asJSON, err := json.Marshal(update)
+	assert.NoError(t, err)
+	token, err := getJWTAPITokenFromTestServer(altAdminUsername, altAdminPassword)
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPut, path.Join(userPath, user.Username), &bodyReadHook{
+		Reader: bytes.NewBuffer(asJSON),
+		onRead: func() { moveUser(otherRole.Name) },
+	})
+	assert.NoError(t, err)
+	setBearerForReq(req, token)
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusNotFound, rr)
+	checkUser()
+
+	moveUser(role.Name)
+	webToken, err := getJWTWebTokenFromTestServer(altAdminUsername, altAdminPassword)
+	assert.NoError(t, err)
+	csrfToken, err := getCSRFTokenFromInternalPageMock(path.Join(webUserPath, user.Username), webToken)
+	assert.NoError(t, err)
+	form := make(url.Values)
+	form.Set(csrfFormToken, csrfToken)
+	form.Set("username", user.Username)
+	form.Set("home_dir", user.HomeDir)
+	form.Set("password", update.Password)
+	form.Set("status", strconv.Itoa(user.Status))
+	form.Set("permissions", "*")
+	form.Set("external_auth_cache_time", "0")
+	form.Set("uid", "0")
+	form.Set("gid", "0")
+	form.Set("max_sessions", "0")
+	form.Set("quota_size", "0")
+	form.Set("quota_files", "0")
+	form.Set("upload_bandwidth", "0")
+	form.Set("download_bandwidth", "0")
+	form.Set("upload_data_transfer", "0")
+	form.Set("download_data_transfer", "0")
+	form.Set("total_data_transfer", "0")
+	form.Set("max_upload_file_size", "0")
+	form.Set("default_shares_expiration", "0")
+	form.Set("max_shares_expiration", "0")
+	form.Set("password_expiration", "0")
+	form.Set("password_strength", "0")
+	b, contentType, _ := getMultipartFormData(form, "", "")
+	req, err = http.NewRequest(http.MethodPost, path.Join(webUserPath, user.Username), &bodyReadHook{
+		Reader: &b,
+		onRead: func() { moveUser(otherRole.Name) },
+	})
+	assert.NoError(t, err)
+	setJWTCookieForReq(req, webToken)
+	req.Header.Set("Content-Type", contentType)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusNotFound, rr)
+	checkUser()
+
+	// an update executed for a role is refused if the user changed after the role was checked
+	moveUser(role.Name)
+	snapshot, err := dataprovider.UserExists(user.Username, role.Name)
+	assert.NoError(t, err)
+	moveUser(otherRole.Name)
+	snapshot.Password = update.Password
+	err = dataprovider.UpdateUser(&snapshot, altAdminUsername, "", role.Name)
+	assert.ErrorIs(t, err, dataprovider.ErrConcurrentUpdate)
+	checkUser()
+	// the updates of a user in the admin's role are applied, the updated_at of
+	// the request body is ignored
+	moveUser(role.Name)
+	req, err = http.NewRequest(http.MethodPut, path.Join(userPath, user.Username), bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, token)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	dbUser, err = dataprovider.UserExists(user.Username, role.Name)
+	assert.NoError(t, err)
+	assert.NotEqual(t, storedPwd, dbUser.Password)
+	csrfToken, err = getCSRFTokenFromInternalPageMock(path.Join(webUserPath, user.Username), webToken)
+	assert.NoError(t, err)
+	form.Set(csrfFormToken, csrfToken)
+	form.Set("password", "changed again")
+	b, contentType, _ = getMultipartFormData(form, "", "")
+	req, err = http.NewRequest(http.MethodPost, path.Join(webUserPath, user.Username), &b)
+	assert.NoError(t, err)
+	setJWTCookieForReq(req, webToken)
+	req.Header.Set("Content-Type", contentType)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusSeeOther, rr)
+	updatedUser, err := dataprovider.UserExists(user.Username, role.Name)
+	assert.NoError(t, err)
+	assert.NotEqual(t, dbUser.Password, updatedUser.Password)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveAdmin(admin, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveRole(role, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveRole(otherRole, http.StatusOK)
+	assert.NoError(t, err)
+}
+
 func TestDisableAdmin2FARequiresWildcard(t *testing.T) {
 	target := getTestAdmin()
 	target.Username = altAdminUsername + "_target"

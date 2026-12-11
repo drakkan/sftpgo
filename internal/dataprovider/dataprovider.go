@@ -2243,7 +2243,7 @@ func UpdateUser(user *User, executor, ipAddress, role string) error {
 	if user.groupSettingsApplied {
 		return errors.New("cannot save a user with group settings applied")
 	}
-	err := provider.updateUser(user, selfUpdateGuard(executor, user.UpdatedAt))
+	err := provider.updateUser(user, userUpdateGuard(executor, role, user.UpdatedAt))
 	if err == nil {
 		webDAVUsersCache.swap(user, "")
 		executeAction(operationUpdate, executor, ipAddress, actionObjectUser, user.Username, role, user)
@@ -2258,6 +2258,15 @@ func selfUpdateGuard(executor string, snapshotUpdatedAt int64) int64 {
 		return snapshotUpdatedAt
 	}
 	return updateUnconditionally
+}
+
+// userUpdateGuard is like selfUpdateGuard but it also returns the snapshot
+// updated_at for the updates executed on behalf of a role
+func userUpdateGuard(executor, role string, snapshotUpdatedAt int64) int64 {
+	if role != "" {
+		return snapshotUpdatedAt
+	}
+	return selfUpdateGuard(executor, snapshotUpdatedAt)
 }
 
 func nextUpdatedAt(storedUpdatedAt int64) int64 {

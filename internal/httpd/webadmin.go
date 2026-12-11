@@ -3565,6 +3565,7 @@ func (s *httpdServer) handleWebUpdateUserPost(w http.ResponseWriter, r *http.Req
 		return
 	}
 	username := getURLParam(r, "username")
+	updatedUser, formErr := getUserFromPostFields(r)
 	user, err := dataprovider.UserExists(username, claims.Role)
 	if errors.Is(err, util.ErrNotFound) {
 		s.renderNotFoundPage(w, r, err)
@@ -3573,9 +3574,8 @@ func (s *httpdServer) handleWebUpdateUserPost(w http.ResponseWriter, r *http.Req
 		s.renderInternalServerErrorPage(w, r, err)
 		return
 	}
-	updatedUser, err := getUserFromPostFields(r)
-	if err != nil {
-		s.renderUserPage(w, r, &user, userPageModeUpdate, err, nil)
+	if formErr != nil {
+		s.renderUserPage(w, r, &user, userPageModeUpdate, formErr, nil)
 		return
 	}
 	ipAddr := util.GetIPFromRemoteAddress(r.RemoteAddr)
@@ -3585,6 +3585,7 @@ func (s *httpdServer) handleWebUpdateUserPost(w http.ResponseWriter, r *http.Req
 	}
 	updatedUser.ID = user.ID
 	updatedUser.Username = user.Username
+	updatedUser.UpdatedAt = user.UpdatedAt
 	updatedUser.Filters.RecoveryCodes = user.Filters.RecoveryCodes
 	updatedUser.Filters.TOTPConfig = user.Filters.TOTPConfig
 	updatedUser.LastPasswordChange = user.LastPasswordChange

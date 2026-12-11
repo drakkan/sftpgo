@@ -15,8 +15,10 @@
 package httpd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -171,6 +173,11 @@ func updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
+		return
+	}
 	user, err := dataprovider.UserExists(username, claims.Role)
 	if err != nil {
 		sendAPIResponse(w, r, err, "", getRespStatus(err))
@@ -179,7 +186,7 @@ func updateUser(w http.ResponseWriter, r *http.Request) {
 
 	var updatedUser dataprovider.User
 	updatedUser.Password = user.Password
-	err = render.DecodeJSON(r.Body, &updatedUser)
+	err = render.DecodeJSON(bytes.NewReader(body), &updatedUser)
 	if err != nil {
 		sendAPIResponse(w, r, err, "", http.StatusBadRequest)
 		return
@@ -190,6 +197,7 @@ func updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	updatedUser.ID = user.ID
 	updatedUser.Username = user.Username
+	updatedUser.UpdatedAt = user.UpdatedAt
 	updatedUser.Filters.RecoveryCodes = user.Filters.RecoveryCodes
 	updatedUser.Filters.TOTPConfig = user.Filters.TOTPConfig
 	updatedUser.LastPasswordChange = user.LastPasswordChange
