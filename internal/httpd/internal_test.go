@@ -58,6 +58,7 @@ import (
 	"github.com/drakkan/sftpgo/v2/internal/dataprovider"
 	"github.com/drakkan/sftpgo/v2/internal/jwt"
 	"github.com/drakkan/sftpgo/v2/internal/kms"
+	"github.com/drakkan/sftpgo/v2/internal/mfa"
 	"github.com/drakkan/sftpgo/v2/internal/plugin"
 	"github.com/drakkan/sftpgo/v2/internal/smtp"
 	"github.com/drakkan/sftpgo/v2/internal/util"
@@ -1377,6 +1378,87 @@ func TestPartialTokenSignatureValidation(t *testing.T) {
 		assert.ErrorIs(t, err, errInvalidToken)
 		assert.Equal(t, http.StatusNotFound, code)
 	}
+}
+
+func TestRecoveryCodeLoginSignature(t *testing.T) {
+	oldMode := tokenValidationMode
+	defer func() { tokenValidationMode = oldMode }()
+	tokenValidationMode = tokenValidationModeUserSignature
+
+	server := httpdServer{}
+	err := server.initializeRouter()
+	require.NoError(t, err)
+
+	configNames := mfa.GetAvailableTOTPConfigNames()
+	require.NotEmpty(t, configNames)
+	_, key, _, err := mfa.GenerateTOTPSecret(configNames[0], defeaultUsername)
+	require.NoError(t, err)
+	recoveryCode := "RC-test-code"
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: defeaultUsername,
+			Password: "pwd",
+			HomeDir:  filepath.Join(os.TempDir(), defeaultUsername),
+			Status:   1,
+		},
+		Filters: dataprovider.UserFilters{
+			TOTPConfig: dataprovider.UserTOTPConfig{
+				Enabled:    true,
+				ConfigName: configNames[0],
+				Secret:     kms.NewPlainSecret(key.Secret()),
+				Protocols:  []string{common.ProtocolHTTP},
+			},
+			RecoveryCodes: []dataprovider.RecoveryCode{
+				{Secret: kms.NewPlainSecret(recoveryCode)},
+			},
+		},
+	}
+	user.Permissions = make(map[string][]string)
+	user.Permissions["/"] = []string{dataprovider.PermAny}
+	err = dataprovider.AddUser(&user, "", "", "")
+	require.NoError(t, err)
+	defer func() {
+		dataprovider.DeleteUser(defeaultUsername, "", "", "") //nolint:errcheck
+		os.RemoveAll(user.GetHomeDir())                       //nolint:errcheck
+	}()
+
+	ipAddr := "127.0.0.1"
+	claims := &jwt.Claims{Username: defeaultUsername}
+	claims.ID = xid.New().String()
+	claims.Audience = []string{tokenAudienceWebClientPartial, ipAddr}
+	req, err := http.NewRequest(http.MethodGet, webClientTwoFactorRecoveryPath, nil)
+	require.NoError(t, err)
+	req.RemoteAddr = ipAddr + ":1234"
+	req = req.WithContext(jwt.NewContext(req.Context(), claims, nil))
+	csrfToken := createCSRFToken(httptest.NewRecorder(), req, server.csrfTokenAuth, "", webBaseClientPath)
+	require.NotEmpty(t, csrfToken)
+
+	form := make(url.Values)
+	form.Set(csrfFormToken, csrfToken)
+	form.Set("recovery_code", recoveryCode)
+	req, err = http.NewRequest(http.MethodPost, webClientTwoFactorRecoveryPath, bytes.NewBufferString(form.Encode()))
+	require.NoError(t, err)
+	req.RemoteAddr = ipAddr + ":1234"
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(jwt.NewContext(req.Context(), claims, nil))
+	rr := httptest.NewRecorder()
+	server.handleWebClientTwoFactorRecoveryPost(rr, req)
+	require.Equal(t, http.StatusFound, rr.Code, rr.Body.String())
+	// the session issued with a recovery code has the signature of the updated user
+	var tokenString string
+	for _, cookie := range rr.Result().Cookies() {
+		if cookie.Name == jwt.CookieKey {
+			tokenString = cookie.Value
+		}
+	}
+	require.NotEmpty(t, tokenString)
+	token, err := jwt.VerifyToken(server.tokenAuth, tokenString)
+	require.NoError(t, err)
+	assert.NoError(t, validateSignatureForToken(token, dataprovider.GetUserSignature))
+	stored, err := dataprovider.UserExists(defeaultUsername, "")
+	require.NoError(t, err)
+	require.Len(t, stored.Filters.RecoveryCodes, 1)
+	assert.True(t, stored.Filters.RecoveryCodes[0].Used)
 }
 
 func TestUpdateWebAdminInvalidClaims(t *testing.T) {
