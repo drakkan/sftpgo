@@ -2508,6 +2508,48 @@ func TestPathLengthLimit(t *testing.T) {
 	assert.DirExists(t, filepath.Join(root, "a", "b", "c"))
 }
 
+func TestControlCharsInNewNames(t *testing.T) {
+	root := t.TempDir()
+	conn := NewBaseConnection("", ProtocolSFTP, "", "", dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			HomeDir:     root,
+			Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+		},
+	})
+	defer conn.CloseFS() //nolint:errcheck
+	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), []byte("f"), 0o600))
+	// the local filesystem refuses NUL by itself
+	assert.False(t, conn.User.IsNewFileAllowed("/a\x00b"))
+	assert.False(t, conn.User.IsNewFileAllowed("/dir/a\x00b"))
+	assert.True(t, conn.User.IsNewFileAllowed("/a\x00b/c"))
+	for _, name := range []string{"a\x01b", "a\nb", "a\x1fb", "a\x7fb"} {
+		err := conn.CreateDir("/" + name)
+		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
+		err = conn.CheckParentDirs("/dir/" + name + "/sub")
+		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
+		err = conn.Rename("/file", "/"+name)
+		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
+		err = conn.Copy("/file", "/"+name)
+		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
+	}
+	assert.FileExists(t, filepath.Join(root, "file"))
+	if runtime.GOOS == osWindows {
+		return
+	}
+	for _, name := range []string{"a\tb", "Icon\r"} {
+		err := conn.CreateDir("/" + name)
+		assert.NoError(t, err, "name %q", name)
+		err = conn.Copy("/file", "/"+name+"/copy")
+		assert.NoError(t, err, "name %q", name)
+	}
+	// existing entries are not affected
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a\x01b"), []byte("f"), 0o600))
+	_, err := conn.DoStat("/a\x01b", 0, true)
+	assert.NoError(t, err)
+	err = conn.Rename("/a\x01b", "/renamed")
+	assert.NoError(t, err)
+}
+
 func TestPermissionsPathLengthLimit(t *testing.T) {
 	user := dataprovider.User{
 		BaseUser: sdk.BaseUser{

@@ -161,7 +161,7 @@ func (c *Connection) handleFilewrite(request *sftp.Request) (sftp.WriterAtReader
 		return nil, c.GetPermissionDeniedError()
 	}
 
-	if ok, _ := c.User.IsFileAllowed(request.Filepath); !ok {
+	if !c.User.IsNewFileAllowed(request.Filepath) {
 		c.Log(logger.LevelWarn, "writing file %q is not allowed", request.Filepath)
 		return nil, c.GetPermissionDeniedError()
 	}

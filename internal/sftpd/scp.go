@@ -298,7 +298,7 @@ func (c *scpCommand) handleUpload(uploadFilePath string, sizeToRead int64) error
 		return err
 	}
 
-	if ok, _ := c.connection.User.IsFileAllowed(uploadFilePath); !ok {
+	if !c.connection.User.IsNewFileAllowed(uploadFilePath) {
 		c.connection.Log(logger.LevelWarn, "writing file %q is not allowed", uploadFilePath)
 		c.sendErrorMessage(fs, c.connection.GetPermissionDeniedError())
 		return common.ErrPermissionDenied

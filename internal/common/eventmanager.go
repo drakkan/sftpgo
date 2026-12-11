@@ -74,6 +74,7 @@ var (
 	// eventManager handle the supported event rules actions
 	eventManager           eventRulesContainer
 	multipartHeaderEscaper = strings.NewReplacer("\r", "%0D", "\n", "%0A")
+	httpHeaderEscaper      = newHTTPHeaderEscaper()
 	multipartQuoteEscaper  = strings.NewReplacer("\\", "\\\\", `"`, "\\\"", "\r", "%0D", "\n", "%0A")
 	fsEventsWithSize       = []string{operationPreDelete, OperationPreUpload, operationDelete,
 		operationCopy, operationDownload, operationFirstUpload, operationFirstDownload,
@@ -1559,8 +1560,18 @@ func setHTTPReqHeaders(req *http.Request, c *dataprovider.EventActionHTTPConfig,
 		req.SetBasicAuth(replaceWithReplacer(c.Username, replacer), c.Password.GetPayload())
 	}
 	for _, keyVal := range c.Headers {
-		req.Header.Set(keyVal.Key, replaceWithReplacer(keyVal.Value, replacer))
+		req.Header.Set(keyVal.Key, httpHeaderEscaper.Replace(replaceWithReplacer(keyVal.Value, replacer)))
 	}
+}
+
+func newHTTPHeaderEscaper() *strings.Replacer {
+	oldnew := []string{"\x7f", "%7F"}
+	for c := range byte(0x20) {
+		if c != '\t' {
+			oldnew = append(oldnew, string(rune(c)), fmt.Sprintf("%%%02X", c))
+		}
+	}
+	return strings.NewReplacer(oldnew...)
 }
 
 func executeHTTPRuleAction(c dataprovider.EventActionHTTPConfig, params *EventParams) error {

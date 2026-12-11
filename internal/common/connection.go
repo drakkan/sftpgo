@@ -439,7 +439,7 @@ func (c *BaseConnection) CreateDir(virtualPath string) error {
 	if !c.User.HasPerm(dataprovider.PermCreateDirs, path.Dir(virtualPath)) {
 		return c.GetPermissionDeniedError()
 	}
-	if ok, _ := c.User.IsFileAllowed(virtualPath); !ok {
+	if !c.User.IsNewFileAllowed(virtualPath) {
 		c.Log(logger.LevelDebug, "creating directory %q is not allowed", virtualPath)
 		return c.GetPermissionDeniedError()
 	}
@@ -892,7 +892,7 @@ func hasOSPaths(fsConfig vfs.Filesystem) bool {
 
 // checkCopyTargetPattern matches the file pattern filter on the copy destination.
 func (c *BaseConnection) checkCopyTargetPattern(virtualTargetPath string) error {
-	if ok, _ := c.User.IsFileAllowed(virtualTargetPath); !ok {
+	if !c.User.IsNewFileAllowed(virtualTargetPath) {
 		c.Log(logger.LevelDebug, "copy target path %q is not allowed", virtualTargetPath)
 		return c.GetPermissionDeniedError()
 	}
@@ -1670,7 +1670,7 @@ func (c *BaseConnection) checkRenamePermissions(fsSrc, fsDst vfs.Fs, fsSourcePat
 		c.Log(logger.LevelWarn, "renaming a virtual folder is not allowed")
 		return c.GetPermissionDeniedError()
 	}
-	if ok, _ := c.User.IsFileAllowed(virtualTargetPath); !ok {
+	if !c.User.IsNewFileAllowed(virtualTargetPath) {
 		c.Log(logger.LevelDebug, "rename target path %q is not allowed", virtualTargetPath)
 		return c.GetPermissionDeniedError()
 	}

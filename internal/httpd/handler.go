@@ -171,7 +171,7 @@ func (c *Connection) getFileReader(name string, offset int64, method string) (*h
 func (c *Connection) getFileWriter(name string) (io.WriteCloser, error) {
 	c.UpdateLastActivity()
 
-	if ok, _ := c.User.IsFileAllowed(name); !ok {
+	if !c.User.IsNewFileAllowed(name) {
 		c.Log(logger.LevelWarn, "writing file %q is not allowed", name)
 		return nil, c.GetPermissionDeniedError()
 	}

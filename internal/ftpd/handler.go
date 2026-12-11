@@ -391,7 +391,7 @@ func (c *Connection) downloadFile(fs vfs.Fs, fsPath, ftpPath string, offset int6
 }
 
 func (c *Connection) uploadFile(fs vfs.Fs, fsPath, ftpPath string, flags int, offset int64) (ftpserver.FileTransfer, error) {
-	if ok, _ := c.User.IsFileAllowed(ftpPath); !ok {
+	if !c.User.IsNewFileAllowed(ftpPath) {
 		c.Log(logger.LevelWarn, "writing file %q is not allowed", ftpPath)
 		return nil, ftpserver.ErrFileNameNotAllowed
 	}

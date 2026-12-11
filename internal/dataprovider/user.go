@@ -1280,6 +1280,21 @@ func (u *User) getMinPasswordEntropy() float64 {
 	return config.PasswordValidation.Users.MinEntropy
 }
 
+// IsNewFileAllowed returns true if a file or directory can be created at the
+// specified virtual path: the path must be allowed by the file restrictions
+// filters and its last element must not contain ASCII control characters other
+// than tab and carriage return
+func (u *User) IsNewFileAllowed(virtualPath string) bool {
+	name := path.Base(virtualPath)
+	for i := range len(name) {
+		if c := name[i]; (c < 0x20 && c != '\t' && c != '\r') || c == 0x7f {
+			return false
+		}
+	}
+	ok, _ := u.IsFileAllowed(virtualPath)
+	return ok
+}
+
 // IsFileAllowed returns true if the specified file is allowed by the file restrictions filters.
 // The second parameter returned is the deny policy
 func (u *User) IsFileAllowed(virtualPath string) (bool, int) {

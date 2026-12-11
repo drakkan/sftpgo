@@ -2411,6 +2411,31 @@ func TestHTTPEndpointWithPlaceholders(t *testing.T) {
 	assert.Equal(t, expected, u)
 }
 
+func TestHTTPReqHeadersEscaping(t *testing.T) {
+	var received string
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		received = r.Header.Get("X-Path")
+	}))
+	defer server.Close()
+
+	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	replacer := strings.NewReplacer("{{.VirtualPath}}", "/a\r\nb\x00\x1f\x7f\tc")
+	setHTTPReqHeaders(req, &dataprovider.EventActionHTTPConfig{
+		Password: kms.NewEmptySecret(),
+		Headers: []dataprovider.KeyValue{
+			{
+				Key:   "X-Path",
+				Value: "{{.VirtualPath}}",
+			},
+		},
+	}, replacer, "")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	assert.NoError(t, resp.Body.Close())
+	assert.Equal(t, "/a%0D%0Ab%00%1F%7F\tc", received)
+}
+
 func TestMetadataReplacement(t *testing.T) {
 	params := &EventParams{
 		Metadata: map[string]string{

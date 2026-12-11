@@ -237,7 +237,7 @@ func (c *Connection) getFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File
 }
 
 func (c *Connection) putFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File, error) {
-	if ok, _ := c.User.IsFileAllowed(virtualPath); !ok {
+	if !c.User.IsNewFileAllowed(virtualPath) {
 		c.Log(logger.LevelWarn, "writing file %q is not allowed", virtualPath)
 		return nil, c.GetPermissionDeniedError()
 	}
