@@ -607,6 +607,7 @@ func (p *MemoryProvider) getUsersAccountState(usernames []string) ([]User, error
 			user.Status = u.Status
 			user.ExpirationDate = u.ExpirationDate
 			user.CreatedAt = u.CreatedAt
+			user.Groups = slices.Clone(u.Groups)
 			users = append(users, user)
 		}
 	}

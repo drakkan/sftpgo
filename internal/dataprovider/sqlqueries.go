@@ -660,7 +660,7 @@ func getUsersQuery(order, role string) string {
 }
 
 func getUsersAccountStateQuery(numArgs int) string {
-	return fmt.Sprintf(`SELECT username,status,expiration_date,created_at FROM %s WHERE username IN (%s) AND deleted_at = 0`,
+	return fmt.Sprintf(`SELECT id,username,status,expiration_date,created_at FROM %s WHERE username IN (%s) AND deleted_at = 0`,
 		sqlTableUsers, strings.Join(sqlPlaceholders[:numArgs], ","))
 }
 

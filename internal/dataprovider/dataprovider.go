@@ -2413,7 +2413,33 @@ func GetUsersForQuotaCheck(toFetch map[string]bool) ([]User, error) {
 // GetUsersAccountState returns username, status, expiration date and creation
 // time of the given users. Missing and deleted users are not returned
 func GetUsersAccountState(usernames []string) ([]User, error) {
-	return provider.getUsersAccountState(usernames)
+	users, err := provider.getUsersAccountState(usernames)
+	if err != nil {
+		return nil, err
+	}
+	var groupNames []string
+	for idx := range users {
+		if name := users[idx].getPrimaryGroupName(); name != "" && users[idx].ExpirationDate == 0 {
+			groupNames = append(groupNames, name)
+		}
+	}
+	if len(groupNames) == 0 {
+		return users, nil
+	}
+	groups, err := provider.getGroupsWithNames(util.RemoveDuplicates(groupNames, false))
+	if err != nil {
+		return nil, err
+	}
+	groupsMapping := make(map[string]*Group, len(groups))
+	for idx := range groups {
+		groupsMapping[groups[idx].Name] = &groups[idx]
+	}
+	for idx := range users {
+		if group, ok := groupsMapping[users[idx].getPrimaryGroupName()]; ok {
+			users[idx].mergeExpirationDate(group)
+		}
+	}
+	return users, nil
 }
 
 // AddFolder adds a new virtual folder.

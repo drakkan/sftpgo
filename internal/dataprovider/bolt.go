@@ -975,6 +975,7 @@ func (p *BoltProvider) getUsersAccountState(usernames []string) ([]User, error) 
 			state.Status = user.Status
 			state.ExpirationDate = user.ExpirationDate
 			state.CreatedAt = user.CreatedAt
+			state.Groups = user.Groups
 			users = append(users, state)
 		}
 		return nil

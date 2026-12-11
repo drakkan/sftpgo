@@ -1689,6 +1689,15 @@ func (u *User) hasMainDataTransferLimits() bool {
 	return u.UploadDataTransfer > 0 || u.DownloadDataTransfer > 0 || u.TotalDataTransfer > 0
 }
 
+func (u *User) getPrimaryGroupName() string {
+	for _, g := range u.Groups {
+		if g.Type == sdk.GroupTypePrimary {
+			return g.Name
+		}
+	}
+	return ""
+}
+
 // HasPrimaryGroup returns true if the user has the specified primary group
 func (u *User) HasPrimaryGroup(name string) bool {
 	for _, g := range u.Groups {
@@ -1927,11 +1936,15 @@ func (u *User) mergeWithPrimaryGroup(group *Group, replacer *groupRenderer) {
 		u.DownloadDataTransfer = group.UserSettings.DownloadDataTransfer
 		u.TotalDataTransfer = group.UserSettings.TotalDataTransfer
 	}
+	u.mergeExpirationDate(group)
+	u.mergePrimaryGroupFilters(&group.UserSettings.Filters, replacer)
+	u.mergeAdditiveProperties(group, sdk.GroupTypePrimary, replacer)
+}
+
+func (u *User) mergeExpirationDate(group *Group) {
 	if u.ExpirationDate == 0 && group.UserSettings.ExpiresIn > 0 {
 		u.ExpirationDate = u.CreatedAt + int64(group.UserSettings.ExpiresIn)*86400000
 	}
-	u.mergePrimaryGroupFilters(&group.UserSettings.Filters, replacer)
-	u.mergeAdditiveProperties(group, sdk.GroupTypePrimary, replacer)
 }
 
 func (u *User) mergePrimaryGroupFilters(filters *sdk.BaseUserFilters, replacer *groupRenderer) {

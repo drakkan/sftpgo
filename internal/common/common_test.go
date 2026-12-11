@@ -545,6 +545,80 @@ func TestGetUsersAccountStateBatches(t *testing.T) {
 	}
 }
 
+func TestGetUsersAccountStateGroupExpiration(t *testing.T) {
+	addGroup := func(name string, expiresIn int) dataprovider.Group {
+		group := dataprovider.Group{
+			BaseGroup: sdk.BaseGroup{
+				Name: name,
+			},
+			UserSettings: dataprovider.GroupUserSettings{
+				BaseGroupUserSettings: sdk.BaseGroupUserSettings{
+					ExpiresIn: expiresIn,
+				},
+			},
+		}
+		require.NoError(t, dataprovider.AddGroup(&group, "", "", ""))
+		return group
+	}
+	addUser := func(name string, expirationDate int64, groups ...sdk.GroupMapping) {
+		u := &dataprovider.User{
+			BaseUser: sdk.BaseUser{
+				Username:       name,
+				Password:       "pwd",
+				HomeDir:        filepath.Join(os.TempDir(), name),
+				Status:         1,
+				ExpirationDate: expirationDate,
+				Permissions:    map[string][]string{"/": {dataprovider.PermAny}},
+			},
+			Groups: groups,
+		}
+		require.NoError(t, dataprovider.AddUser(u, "", "", ""))
+	}
+	group1 := addGroup("acc_exp_group1", 2)
+	group2 := addGroup("acc_exp_group2", 1)
+	primary := sdk.GroupMapping{Name: group1.Name, Type: sdk.GroupTypePrimary}
+	secondary := sdk.GroupMapping{Name: group2.Name, Type: sdk.GroupTypeSecondary}
+	ownExpiration := util.GetTimeAsMsSinceEpoch(time.Now().Add(time.Hour))
+	addUser("acc_exp_primary", 0, secondary, primary)
+	addUser("acc_exp_own", ownExpiration, primary)
+	addUser("acc_exp_secondary", 0, secondary)
+	addUser("acc_exp_nogroup", 0)
+	usernames := []string{"acc_exp_primary", "acc_exp_own", "acc_exp_secondary", "acc_exp_nogroup"}
+
+	getAccountState := func() map[string]dataprovider.User {
+		users, err := dataprovider.GetUsersAccountState(usernames)
+		require.NoError(t, err)
+		require.Len(t, users, len(usernames))
+		result := make(map[string]dataprovider.User)
+		for _, u := range users {
+			// the expiration date must match the one checked for the logins
+			user, err := dataprovider.GetUserWithGroupSettings(u.Username, "")
+			require.NoError(t, err)
+			assert.Equal(t, user.ExpirationDate, u.ExpirationDate, u.Username)
+			assert.Equal(t, user.CreatedAt, u.CreatedAt, u.Username)
+			result[u.Username] = u
+		}
+		return result
+	}
+	state := getAccountState()
+	assert.Equal(t, state["acc_exp_primary"].CreatedAt+2*86400000, state["acc_exp_primary"].ExpirationDate)
+	assert.Equal(t, ownExpiration, state["acc_exp_own"].ExpirationDate)
+	assert.Equal(t, int64(0), state["acc_exp_secondary"].ExpirationDate)
+	assert.Equal(t, int64(0), state["acc_exp_nogroup"].ExpirationDate)
+	// a change to the group applies to the existing users
+	group1.UserSettings.ExpiresIn = 1
+	require.NoError(t, dataprovider.UpdateGroup(&group1, []string{"acc_exp_primary", "acc_exp_own"}, "", "", ""))
+	state = getAccountState()
+	assert.Equal(t, state["acc_exp_primary"].CreatedAt+86400000, state["acc_exp_primary"].ExpirationDate)
+	assert.Equal(t, ownExpiration, state["acc_exp_own"].ExpirationDate)
+
+	for _, username := range usernames {
+		require.NoError(t, dataprovider.DeleteUser(username, "", "", ""))
+	}
+	require.NoError(t, dataprovider.DeleteGroup(group1.Name, "", "", ""))
+	require.NoError(t, dataprovider.DeleteGroup(group2.Name, "", "", ""))
+}
+
 func TestConnections(t *testing.T) {
 	c1 := &fakeConnection{
 		BaseConnection: NewBaseConnection("id1", ProtocolSFTP, "", "", dataprovider.User{

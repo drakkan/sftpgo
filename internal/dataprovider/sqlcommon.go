@@ -1754,14 +1754,23 @@ func sqlCommonGetUsersAccountStateBatch(usernames []string, dbHandle sqlQuerier,
 	}
 	defer rows.Close()
 
+	batch := make([]User, 0, len(usernames))
 	for rows.Next() {
 		var user User
-		if err := rows.Scan(&user.Username, &user.Status, &user.ExpirationDate, &user.CreatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Username, &user.Status, &user.ExpirationDate, &user.CreatedAt); err != nil {
 			return err
 		}
-		*users = append(*users, user)
+		batch = append(batch, user)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	batch, err = getUsersWithGroups(ctx, batch, dbHandle)
+	if err != nil {
+		return err
+	}
+	*users = append(*users, batch...)
+	return nil
 }
 
 func sqlCommonGetUsersRangeForQuotaCheck(usernames []string, dbHandle sqlQuerier) ([]User, error) {
