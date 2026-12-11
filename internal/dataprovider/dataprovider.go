@@ -4594,6 +4594,16 @@ func executePreLoginHook(username, loginMethod, ip, protocol string, oidcTokenFi
 	return user, nil
 }
 
+const maxPostLoginHookUsernameLength = 1024
+
+func getPostLoginHookUsername(username string) string {
+	username = config.convertName(username)
+	if len(username) > maxPostLoginHookUsernameLength {
+		username = username[:maxPostLoginHookUsernameLength]
+	}
+	return strings.ReplaceAll(strings.ToValidUTF8(username, "\uFFFD"), "\x00", "\uFFFD")
+}
+
 // ExecutePostLoginHook executes the post login hook if defined
 func ExecutePostLoginHook(user *User, loginMethod, ip, protocol string, err error) {
 	if config.PostLoginHook == "" {
@@ -4616,6 +4626,7 @@ func ExecutePostLoginHook(user *User, loginMethod, ip, protocol string, err erro
 			status = "1"
 		}
 
+		user.Username = getPostLoginHookUsername(user.Username)
 		user.PrepareForRendering()
 		userAsJSON, err := json.Marshal(user)
 		if err != nil {

@@ -4701,6 +4701,89 @@ func TestPostLoginHookFsWithSecrets(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestPostLoginHookUsername(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	postLoginPath := filepath.Join(homeBasePath, "postlogin.sh")
+	postLoginOutPath := filepath.Join(homeBasePath, "postlogin.out")
+	scriptContent := fmt.Appendf(nil, "#!/bin/sh\n\necho \"${SFTPGO_LOGIND_STATUS} ${SFTPGO_LOGIND_USERNAME}\" >> %q\n",
+		postLoginOutPath)
+	err := os.WriteFile(postLoginPath, scriptContent, os.ModePerm)
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	providerConf.NamingRules = 5
+	providerConf.PostLoginHook = postLoginPath
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+
+	usePubKey := false
+	u := getTestUser(usePubKey)
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	// the login name is trimmed to find the user, the hook must be executed
+	// and must receive the converted name even if the name sent by the client
+	// cannot be set as is in the environment of the hook
+	hasHookOutput := func(expected string) bool {
+		content, err := os.ReadFile(postLoginOutPath)
+		if err != nil {
+			return false
+		}
+		return slices.Contains(strings.Split(string(content), "\n"), expected)
+	}
+	u.Username = defaultUsername + strings.Repeat(" ", 128*1024)
+	conn, client, err := getSftpClient(u, usePubKey)
+	if assert.NoError(t, err) {
+		assert.NoError(t, checkBasicSFTP(client))
+		client.Close()
+		conn.Close()
+	}
+	assert.Eventually(t, func() bool { return hasHookOutput("1 " + defaultUsername) },
+		5*time.Second, 100*time.Millisecond)
+	u.Password = "invalid"
+	_, _, err = getSftpClient(u, usePubKey)
+	assert.Error(t, err)
+	assert.Eventually(t, func() bool { return hasHookOutput("0 " + defaultUsername) },
+		5*time.Second, 100*time.Millisecond)
+	// names that cannot match a user
+	u.Username = defaultUsername + "\x00"
+	_, _, err = getSftpClient(u, usePubKey)
+	assert.Error(t, err)
+	assert.Eventually(t, func() bool { return hasHookOutput("0 " + defaultUsername + "\uFFFD") },
+		5*time.Second, 100*time.Millisecond)
+	// 255 characters as for a varchar(255) column, 765 bytes
+	u.Username = strings.Repeat("\u20ac", 255)
+	_, _, err = getSftpClient(u, usePubKey)
+	assert.Error(t, err)
+	assert.Eventually(t, func() bool { return hasHookOutput("0 " + strings.Repeat("\u20ac", 255)) },
+		5*time.Second, 100*time.Millisecond)
+	u.Username = strings.Repeat("a", 128*1024)
+	_, _, err = getSftpClient(u, usePubKey)
+	assert.Error(t, err)
+	assert.Eventually(t, func() bool { return hasHookOutput("0 " + strings.Repeat("a", 1024)) },
+		5*time.Second, 100*time.Millisecond)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = os.Remove(postLoginPath)
+	assert.NoError(t, err)
+	err = os.Remove(postLoginOutPath)
+	assert.NoError(t, err)
+}
+
 func TestCheckPwdHook(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")
