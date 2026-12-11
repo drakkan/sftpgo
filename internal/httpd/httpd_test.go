@@ -30879,6 +30879,56 @@ func TestSecondFactorRequirements(t *testing.T) {
 	assert.False(t, user.MustSetSecondFactorForProtocol(common.ProtocolSSH))
 }
 
+func TestNameLengthInCharacters(t *testing.T) {
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	providerConf.NamingRules = 1
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	// 255 characters, 765 bytes
+	name := strings.Repeat("你", util.MaxNameLength)
+	r := getTestRole()
+	r.Name = name
+	role, _, err := httpdtest.AddRole(r, http.StatusCreated)
+	assert.NoError(t, err)
+	role.Description = "updated"
+	role, _, err = httpdtest.UpdateRole(role, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, "updated", role.Description)
+	u := getTestUser()
+	u.Username = name
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	user.Description = "updated"
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	assert.Equal(t, "updated", user.Description)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveRole(role, http.StatusOK)
+	assert.NoError(t, err)
+
+	u.Username += "你"
+	_, _, err = httpdtest.AddUser(u, http.StatusBadRequest)
+	assert.NoError(t, err)
+	r.Name += "你"
+	_, _, err = httpdtest.AddRole(r, http.StatusBadRequest)
+	assert.NoError(t, err)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+}
+
 func TestIsNameValid(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -30919,6 +30969,9 @@ func TestIsNameValid(t *testing.T) {
 		{"unicode that ends with space", "你好 ", false},
 		{"invalid UTF-8", "user\xff", false},
 		{"replacement character allowed", "user\uFFFD", true},
+		{"max length in characters", strings.Repeat("你", util.MaxNameLength), true},
+		{"too long in characters", strings.Repeat("你", util.MaxNameLength+1), false},
+		{"too long", strings.Repeat("a", util.MaxNameLength+1), false},
 	}
 
 	for _, tt := range tests {

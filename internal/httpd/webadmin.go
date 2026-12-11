@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sftpgo/sdk"
 	sdkkms "github.com/sftpgo/sdk/kms"
@@ -1848,7 +1849,7 @@ func replacePlaceholders(field string, replacements map[string]string) string {
 }
 
 func checkTemplateNameLength(name string) error {
-	if len(name) > util.MaxNameLength {
+	if utf8.RuneCountInString(name) > util.MaxNameLength {
 		return util.NewI18nError(
 			util.NewValidationError(fmt.Sprintf("the name cannot be longer than %d characters", util.MaxNameLength)),
 			util.I18nErrorInvalidInput,

@@ -63,7 +63,8 @@ const (
 	logSender    = "util"
 	osWindows    = "windows"
 	pubKeySuffix = ".pub"
-	// MaxNameLength is the maximum length for names such as usernames and folder names
+	// MaxNameLength is the maximum length, in characters, for names such as
+	// usernames and folder names
 	MaxNameLength = 255
 	// MaxPathLength is the maximum length for virtual paths, as PATH_MAX
 	MaxPathLength  = 4096
@@ -250,7 +251,7 @@ func IsNameValid(name string) bool {
 	if name == "" || !utf8.ValidString(name) {
 		return false
 	}
-	if len(name) > MaxNameLength {
+	if utf8.RuneCountInString(name) > MaxNameLength {
 		return false
 	}
 	for _, r := range name {

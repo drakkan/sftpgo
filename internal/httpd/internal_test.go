@@ -2728,6 +2728,11 @@ func TestGetFolderFromTemplate(t *testing.T) {
 	// the name is checked before replacing the placeholders
 	_, err = getFolderFromTemplate(folder, strings.Repeat("a", util.MaxNameLength+1))
 	require.Error(t, err)
+	// the length is in characters
+	_, err = getFolderFromTemplate(folder, strings.Repeat("你", util.MaxNameLength))
+	require.NoError(t, err)
+	_, err = getFolderFromTemplate(folder, strings.Repeat("你", util.MaxNameLength+1))
+	require.Error(t, err)
 }
 
 func TestGetUserFromTemplate(t *testing.T) {

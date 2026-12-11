@@ -60,9 +60,6 @@ func (r *Role) validate() error {
 	if !util.IsNameValid(r.Name) {
 		return util.NewI18nError(errInvalidInput, util.I18nErrorInvalidInput)
 	}
-	if len(r.Name) > 255 {
-		return util.NewValidationError("name is too long, 255 is the maximum length allowed")
-	}
 	if config.NamingRules&1 == 0 && !usernameRegex.MatchString(r.Name) {
 		return util.NewI18nError(
 			util.NewValidationError(fmt.Sprintf("name %q is not valid, the following characters are allowed: a-zA-Z0-9-_.~", r.Name)),
