@@ -1220,14 +1220,8 @@ func CheckCachedUserCredentials(user *CachedUser, password, ip, loginMethod, pro
 	if password == "" {
 		return user, nil, ErrInvalidCredentials
 	}
-	if user.Password != "" {
-		if password == user.Password {
-			return user, nil, nil
-		}
-	} else {
-		if ok, _ := isPasswordOK(&user.User, password); ok {
-			return user, nil, nil
-		}
+	if user.Password != "" && password == user.Password {
+		return user, nil, nil
 	}
 	return user, nil, ErrInvalidCredentials
 }

@@ -1801,6 +1801,73 @@ func TestCheckPwdHookCachedUser(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestCheckPwdHookCachedUserWithClientCert(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	err = os.WriteFile(checkPwdPath, getCheckPwdScriptsContents(0), os.ModePerm)
+	assert.NoError(t, err)
+	providerConf.CheckPasswordHook = checkPwdPath
+	providerConf.CheckPasswordScope = 4
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	u := getTestUser()
+	u.Username = tlsClient1Username
+	u.Filters.TLSUsername = sdk.TLSUsernameCN
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	tlsConfig := &tls.Config{
+		ServerName:         "localhost",
+		InsecureSkipVerify: true, // use this for tests only
+		MinVersion:         tls.VersionTLS12,
+	}
+	tlsCert, err := tls.X509KeyPair([]byte(client1Crt), []byte(client1Key))
+	assert.NoError(t, err)
+	tlsConfig.Certificates = append(tlsConfig.Certificates, tlsCert)
+	client := getWebDavClient(user, true, tlsConfig)
+	assert.NoError(t, checkBasicFunc(client))
+	// the user is now cached without a password, a password login
+	// must still be checked using the hook and so it is rejected
+	cachedUser, ok := dataprovider.GetCachedWebDAVUser(user.Username)
+	if assert.True(t, ok) {
+		assert.Empty(t, cachedUser.Password)
+	}
+	client = getWebDavClient(user, false, nil)
+	assert.Error(t, checkBasicFunc(client))
+	client = getWebDavClient(user, true, nil)
+	assert.Error(t, checkBasicFunc(client))
+	// if the hook is disabled for the user the password passes the full
+	// check and it is cached
+	user.Filters.Hooks.CheckPasswordDisabled = true
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	client = getWebDavClient(user, false, nil)
+	assert.NoError(t, checkBasicFunc(client))
+	cachedUser, ok = dataprovider.GetCachedWebDAVUser(user.Username)
+	if assert.True(t, ok) {
+		assert.Equal(t, defaultPassword, cachedUser.Password)
+	}
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = os.Remove(checkPwdPath)
+	assert.NoError(t, err)
+}
+
 func TestPreLoginHook(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")
