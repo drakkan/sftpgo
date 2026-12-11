@@ -130,6 +130,10 @@ func (s *httpdServer) validateJWTPartialToken(w http.ResponseWriter, r *http.Req
 		notFoundFunc(w, r, nil)
 		return err
 	}
+	if err := checkTokenSignature(r, token); err != nil {
+		notFoundFunc(w, r, nil)
+		return err
+	}
 
 	return nil
 }

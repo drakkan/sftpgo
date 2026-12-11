@@ -1308,6 +1308,77 @@ func TestTokenSignatureValidation(t *testing.T) {
 	tokenValidationMode = 0
 }
 
+func TestPartialTokenSignatureValidation(t *testing.T) {
+	oldMode := tokenValidationMode
+	defer func() { tokenValidationMode = oldMode }()
+
+	server := httpdServer{}
+	err := server.initializeRouter()
+	require.NoError(t, err)
+
+	admin, err := dataprovider.AdminExists(defaultAdminUsername)
+	require.NoError(t, err)
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: defeaultUsername,
+			Password: "pwd",
+			HomeDir:  filepath.Join(os.TempDir(), defeaultUsername),
+			Status:   1,
+		},
+	}
+	user.Permissions = make(map[string][]string)
+	user.Permissions["/"] = []string{dataprovider.PermAny}
+	err = dataprovider.AddUser(&user, "", "", "")
+	require.NoError(t, err)
+	defer func() {
+		dataprovider.DeleteUser(defeaultUsername, "", "", "")
+	}()
+	user, err = dataprovider.UserExists(defeaultUsername, "")
+	require.NoError(t, err)
+
+	ipAddr := "127.0.0.1"
+	validate := func(audience tokenAudience, username, signature string) (int, error) {
+		claims := &jwt.Claims{Username: username}
+		claims.ID = xid.New().String()
+		claims.Subject = signature
+		claims.Audience = []string{audience, ipAddr}
+		req, err := http.NewRequest(http.MethodGet, webClientTwoFactorPath, nil)
+		require.NoError(t, err)
+		req.RemoteAddr = ipAddr + ":1234"
+		req = req.WithContext(jwt.NewContext(req.Context(), claims, nil))
+		rr := httptest.NewRecorder()
+		err = server.validateJWTPartialToken(rr, req, audience)
+		return rr.Code, err
+	}
+
+	for _, tc := range []struct {
+		audience  tokenAudience
+		username  string
+		signature string
+	}{
+		{audience: tokenAudienceWebAdminPartial, username: admin.Username, signature: admin.GetSignature()},
+		{audience: tokenAudienceWebClientPartial, username: user.Username, signature: user.GetSignature()},
+	} {
+		// the signature of a partial token is checked, like the one of a full token,
+		// if the token validation mode requires it
+		tokenValidationMode = tokenValidationModeDefault
+		_, err = validate(tc.audience, tc.username, tc.signature)
+		assert.NoError(t, err)
+		_, err = validate(tc.audience, tc.username, tc.signature+"0")
+		assert.NoError(t, err)
+
+		tokenValidationMode = tokenValidationModeUserSignature
+		_, err = validate(tc.audience, tc.username, tc.signature)
+		assert.NoError(t, err)
+		code, err := validate(tc.audience, tc.username, tc.signature+"0")
+		assert.ErrorIs(t, err, errInvalidToken)
+		assert.Equal(t, http.StatusNotFound, code)
+		code, err = validate(tc.audience, tc.username+"_missing", tc.signature)
+		assert.ErrorIs(t, err, errInvalidToken)
+		assert.Equal(t, http.StatusNotFound, code)
+	}
+}
+
 func TestUpdateWebAdminInvalidClaims(t *testing.T) {
 	server := httpdServer{}
 	err := server.initializeRouter()

@@ -426,9 +426,9 @@ func checkTokenSignature(r *http.Request, token *jwt.Claims) error {
 	if tokenValidationMode&tokenValidationModeUserSignature != 0 {
 		for _, audience := range token.Audience {
 			switch audience {
-			case tokenAudienceAPI, tokenAudienceWebAdmin:
+			case tokenAudienceAPI, tokenAudienceWebAdmin, tokenAudienceWebAdminPartial:
 				err = validateSignatureForToken(token, dataprovider.GetAdminSignature)
-			case tokenAudienceAPIUser, tokenAudienceWebClient:
+			case tokenAudienceAPIUser, tokenAudienceWebClient, tokenAudienceWebClientPartial:
 				err = validateSignatureForToken(token, dataprovider.GetUserSignature)
 			}
 		}
