@@ -2199,8 +2199,6 @@ func getAPIKeyFromDbRow(row sqlScanner) (APIKey, error) {
 	return apiKey, nil
 }
 
-// isAPIKeyOwnerMissing returns true if the API key is bound to a user or an
-// admin that does not exist
 func isAPIKeyOwnerMissing(apiKey APIKey) bool {
 	return (apiKey.userID > 0 && apiKey.User == "") || (apiKey.adminID > 0 && apiKey.Admin == "")
 }

@@ -529,7 +529,7 @@ func getSharesQuery(order string) string {
 }
 
 func getDumpSharesQuery() string {
-	return fmt.Sprintf(`SELECT %s FROM %s s INNER JOIN %s u ON s.user_id = u.id`,
+	return fmt.Sprintf(`SELECT %s FROM %s s INNER JOIN %s u ON s.user_id = u.id WHERE u.deleted_at = 0`,
 		selectShareFields, sqlTableShares, sqlTableUsers)
 }
 
@@ -566,20 +566,23 @@ func getDeleteShareQuery() string {
 	return fmt.Sprintf(`DELETE FROM %s WHERE share_id = %s`, sqlTableShares, sqlPlaceholders[0])
 }
 
+func getAPIKeyOwnersJoin() string {
+	return fmt.Sprintf("LEFT JOIN %s u ON u.id = k.user_id AND u.deleted_at = 0 LEFT JOIN %s a ON a.id = k.admin_id",
+		sqlTableUsers, sqlTableAdmins)
+}
+
 func getAPIKeyByIDQuery() string {
-	return fmt.Sprintf(`SELECT %s FROM %s k LEFT JOIN %s u ON u.id = k.user_id LEFT JOIN %s a ON a.id = k.admin_id WHERE k.key_id = %s`,
-		selectAPIKeyFields, sqlTableAPIKeys, sqlTableUsers, sqlTableAdmins, sqlPlaceholders[0])
+	return fmt.Sprintf(`SELECT %s FROM %s k %s WHERE k.key_id = %s`, selectAPIKeyFields, sqlTableAPIKeys,
+		getAPIKeyOwnersJoin(), sqlPlaceholders[0])
 }
 
 func getAPIKeysQuery(order string) string {
-	return fmt.Sprintf(`SELECT %s FROM %s k LEFT JOIN %s u ON u.id = k.user_id LEFT JOIN %s a ON a.id = k.admin_id
-		ORDER BY k.key_id %s LIMIT %s OFFSET %s`, selectAPIKeyFields, sqlTableAPIKeys, sqlTableUsers, sqlTableAdmins,
-		order, sqlPlaceholders[0], sqlPlaceholders[1])
+	return fmt.Sprintf(`SELECT %s FROM %s k %s ORDER BY k.key_id %s LIMIT %s OFFSET %s`, selectAPIKeyFields,
+		sqlTableAPIKeys, getAPIKeyOwnersJoin(), order, sqlPlaceholders[0], sqlPlaceholders[1])
 }
 
 func getDumpAPIKeysQuery() string {
-	return fmt.Sprintf(`SELECT %s FROM %s k LEFT JOIN %s u ON u.id = k.user_id LEFT JOIN %s a ON a.id = k.admin_id`,
-		selectAPIKeyFields, sqlTableAPIKeys, sqlTableUsers, sqlTableAdmins)
+	return fmt.Sprintf(`SELECT %s FROM %s k %s`, selectAPIKeyFields, sqlTableAPIKeys, getAPIKeyOwnersJoin())
 }
 
 func getAddAPIKeyQuery() string {
