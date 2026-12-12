@@ -1329,6 +1329,17 @@ func (u *User) CanManageMFA() bool {
 	return len(mfa.GetAvailableTOTPConfigs()) > 0
 }
 
+// GetExternalAuthApproval returns the time, as milliseconds since epoch, when
+// the external auth hook, or plugin, returned this user, 0 if it was not executed
+func (u *User) GetExternalAuthApproval() int64 {
+	return u.externalAuthApprovedAt
+}
+
+// SetExternalAuthApproval sets the time returned by GetExternalAuthApproval
+func (u *User) SetExternalAuthApproval(approvedAt int64) {
+	u.externalAuthApprovedAt = approvedAt
+}
+
 func (u *User) skipExternalAuth() bool {
 	if u.Filters.Hooks.ExternalAuthDisabled {
 		return true
@@ -1339,7 +1350,7 @@ func (u *User) skipExternalAuth() bool {
 	if u.Filters.ExternalAuthCacheTime <= 0 {
 		return false
 	}
-	return isLastActivityRecent(externalAuthCache.get(u.Username), time.Duration(u.Filters.ExternalAuthCacheTime)*time.Second)
+	return isLastActivityRecent(externalAuthCache.get(u), time.Duration(u.Filters.ExternalAuthCacheTime)*time.Second)
 }
 
 // CanManageShares returns true if the user can add, update and list shares

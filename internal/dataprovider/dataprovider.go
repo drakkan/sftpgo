@@ -1550,7 +1550,7 @@ func UpdateAPIKeyLastUse(apiKey *APIKey) error {
 func UpdateLastLogin(user *User) {
 	if user.Filters.ExternalAuthCacheTime > 0 {
 		// a completed login approved by the hook starts the external auth cache period
-		externalAuthCache.add(user.Username, user.externalAuthApprovedAt)
+		externalAuthCache.add(user, user.externalAuthApprovedAt)
 	}
 	if user.LastLogin <= user.UpdatedAt || !isLastActivityRecent(user.LastLogin, lastLoginMinDelay) {
 		err := provider.updateLastLogin(user.Username)
@@ -4857,15 +4857,25 @@ func getExternalAuthResponse(username, password, pkey, keyboardInteractive, ip, 
 }
 
 var externalAuthCache = externalAuthTimes{
-	approvedAt: make(map[string]int64),
+	approvals: make(map[string]externalAuthApproval),
 }
 
 type externalAuthTimes struct {
 	sync.RWMutex
-	approvedAt map[string]int64
+	approvals map[string]externalAuthApproval
 }
 
-func (c *externalAuthTimes) add(username string, approvedAt int64) {
+type externalAuthApproval struct {
+	approvedAt int64
+	userID     int64
+	createdAt  int64
+}
+
+func (a externalAuthApproval) isFor(user *User) bool {
+	return a.userID == user.ID && a.createdAt == user.CreatedAt
+}
+
+func (c *externalAuthTimes) add(user *User, approvedAt int64) {
 	if approvedAt <= 0 {
 		return
 	}
@@ -4873,23 +4883,31 @@ func (c *externalAuthTimes) add(username string, approvedAt int64) {
 	c.Lock()
 	defer c.Unlock()
 
-	if approvedAt > c.approvedAt[username] {
-		c.approvedAt[username] = approvedAt
+	if current, ok := c.approvals[user.Username]; ok && current.isFor(user) && current.approvedAt >= approvedAt {
+		return
+	}
+	c.approvals[user.Username] = externalAuthApproval{
+		approvedAt: approvedAt,
+		userID:     user.ID,
+		createdAt:  user.CreatedAt,
 	}
 }
 
-func (c *externalAuthTimes) get(username string) int64 {
+func (c *externalAuthTimes) get(user *User) int64 {
 	c.RLock()
 	defer c.RUnlock()
 
-	return c.approvedAt[username]
+	if approval, ok := c.approvals[user.Username]; ok && approval.isFor(user) {
+		return approval.approvedAt
+	}
+	return 0
 }
 
 func (c *externalAuthTimes) remove(username string) {
 	c.Lock()
 	defer c.Unlock()
 
-	delete(c.approvedAt, username)
+	delete(c.approvals, username)
 }
 
 func externalAuthApproved(user User, err error) (User, error) {

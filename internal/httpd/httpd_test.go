@@ -12362,6 +12362,99 @@ func TestWebUserTwoFactorLogin(t *testing.T) {
 	checkResponseCode(t, http.StatusInternalServerError, rr)
 }
 
+func TestWebUserTwoFactorLoginExternalAuthCache(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	u := getTestUser()
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	configName, key, _, err := mfa.GenerateTOTPSecret(mfa.GetAvailableTOTPConfigNames()[0], user.Username)
+	assert.NoError(t, err)
+	token, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	userTOTPConfig := dataprovider.UserTOTPConfig{
+		Enabled:    true,
+		ConfigName: configName,
+		Secret:     kms.NewPlainSecret(key.Secret()),
+		Protocols:  []string{common.ProtocolHTTP},
+	}
+	asJSON, err := json.Marshal(userTOTPConfig)
+	assert.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, userTOTPSavePath, bytes.NewBuffer(asJSON))
+	assert.NoError(t, err)
+	setBearerForReq(req, token)
+	rr := executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+
+	extAuthPath := filepath.Join(homeBasePath, "extauth.sh")
+	err = os.WriteFile(extAuthPath, getExitCodeScriptContent(0), os.ModePerm)
+	assert.NoError(t, err)
+	providerConf := dataprovider.GetProviderConfig()
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	newProviderConf := providerConf
+	newProviderConf.ExternalAuthHook = extAuthPath
+	err = dataprovider.Initialize(newProviderConf, configDir, true)
+	assert.NoError(t, err)
+	// the cache time is accepted if an external auth hook is configured
+	user, err = dataprovider.UserExists(defaultUsername, "")
+	assert.NoError(t, err)
+	user.Filters.ExternalAuthCacheTime = 3600
+	err = dataprovider.UpdateUser(&user, dataprovider.ActionExecutorSystem, "", "")
+	assert.NoError(t, err)
+
+	passwordStep := func() *httptest.ResponseRecorder {
+		loginCookie, csrfToken, err := getCSRFTokenMock(webClientLoginPath, defaultRemoteAddr)
+		require.NoError(t, err)
+		form := getLoginForm(defaultUsername, defaultPassword, csrfToken)
+		req, err := http.NewRequest(http.MethodPost, webClientLoginPath, bytes.NewBuffer([]byte(form.Encode())))
+		require.NoError(t, err)
+		req.RemoteAddr = defaultRemoteAddr
+		setLoginCookie(req, loginCookie)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return executeRequest(req)
+	}
+	rr = passwordStep()
+	assert.Equal(t, http.StatusFound, rr.Code)
+	assert.Equal(t, webClientTwoFactorPath, rr.Header().Get("Location"))
+	cookie, err := getCookieFromResponse(rr)
+	assert.NoError(t, err)
+	csrfToken, err := getCSRFTokenFromInternalPageMock(webClientTwoFactorPath, cookie)
+	assert.NoError(t, err)
+	passcode, err := generateTOTPPasscode(key.Secret())
+	assert.NoError(t, err)
+	form := make(url.Values)
+	form.Set(csrfFormToken, csrfToken)
+	form.Set("passcode", passcode)
+	req, err = http.NewRequest(http.MethodPost, webClientTwoFactorPath, bytes.NewBuffer([]byte(form.Encode())))
+	assert.NoError(t, err)
+	setJWTCookieForReq(req, cookie)
+	req.RemoteAddr = defaultRemoteAddr
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr = executeRequest(req)
+	assert.Equal(t, http.StatusFound, rr.Code)
+	assert.Equal(t, webClientFilesPath, rr.Header().Get("Location"))
+	// the login completed by the second factor starts the cache period of the
+	// external auth hook approval: the failing hook is not executed
+	err = os.WriteFile(extAuthPath, getExitCodeScriptContent(1), os.ModePerm)
+	assert.NoError(t, err)
+	rr = passwordStep()
+	assert.Equal(t, http.StatusFound, rr.Code)
+	assert.Equal(t, webClientTwoFactorPath, rr.Header().Get("Location"))
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	err = os.Remove(extAuthPath)
+	assert.NoError(t, err)
+}
+
 func TestWebUserTwoFactorLoginGroupMFADisabled(t *testing.T) {
 	g := getTestGroup()
 	g.UserSettings.Filters.WebClient = []string{sdk.WebClientMFADisabled}

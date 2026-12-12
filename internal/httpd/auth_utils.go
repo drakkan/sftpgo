@@ -452,3 +452,9 @@ func validateSignatureForToken(token *jwt.Claims, getter func(string) (string, e
 		token.Username, signature, token.Subject)
 	return errInvalidToken
 }
+
+func restoreExternalAuthApproval(user *dataprovider.User, claims *jwt.Claims) {
+	if claims.Subject == user.GetSignature() {
+		user.SetExternalAuthApproval(claims.ExternalAuthApprovedAt)
+	}
+}

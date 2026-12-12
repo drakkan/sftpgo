@@ -72,6 +72,8 @@ type Claims struct {
 	RequiredTwoFactorProtocols []string `json:"2fa_protos,omitempty"`
 	HideUserPageSections       int      `json:"hus,omitempty"`
 	Ref                        string   `json:"ref,omitempty"`
+	// external auth approval of the password step, set in partial tokens
+	ExternalAuthApprovedAt int64 `json:"eaa,omitempty"`
 }
 
 func (c *Claims) SetIssuedAt(t time.Time) {
