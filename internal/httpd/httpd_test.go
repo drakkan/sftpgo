@@ -17,10 +17,16 @@ package httpd_test
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"image"
@@ -29,6 +35,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"math/big"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -19149,6 +19156,99 @@ func TestUserEditableFieldsLimits(t *testing.T) {
 	shareRequest(http.MethodPut, path.Join(userSharesPath, shareID), http.StatusBadRequest)
 	share.AllowFrom = share.AllowFrom[:2]
 	shareRequest(http.MethodPut, path.Join(userSharesPath, shareID), http.StatusOK)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestUserProfileKeysAndCertsLimits(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	signer, err := ssh.NewSignerFromKey(privateKey)
+	require.NoError(t, err)
+	publicKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	var cidrs []string
+	for i := range 400 {
+		cidrs = append(cidrs, fmt.Sprintf("10.%d.%d.0/24", i/256, i%256))
+	}
+	keyWithOptions := `from="` + strings.Join(cidrs, ",") + `" ` + publicKey
+	getSSHCert := func(extensionSize int) string {
+		cert := &ssh.Certificate{
+			Key:             signer.PublicKey(),
+			CertType:        ssh.UserCert,
+			ValidPrincipals: []string{defaultUsername},
+			ValidBefore:     ssh.CertTimeInfinity,
+			Permissions: ssh.Permissions{
+				Extensions: map[string]string{"x-test": strings.Repeat("a", extensionSize)},
+			},
+		}
+		err := cert.SignCert(rand.Reader, signer)
+		require.NoError(t, err)
+		return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert)))
+	}
+	getTLSCert := func(extensionSize int) string {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(time.Now().UnixNano()),
+			Subject:      pkix.Name{CommonName: defaultUsername},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(time.Hour),
+		}
+		if extensionSize > 0 {
+			template.ExtraExtensions = []pkix.Extension{
+				{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}, Value: make([]byte, extensionSize)},
+			}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		require.NoError(t, err)
+		return strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
+	}
+	largeSSHCert := getSSHCert(40000)
+	tlsCert := getTLSCert(0)
+	largeTLSCert := getTLSCert(40000)
+	// administrators have no size limits, comments and data after the
+	// certificates are removed
+	u := getTestUser()
+	u.PublicKeys = []string{publicKey + " " + strings.Repeat("c", 101), keyWithOptions, largeSSHCert}
+	u.Filters.TLSCerts = []string{tlsCert + "\n" + strings.Repeat("x", 1000), largeTLSCert}
+	err = dataprovider.AddUser(&u, "", "", "")
+	require.NoError(t, err)
+	user, _, err := httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+	require.NoError(t, err)
+	assert.Equal(t, []string{publicKey, keyWithOptions, largeSSHCert}, user.PublicKeys)
+	assert.Equal(t, []string{tlsCert, largeTLSCert}, user.Filters.TLSCerts)
+	token, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+
+	updateProfile := func(publicKeys, tlsCerts []string, expectedStatusCode int) {
+		asJSON, err := json.Marshal(map[string]any{"public_keys": publicKeys, "tls_certs": tlsCerts})
+		assert.NoError(t, err)
+		req, err := http.NewRequest(http.MethodPut, userProfilePath, bytes.NewBuffer(asJSON))
+		assert.NoError(t, err)
+		setBearerForReq(req, token)
+		rr := executeRequest(req)
+		checkResponseCode(t, expectedStatusCode, rr)
+	}
+	// the stored values are preserved even if they exceed the limits
+	updateProfile(user.PublicKeys, user.Filters.TLSCerts, http.StatusOK)
+	updateProfile([]string{keyWithOptions + " comment", largeSSHCert + " comment"},
+		[]string{strings.ReplaceAll(largeTLSCert, "\n", "\r\n")}, http.StatusOK)
+	updateProfile([]string{"no-pty " + keyWithOptions}, nil, http.StatusBadRequest)
+	updateProfile([]string{getSSHCert(40000)}, nil, http.StatusBadRequest)
+	updateProfile(nil, []string{getTLSCert(40000)}, http.StatusBadRequest)
+	updateProfile([]string{publicKey + " " + strings.Repeat("d", 100), getSSHCert(100)},
+		[]string{tlsCert + "\n" + strings.Repeat("y", 1000), getTLSCert(100)}, http.StatusOK)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	if assert.Len(t, user.PublicKeys, 2) {
+		assert.Equal(t, publicKey+" "+strings.Repeat("d", 100), user.PublicKeys[0])
+	}
+	if assert.Len(t, user.Filters.TLSCerts, 2) {
+		assert.Equal(t, tlsCert, user.Filters.TLSCerts[0])
+	}
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

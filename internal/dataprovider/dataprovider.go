@@ -3102,6 +3102,20 @@ func validatePermissions(user *User) error {
 	return nil
 }
 
+func getAuthorizedKeyLine(key ssh.PublicKey, options []string, comment string) string {
+	var sb strings.Builder
+	if len(options) > 0 {
+		sb.WriteString(strings.Join(options, ","))
+		sb.WriteByte(' ')
+	}
+	sb.Write(bytes.TrimSpace(ssh.MarshalAuthorizedKey(key)))
+	if comment != "" && len(comment) <= maxPublicKeyCommentLength {
+		sb.WriteByte(' ')
+		sb.WriteString(comment)
+	}
+	return sb.String()
+}
+
 func validatePublicKeys(user *User) error {
 	if len(user.PublicKeys) == 0 {
 		user.PublicKeys = []string{}
@@ -3111,7 +3125,7 @@ func validatePublicKeys(user *User) error {
 		if key == "" {
 			continue
 		}
-		out, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key))
+		out, comment, options, _, err := ssh.ParseAuthorizedKey([]byte(key))
 		if err != nil {
 			return util.NewI18nError(
 				util.NewValidationError(fmt.Sprintf("error parsing public key at position %d: %v", idx, err)),
@@ -3132,7 +3146,7 @@ func validatePublicKeys(user *User) error {
 			}
 		}
 
-		validatedKeys = append(validatedKeys, key)
+		validatedKeys = append(validatedKeys, getAuthorizedKeyLine(out, options, comment))
 	}
 	user.PublicKeys = util.RemoveDuplicates(validatedKeys, false)
 	return nil
@@ -3317,7 +3331,10 @@ func validateTLSCerts(certs []string) ([]string, error) {
 				}
 			}
 		}
-		validateCerts = append(validateCerts, cert)
+		validateCerts = append(validateCerts, strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: derBlock.Bytes,
+		}))))
 	}
 	return validateCerts, nil
 }
@@ -3447,6 +3464,13 @@ const (
 	// MaxProfileItems is the maximum number of public keys and TLS certificates
 	// users can set in their profile and of allow from entries for shares
 	MaxProfileItems = 10
+	// maximum size, in bytes, of the comment stored with a public key
+	maxPublicKeyCommentLength = 100
+	// maximum size, in bytes, of a public key or SSH certificate, of the options
+	// of a public key and of a TLS certificate users can set in their profile
+	maxProfileKeySize        = 32768
+	maxProfileKeyOptionsSize = 4096
+	maxProfileTLSCertSize    = 32768
 )
 
 func validateEmails(user *User) error {
@@ -3486,6 +3510,65 @@ func CheckProfileItems(current, updated []string) error {
 	}
 	if numUpdated > MaxProfileItems && numUpdated > len(current) {
 		return util.NewValidationError(fmt.Sprintf("too many items, the maximum allowed is %d", MaxProfileItems))
+	}
+	return nil
+}
+
+// CheckProfilePublicKeys returns an error if users try to set more public keys
+// than allowed or new public keys, or options, larger than allowed. The stored
+// public keys are accepted even if they exceed the limits
+func CheckProfilePublicKeys(current, updated []string) error {
+	if err := CheckProfileItems(current, updated); err != nil {
+		return err
+	}
+	for _, key := range updated {
+		// invalid keys are refused by the user validation
+		out, _, options, _, err := ssh.ParseAuthorizedKey([]byte(key))
+		if err != nil {
+			continue
+		}
+		blob := out.Marshal()
+		opts := strings.Join(options, ",")
+		if len(blob) <= maxProfileKeySize && len(opts) <= maxProfileKeyOptionsSize {
+			continue
+		}
+		isStored := slices.ContainsFunc(current, func(k string) bool {
+			stored, _, storedOptions, _, err := ssh.ParseAuthorizedKey([]byte(k))
+			return err == nil && bytes.Equal(stored.Marshal(), blob) && strings.Join(storedOptions, ",") == opts
+		})
+		if isStored {
+			continue
+		}
+		if len(blob) > maxProfileKeySize {
+			return util.NewValidationError(fmt.Sprintf("public key too large, the maximum allowed size is %d bytes",
+				maxProfileKeySize))
+		}
+		return util.NewValidationError(fmt.Sprintf("public key options too large, the maximum allowed size is %d bytes",
+			maxProfileKeyOptionsSize))
+	}
+	return nil
+}
+
+// CheckProfileTLSCerts returns an error if users try to set more TLS
+// certificates than allowed or new certificates larger than allowed. The stored
+// certificates are accepted even if they exceed the limits
+func CheckProfileTLSCerts(current, updated []string) error {
+	if err := CheckProfileItems(current, updated); err != nil {
+		return err
+	}
+	for _, cert := range updated {
+		derBlock, _ := pem.Decode([]byte(cert))
+		if derBlock == nil || len(derBlock.Bytes) <= maxProfileTLSCertSize {
+			continue
+		}
+		isStored := slices.ContainsFunc(current, func(c string) bool {
+			stored, _ := pem.Decode([]byte(c))
+			return stored != nil && bytes.Equal(stored.Bytes, derBlock.Bytes)
+		})
+		if !isStored {
+			return util.NewValidationError(fmt.Sprintf("TLS certificate too large, the maximum allowed size is %d bytes",
+				maxProfileTLSCertSize))
+		}
 	}
 	return nil
 }

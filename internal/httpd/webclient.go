@@ -1737,7 +1737,7 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 				r.Form.Add("public_keys", r.Form.Get(k))
 			}
 		}
-		if err := dataprovider.CheckProfileItems(user.PublicKeys, r.Form["public_keys"]); err != nil {
+		if err := dataprovider.CheckProfilePublicKeys(user.PublicKeys, r.Form["public_keys"]); err != nil {
 			s.renderClientProfilePage(w, r, util.NewI18nError(err, util.I18nErrorInvalidInput))
 			return
 		}
@@ -1749,7 +1749,7 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 				r.Form.Add("tls_certs", r.Form.Get(k))
 			}
 		}
-		if err := dataprovider.CheckProfileItems(user.Filters.TLSCerts, r.Form["tls_certs"]); err != nil {
+		if err := dataprovider.CheckProfileTLSCerts(user.Filters.TLSCerts, r.Form["tls_certs"]); err != nil {
 			s.renderClientProfilePage(w, r, util.NewI18nError(err, util.I18nErrorInvalidInput))
 			return
 		}
