@@ -267,7 +267,7 @@ func updateAdminProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func forgotAdminPassword(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodySize)
 	if !smtp.IsEnabled() {
 		sendAPIResponse(w, r, nil, "No SMTP configuration", http.StatusBadRequest)
 		return
@@ -283,7 +283,7 @@ func forgotAdminPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func resetAdminPassword(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodySize)
 
 	var req pwdReset
 	err := render.DecodeJSON(r.Body, &req)

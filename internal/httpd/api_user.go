@@ -235,7 +235,7 @@ func deleteUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func forgotUserPassword(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodySize)
 
 	if !smtp.IsEnabled() {
 		sendAPIResponse(w, r, nil, "No SMTP configuration", http.StatusBadRequest)
@@ -252,7 +252,7 @@ func forgotUserPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func resetUserPassword(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodySize)
 
 	var req pwdReset
 	err := render.DecodeJSON(r.Body, &req)
