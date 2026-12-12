@@ -141,6 +141,8 @@ var foldsNamesAt = (*dataprovider.User).FoldsNamesAt
 
 var retentionReportMaxResults = 10000
 
+var errRetentionFolderUnavailable = errors.New("storage not available")
+
 func (c *RetentionCheck) addResult(result folderRetentionCheckResult, isConfiguredFolder bool) {
 	if isConfiguredFolder {
 		if c.truncated && result.Info == "" {
@@ -193,6 +195,33 @@ func (c *RetentionCheck) removeFile(virtualPath string, info os.FileInfo) error 
 	return c.conn.refreshAndRemoveFile(fs, fsPath, virtualPath, info)
 }
 
+func (c *RetentionCheck) checkFolderAvailable(folderPath string, err error) error {
+	fs, fsPath, listErr := c.conn.GetFsAndResolvedPath(folderPath)
+	if listErr == nil {
+		var lister vfs.DirLister
+		lister, listErr = fs.ReadDir(fsPath)
+		if listErr == nil {
+			_, listErr = lister.Next(1)
+			lister.Close()
+			if errors.Is(listErr, io.EOF) {
+				listErr = nil
+			}
+		}
+	}
+	if listErr != nil {
+		c.conn.Log(logger.LevelError, "folder %q not available: %v", folderPath, listErr)
+		return fmt.Errorf("%w: %w", errRetentionFolderUnavailable, err)
+	}
+	return err
+}
+
+func (c *RetentionCheck) getListError(folderRetention dataprovider.FolderRetention, folderPath string, err error) error {
+	if c.isConfiguredFolder(folderRetention.Path, folderPath) {
+		return err
+	}
+	return c.checkFolderAvailable(folderRetention.Path, err)
+}
+
 func (c *RetentionCheck) cleanupFolder(folderPath string, recursion int) error {
 	startTime := time.Now()
 	result := folderRetentionCheckResult{
@@ -237,7 +266,7 @@ func (c *RetentionCheck) cleanupFolder(folderPath string, recursion int) error {
 		}
 		result.Error = fmt.Sprintf("unable to get lister for directory %q", folderPath)
 		c.conn.Log(logger.LevelError, "%s", result.Error)
-		return err
+		return c.getListError(folderRetention, folderPath, err)
 	}
 	defer lister.Close()
 
@@ -249,14 +278,15 @@ func (c *RetentionCheck) cleanupFolder(folderPath string, recursion int) error {
 			result.Elapsed = time.Since(startTime)
 			result.Error = fmt.Sprintf("unable to list directory %q", folderPath)
 			c.conn.Log(logger.LevelError, "unable to list dir %q: %v", folderPath, err)
-			return err
+			return c.getListError(folderRetention, folderPath, err)
 		}
 		for _, info := range files {
 			virtualPath := path.Join(folderPath, info.Name())
 			if info.IsDir() {
 				if err := c.cleanupFolder(virtualPath, recursion); err != nil {
 					c.conn.Log(logger.LevelError, "unable to cleanup folder %q: %v", virtualPath, err)
-					if errors.Is(err, util.ErrRecursionTooDeep) {
+					if errors.Is(err, errRetentionFolderUnavailable) ||
+						(errors.Is(err, util.ErrRecursionTooDeep) && !isConfiguredFolder) {
 						result.Elapsed = time.Since(startTime)
 						result.Error = fmt.Sprintf("unable to check folder: %v", err)
 						return err
@@ -337,6 +367,9 @@ func (c *RetentionCheck) Start() error {
 				c.conn.Log(logger.LevelError, "unable to cleanup folder %q: %v", folder.Path, err)
 				if firstErr == nil {
 					firstErr = err
+				}
+				if errors.Is(err, errRetentionFolderUnavailable) {
+					break
 				}
 			}
 		}

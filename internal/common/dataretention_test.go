@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -443,4 +444,260 @@ func TestRetentionCheckContinuesAfterErrors(t *testing.T) {
 	}
 	assert.NoError(t, check.conn.CloseFS())
 	assert.True(t, RetentionChecks.remove(user.Username))
+}
+
+func TestRetentionCheckDeepFolder(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("the nested directories exceed the maximum path length")
+	}
+	homeDir := t.TempDir()
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "retention_deep",
+			HomeDir:  homeDir,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	mtime := time.Now().Add(-48 * time.Hour)
+	createExpiredFile := func(name string) string {
+		p := filepath.Join(homeDir, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), os.ModePerm))
+		require.NoError(t, os.WriteFile(p, []byte("data"), 0666))
+		require.NoError(t, os.Chtimes(p, mtime, mtime))
+		return p
+	}
+	numChains := 5
+	for i := range numChains {
+		deepDir := filepath.Join(homeDir, "records", fmt.Sprintf("chain%d", i))
+		for range util.MaxRecursion - 1 {
+			deepDir = filepath.Join(deepDir, "a")
+		}
+		require.NoError(t, os.MkdirAll(deepDir, os.ModePerm))
+	}
+	var expiredFiles []string
+	for i := range 5 {
+		expiredFiles = append(expiredFiles, createExpiredFile(fmt.Sprintf("records/file%d", i)),
+			createExpiredFile(fmt.Sprintf("records/dir%d/file", i)))
+	}
+	check := RetentionChecks.Add(RetentionCheck{
+		Folders: []dataprovider.FolderRetention{{Path: "/records", Retention: 24}},
+	}, &user)
+	require.NotNil(t, check)
+	// a directory nested too deep stops the check of its branch, not of the
+	// configured folder, so every chain is reached
+	err := check.cleanupFolder("/records", 0)
+	assert.ErrorIs(t, err, util.ErrRecursionTooDeep)
+	for _, p := range expiredFiles {
+		assert.NoFileExists(t, p)
+	}
+	numSkipped := 0
+	for _, result := range check.results {
+		if result.Info == "data retention check skipped: recursion too deep" {
+			numSkipped++
+		}
+	}
+	assert.Equal(t, numChains, numSkipped)
+	assert.NoError(t, check.conn.CloseFS())
+	assert.True(t, RetentionChecks.remove(user.Username))
+}
+
+func TestRetentionCheckFolderUnavailable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("this test requires a case sensitive filesystem and POSIX permissions")
+	}
+	homeDir := t.TempDir()
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "retention_unavailable",
+			HomeDir:  homeDir,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	unlistableDir := filepath.Join(homeDir, "records", "a", "dir")
+	require.NoError(t, os.MkdirAll(unlistableDir, os.ModePerm))
+	require.NoError(t, os.Chmod(unlistableDir, 0001))
+	t.Cleanup(func() {
+		assert.NoError(t, os.Chmod(unlistableDir, os.ModePerm))
+	})
+	saved := foldsNamesAt
+	t.Cleanup(func() {
+		foldsNamesAt = saved
+	})
+	foldsNamesAt = func(*dataprovider.User, string) bool {
+		return true
+	}
+	for _, folderPath := range []string{"/records", "/RECORDS"} {
+		check := RetentionChecks.Add(RetentionCheck{
+			Folders: []dataprovider.FolderRetention{{Path: folderPath, Retention: 24}},
+		}, &user)
+		require.NotNil(t, check)
+		err := check.cleanupFolder("/records", 0)
+		assert.Error(t, err)
+		if folderPath == "/records" {
+			// a directory that cannot be listed does not stop the check
+			assert.NotErrorIs(t, err, errRetentionFolderUnavailable)
+		} else {
+			// the configured folder cannot be found on the storage: the check of
+			// the configured folder stops
+			assert.ErrorIs(t, err, errRetentionFolderUnavailable)
+		}
+		assert.NoError(t, check.conn.CloseFS())
+		assert.True(t, RetentionChecks.remove(user.Username))
+	}
+
+	// the storage of a configured folder is not available: the check stops and
+	// the next configured folders are not checked
+	otherFile := filepath.Join(homeDir, "other", "file")
+	require.NoError(t, os.MkdirAll(filepath.Dir(otherFile), os.ModePerm))
+	require.NoError(t, os.WriteFile(otherFile, []byte("data"), 0666))
+	mtime := time.Now().Add(-48 * time.Hour)
+	require.NoError(t, os.Chtimes(otherFile, mtime, mtime))
+	check := RetentionChecks.Add(RetentionCheck{
+		Folders: []dataprovider.FolderRetention{
+			{Path: "/records", Retention: 24},
+			// the directories below /records/a are checked with this retention
+			{Path: "/RECORDS/a", Retention: 24},
+			{Path: "/other", Retention: 24},
+		},
+	}, &user)
+	require.NotNil(t, check)
+	err := check.Start()
+	assert.ErrorIs(t, err, errRetentionFolderUnavailable)
+	assert.FileExists(t, otherFile)
+	assert.False(t, slices.ContainsFunc(check.results, func(r folderRetentionCheckResult) bool {
+		return r.Path == "/other"
+	}))
+}
+
+func TestRetentionCheckStopsFolderAfterFileError(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	homeDir := t.TempDir()
+	// the pre-delete hook denies the removal of the failing files
+	hookCmd := filepath.Join(t.TempDir(), "pre_delete.sh")
+	hookContent := "#!/bin/sh\n\ncase \"$SFTPGO_ACTION_VIRTUAL_PATH\" in\n*failing*) exit 1;;\nesac\nexit 0\n"
+	require.NoError(t, os.WriteFile(hookCmd, []byte(hookContent), 0755))
+	actionsCopy := Config.Actions
+	t.Cleanup(func() {
+		Config.Actions = actionsCopy
+	})
+	Config.Actions = ProtocolActions{
+		ExecuteOn: []string{operationPreDelete},
+		Hook:      hookCmd,
+	}
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "retention_file_errors",
+			HomeDir:  homeDir,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	mtime := time.Now().Add(-48 * time.Hour)
+	createExpiredFile := func(name string) string {
+		p := filepath.Join(homeDir, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), os.ModePerm))
+		require.NoError(t, os.WriteFile(p, []byte("data"), 0666))
+		require.NoError(t, os.Chtimes(p, mtime, mtime))
+		return p
+	}
+	numDirs := 20
+	var expiredFiles, failingFiles, otherFiles []string
+	for i := range numDirs {
+		expiredFiles = append(expiredFiles, createExpiredFile(fmt.Sprintf("records/dir%d/file%d", i, i)))
+		failingFiles = append(failingFiles, createExpiredFile(fmt.Sprintf("records/dir%d/failing%d", i, i)))
+	}
+	for i := range 5 {
+		otherFiles = append(otherFiles, createExpiredFile(fmt.Sprintf("other/file%d", i)))
+	}
+	check := RetentionChecks.Add(RetentionCheck{
+		Folders: []dataprovider.FolderRetention{
+			{Path: "/records", Retention: 24},
+			{Path: "/other", Retention: 24},
+		},
+	}, &user)
+	require.NotNil(t, check)
+	// a file that cannot be removed stops the check of its directory, the
+	// files listed after it are kept. The other directories and configured
+	// folders are checked
+	err := check.Start()
+	assert.Error(t, err)
+	assert.NotErrorIs(t, err, errRetentionFolderUnavailable)
+	for _, p := range failingFiles {
+		assert.FileExists(t, p)
+	}
+	numKept := 0
+	for _, p := range expiredFiles {
+		if _, err := os.Stat(p); err == nil {
+			numKept++
+		}
+	}
+	// the listing order is not known, the names differ in each directory so
+	// that some list the failing file first
+	assert.Greater(t, numKept, 0)
+	assert.Less(t, numKept, numDirs)
+	for _, p := range otherFiles {
+		assert.NoFileExists(t, p)
+	}
+	results := make(map[string]folderRetentionCheckResult)
+	for _, result := range check.results {
+		results[result.Path] = result
+	}
+	assert.NotEmpty(t, results["/records"].Error)
+	assert.Contains(t, results["/records/dir0"].Error, "failing")
+	assert.Empty(t, results["/other"].Error)
+	assert.Equal(t, 5, results["/other"].DeletedFiles)
+}
+
+func TestRetentionCheckNestedFolderUnavailable(t *testing.T) {
+	homeDir := t.TempDir()
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "retention_nested_unavailable",
+			HomeDir:  homeDir,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+		VirtualFolders: []vfs.VirtualFolder{{
+			BaseVirtualFolder: vfs.BaseVirtualFolder{
+				Name: "retention_nested_unavailable",
+				// no passphrase, this filesystem cannot be used
+				FsConfig: vfs.Filesystem{Provider: sdk.CryptedFilesystemProvider},
+			},
+			VirtualPath: "/inbox",
+		}},
+	}
+	mtime := time.Now().Add(-48 * time.Hour)
+	var expiredFiles []string
+	for i := range 5 {
+		for _, name := range []string{fmt.Sprintf("file%d", i), fmt.Sprintf("dir%d/file", i)} {
+			p := filepath.Join(homeDir, filepath.FromSlash(name))
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), os.ModePerm))
+			require.NoError(t, os.WriteFile(p, []byte("data"), 0666))
+			require.NoError(t, os.Chtimes(p, mtime, mtime))
+			expiredFiles = append(expiredFiles, p)
+		}
+	}
+	check := RetentionChecks.Add(RetentionCheck{
+		Folders: []dataprovider.FolderRetention{
+			{Path: "/", Retention: 24},
+			{Path: "/inbox", Retention: 24},
+		},
+	}, &user)
+	require.NotNil(t, check)
+	// a configured folder on a storage that cannot be used, found below another
+	// configured folder, does not stop the check of the other one
+	err := check.Start()
+	assert.Error(t, err)
+	assert.NotErrorIs(t, err, errRetentionFolderUnavailable)
+	for _, p := range expiredFiles {
+		assert.NoFileExists(t, p)
+	}
 }
