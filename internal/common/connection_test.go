@@ -2523,14 +2523,22 @@ func TestControlCharsInNewNames(t *testing.T) {
 	assert.False(t, conn.User.IsNewFileAllowed("/dir/a\x00b"))
 	assert.True(t, conn.User.IsNewFileAllowed("/a\x00b/c"))
 	for _, name := range []string{"a\x01b", "a\nb", "a\x1fb", "a\x7fb"} {
+		// on Windows stat refuses control characters before the name check
+		assertStatDenied := func(err error) {
+			if runtime.GOOS == osWindows && name != "a\x7fb" {
+				assert.Error(t, err, "name %q", name)
+				return
+			}
+			assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
+		}
 		err := conn.CreateDir("/" + name)
 		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
 		err = conn.CheckParentDirs("/dir/" + name + "/sub")
-		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
+		assertStatDenied(err)
 		err = conn.Rename("/file", "/"+name)
 		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
 		err = conn.Copy("/file", "/"+name)
-		assert.ErrorIs(t, err, conn.GetPermissionDeniedError(), "name %q", name)
+		assertStatDenied(err)
 	}
 	assert.FileExists(t, filepath.Join(root, "file"))
 	if runtime.GOOS == osWindows {

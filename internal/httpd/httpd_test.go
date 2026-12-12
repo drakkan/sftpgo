@@ -12366,6 +12366,17 @@ func TestWebUserTwoFactorLoginExternalAuthCache(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")
 	}
+	extAuthPath := filepath.Join(homeBasePath, "extauth.sh")
+	err := os.WriteFile(extAuthPath, getExitCodeScriptContent(0), os.ModePerm)
+	assert.NoError(t, err)
+	providerConf := dataprovider.GetProviderConfig()
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	newProviderConf := providerConf
+	newProviderConf.ExternalAuthHook = extAuthPath
+	err = dataprovider.Initialize(newProviderConf, configDir, true)
+	assert.NoError(t, err)
+
 	u := getTestUser()
 	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
 	assert.NoError(t, err)
@@ -12386,17 +12397,6 @@ func TestWebUserTwoFactorLoginExternalAuthCache(t *testing.T) {
 	setBearerForReq(req, token)
 	rr := executeRequest(req)
 	checkResponseCode(t, http.StatusOK, rr)
-
-	extAuthPath := filepath.Join(homeBasePath, "extauth.sh")
-	err = os.WriteFile(extAuthPath, getExitCodeScriptContent(0), os.ModePerm)
-	assert.NoError(t, err)
-	providerConf := dataprovider.GetProviderConfig()
-	err = dataprovider.Close()
-	assert.NoError(t, err)
-	newProviderConf := providerConf
-	newProviderConf.ExternalAuthHook = extAuthPath
-	err = dataprovider.Initialize(newProviderConf, configDir, true)
-	assert.NoError(t, err)
 	// the cache time is accepted if an external auth hook is configured
 	user, err = dataprovider.UserExists(defaultUsername, "")
 	assert.NoError(t, err)
@@ -12443,13 +12443,13 @@ func TestWebUserTwoFactorLoginExternalAuthCache(t *testing.T) {
 	assert.Equal(t, http.StatusFound, rr.Code)
 	assert.Equal(t, webClientTwoFactorPath, rr.Header().Get("Location"))
 
-	err = dataprovider.Close()
-	assert.NoError(t, err)
-	err = dataprovider.Initialize(providerConf, configDir, true)
-	assert.NoError(t, err)
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
 	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = dataprovider.Initialize(providerConf, configDir, true)
 	assert.NoError(t, err)
 	err = os.Remove(extAuthPath)
 	assert.NoError(t, err)
