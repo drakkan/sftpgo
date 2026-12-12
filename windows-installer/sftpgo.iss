@@ -45,6 +45,7 @@ UninstallDisplayIcon={app}\sftpgo.exe
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode={#MyAppArch64}
 PrivilegesRequired=admin
+SetupLogging=yes
 ArchitecturesAllowed={#MyAppArch}
 MinVersion=10.0.14393
 VersionInfoVersion={#MyVersionInfo}
@@ -82,8 +83,10 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 [Run]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""SFTPGo Service"""; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""SFTPGo Service"" dir=in action=allow program=""{app}\{#MyAppExeName}"""; Flags: runhidden
-Filename: "{app}\{#MyAppExeName}"; Parameters: "service stop"; Flags: runhidden
-Filename: "{app}\{#MyAppExeName}"; Parameters: "service uninstall"; Flags: runhidden
+Filename: "{app}\{#MyAppExeName}"; Parameters: "service stop"; Flags: runhidden; Check: IsFirstInstallCheck
+Filename: "{app}\{#MyAppExeName}"; Parameters: "service uninstall"; Flags: runhidden; Check: IsFirstInstallCheck
+Filename: "{sys}\takeown.exe"; Parameters: "/F ""{commonappdata}\{#MyAppName}"" /A /R"; Flags: runhidden; Check: IsFirstInstallCheck
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\{#MyAppName}"" /reset /T /C /Q"; Flags: runhidden; Check: IsFirstInstallCheck
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\{#MyAppName}"" /inheritance:r /grant:r ""*S-1-5-18:(OI)(CI)F"" ""*S-1-5-32-544:(OI)(CI)F"""; Flags: runhidden; Check: IsFirstInstallCheck
 Filename: "{app}\{#MyAppExeName}"; Parameters: "service install -c ""{commonappdata}\{#MyAppName}"" -l ""logs\sftpgo.log"""; Description: "Install SFTPGo Windows Service"; Flags: runhidden
 Filename: "{app}\{#MyAppExeName}"; Parameters: "service start";  Description: "Start SFTPGo Windows Service"; Flags: runhidden
@@ -104,15 +107,33 @@ var
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
+  DataDir: String;
 begin
+  Result := '';
   IsUpdate := FileExists(ExpandConstant('{app}\{#MyAppExeName}'));
+  DataDir := ExpandConstant('{commonappdata}\{#MyAppName}');
 
   if IsUpdate then
   begin
     Exec(ExpandConstant('{app}\{#MyAppExeName}'), 'service stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end
+  else if DirExists(DataDir) then
+  begin
+    Log(Format('The data directory "%s" already exists, Setup uses its configuration and data, sets Administrators as its owner and resets its permissions', [DataDir]));
+    if not WizardSilent then
+    begin
+      if MsgBox(Format('The data directory "%s" already exists. ' +
+        'It may have been left by a previous installation or created by someone else.' + #13#10#13#10 +
+        'Setup will set Administrators as its owner and reset its permissions, but will use the configuration and data it contains, ' +
+        'such as sftpgo.json, sftpgo.db and the env.d directory. The SFTPGo service runs as LocalSystem and loads them at startup.' + #13#10#13#10 +
+        'Continue only if you trust its contents. Otherwise cancel, rename or remove the directory ' +
+        'and run Setup again to start with the default configuration.' + #13#10#13#10 +
+        'Do you want to continue?', [DataDir]), mbConfirmation, MB_YESNO) = IDNO then
+      begin
+        Result := Format('Installation canceled, the data directory "%s" already exists.', [DataDir]);
+      end;
+    end;
   end;
-
-  Result := '';
 end;
 
 function IsFirstInstallCheck(): Boolean;
