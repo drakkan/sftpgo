@@ -19421,6 +19421,12 @@ func TestUserProfileKeysAndCertsLimits(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, []string{publicKey}, user.PublicKeys)
 	assert.Equal(t, []string{largeTLSCert}, user.Filters.TLSCerts)
+	rr = postProfile([]string{"\r\n", publicKey}, []string{" ", largeTLSCert, "\r\n"})
+	assert.Contains(t, rr.Body.String(), util.I18nProfileUpdated)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{publicKey}, user.PublicKeys)
+	assert.Equal(t, []string{largeTLSCert}, user.Filters.TLSCerts)
 	rr = postProfile([]string{publicKey}, []string{getTLSCert(20000)})
 	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidInput)
 	rr = postProfile([]string{publicKey, getSSHCert(100), getSSHCert(100)},

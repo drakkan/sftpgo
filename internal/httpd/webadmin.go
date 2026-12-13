@@ -2023,8 +2023,8 @@ func updateRepeaterFormFields(r *http.Request) {
 			continue
 		}
 		if hasPrefixAndSuffix(k, "tls_certs[", "][tls_cert]") {
-			cert := strings.TrimSpace(r.Form.Get(k))
-			if cert != "" {
+			cert := r.Form.Get(k)
+			if strings.TrimSpace(cert) != "" {
 				r.Form.Add("tls_certs", cert)
 			}
 			continue

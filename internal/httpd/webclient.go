@@ -1736,7 +1736,9 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 		if userMerged.CanManagePublicKeys() {
 			for _, k := range sortedRepeaterKeys(r.Form) {
 				if hasPrefixAndSuffix(k, "public_keys[", "][public_key]") {
-					r.Form.Add("public_keys", r.Form.Get(k))
+					if key := r.Form.Get(k); strings.TrimSpace(key) != "" {
+						r.Form.Add("public_keys", key)
+					}
 				}
 			}
 			publicKeys = r.Form["public_keys"]
@@ -1744,7 +1746,9 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 		if userMerged.CanManageTLSCerts() {
 			for _, k := range sortedRepeaterKeys(r.Form) {
 				if hasPrefixAndSuffix(k, "tls_certs[", "][tls_cert]") {
-					r.Form.Add("tls_certs", r.Form.Get(k))
+					if cert := r.Form.Get(k); strings.TrimSpace(cert) != "" {
+						r.Form.Add("tls_certs", cert)
+					}
 				}
 			}
 			tlsCerts = r.Form["tls_certs"]
