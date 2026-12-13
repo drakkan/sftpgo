@@ -29,9 +29,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,6 +41,7 @@ import (
 	"strings"
 	"time"
 
+	legoacme "github.com/go-acme/lego/v5/acme"
 	"github.com/go-acme/lego/v5/certcrypto"
 	"github.com/go-acme/lego/v5/certificate"
 	"github.com/go-acme/lego/v5/challenge"
@@ -64,6 +67,7 @@ import (
 const (
 	logSender     = "acme"
 	legoLogSender = "lego"
+	maxRetryAfter = 30 * time.Second
 )
 
 var (
@@ -502,12 +506,7 @@ func (c *Configuration) setup() (*account, *lego.Client, error) {
 	config.Certificate.OverallRequestLimit = 6
 	config.UserAgent = version.GetServerVersion("/", false)
 
-	retryClient := retryablehttp.NewClient()
-	retryClient.Logger = &logger.LeveledLogger{Sender: "RetryableHTTPClient"}
-	retryClient.RetryMax = 5
-	retryClient.HTTPClient = config.HTTPClient
-
-	config.HTTPClient = retryClient.StandardClient()
+	config.HTTPClient = newHTTPClient(config.HTTPClient)
 
 	client, err := lego.NewClient(config)
 	if err != nil {
@@ -519,6 +518,83 @@ func (c *Configuration) setup() (*account, *lego.Client, error) {
 		return nil, nil, err
 	}
 	return &account, client, nil
+}
+
+func newHTTPClient(base *http.Client) *http.Client {
+	retryClient := retryablehttp.NewClient()
+	retryClient.Logger = &logger.LeveledLogger{Sender: "RetryableHTTPClient"}
+	retryClient.RetryMax = 5
+	retryClient.HTTPClient = base
+	retryClient.CheckRetry = checkRetry
+
+	client := retryClient.StandardClient()
+	client.Transport = &retryAfterLimiter{next: client.Transport}
+	return client
+}
+
+func checkRetry(ctx context.Context, resp *http.Response, err error) (bool, error) {
+	retry, checkErr := retryablehttp.DefaultRetryPolicy(ctx, resp, err)
+	if retry && resp != nil {
+		if (resp.Request != nil && resp.Request.Method == http.MethodPost) || getRetryAfter(resp) > maxRetryAfter {
+			return false, nil
+		}
+	}
+	return retry, checkErr
+}
+
+type retryAfterLimiter struct {
+	next http.RoundTripper
+}
+
+func (t *retryAfterLimiter) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil || req.Method != http.MethodPost || !isRetriedByLego(resp.StatusCode) ||
+		parseRetryAfter(resp.Header.Get("Retry-After")) <= maxRetryAfter {
+		return resp, err
+	}
+	defer resp.Body.Close()
+
+	return nil, parseProblem(req, resp)
+}
+
+func isRetriedByLego(status int) bool {
+	return status == http.StatusTooManyRequests ||
+		(status >= http.StatusInternalServerError && status != http.StatusNotImplemented)
+}
+
+func parseProblem(req *http.Request, resp *http.Response) error {
+	problem := &legoacme.ProblemDetails{}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	if err != nil || json.Unmarshal(body, problem) != nil {
+		problem.Detail = string(body)
+	}
+	problem.Method = req.Method
+	problem.URL = req.URL.String()
+	problem.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
+	if problem.HTTPStatus == 0 {
+		problem.HTTPStatus = resp.StatusCode
+	}
+	if problem.Type == legoacme.RateLimitedErrorType {
+		return &legoacme.RateLimitedError{ProblemDetails: problem, RetryAfter: problem.RetryAfter}
+	}
+	return problem
+}
+
+func getRetryAfter(resp *http.Response) time.Duration {
+	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable {
+		return 0
+	}
+	return parseRetryAfter(resp.Header.Get("Retry-After"))
+}
+
+func parseRetryAfter(value string) time.Duration {
+	if seconds, err := strconv.Atoi(value); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if t, err := http.ParseTime(value); err == nil {
+		return time.Until(t)
+	}
+	return 0
 }
 
 func (c *Configuration) setupChalleges(client *lego.Client) error {
@@ -579,12 +655,7 @@ func (c *Configuration) tryRecoverRegistration(privateKey crypto.Signer) (*accou
 	config.CADirURL = c.CAEndpoint
 	config.UserAgent = version.GetServerVersion("/", false)
 
-	retryClient := retryablehttp.NewClient()
-	retryClient.Logger = &logger.LeveledLogger{Sender: "RetryableHTTPClient"}
-	retryClient.RetryMax = 5
-	retryClient.HTTPClient = config.HTTPClient
-
-	config.HTTPClient = retryClient.StandardClient()
+	config.HTTPClient = newHTTPClient(config.HTTPClient)
 
 	client, err := lego.NewClient(config)
 	if err != nil {
