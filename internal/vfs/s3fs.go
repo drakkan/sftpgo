@@ -1014,8 +1014,11 @@ func (fs *S3Fs) completeMultipartUpload(ctx context.Context, name, uploadID stri
 		MultipartUpload: &types.CompletedMultipartUpload{
 			Parts: completedParts,
 		},
-		IfMatch:     conditions.ifMatch,
-		IfNoneMatch: conditions.ifNoneMatch,
+		IfMatch:              conditions.ifMatch,
+		IfNoneMatch:          conditions.ifNoneMatch,
+		SSECustomerKey:       util.NilIfEmpty(fs.sseCustomerKey),
+		SSECustomerAlgorithm: util.NilIfEmpty(fs.sseCustomerAlgo),
+		SSECustomerKeyMD5:    util.NilIfEmpty(fs.sseCustomerKeyMD5),
 	})
 	return err
 }
@@ -1321,8 +1324,11 @@ func (fs *S3Fs) doMultipartCopy(source, target, contentType string, fileSize int
 		MultipartUpload: &types.CompletedMultipartUpload{
 			Parts: completedParts,
 		},
-		IfMatch:     conditions.ifMatch,
-		IfNoneMatch: conditions.ifNoneMatch,
+		IfMatch:              conditions.ifMatch,
+		IfNoneMatch:          conditions.ifNoneMatch,
+		SSECustomerKey:       util.NilIfEmpty(fs.sseCustomerKey),
+		SSECustomerAlgorithm: util.NilIfEmpty(fs.sseCustomerAlgo),
+		SSECustomerKeyMD5:    util.NilIfEmpty(fs.sseCustomerKeyMD5),
 	})
 	if err != nil {
 		if errAbort := fs.abortMultipartUpload(target, uploadID); errAbort != nil {
