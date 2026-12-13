@@ -78,11 +78,13 @@ var (
 	supportedPublicKeyAlgos = append(supportedAlgos.PublicKeyAuths, insecureAlgos.PublicKeyAuths...)
 	preferredPublicKeyAlgos = supportedAlgos.PublicKeyAuths
 	supportedKexAlgos       = append(supportedAlgos.KeyExchanges, insecureAlgos.KeyExchanges...)
-	preferredKexAlgos       = supportedAlgos.KeyExchanges
-	supportedCiphers        = append(supportedAlgos.Ciphers, insecureAlgos.Ciphers...)
-	preferredCiphers        = supportedAlgos.Ciphers
-	supportedMACs           = append(supportedAlgos.MACs, insecureAlgos.MACs...)
-	preferredMACs           = []string{
+	preferredKexAlgos       = slices.Clip(slices.DeleteFunc(slices.Clone(supportedAlgos.KeyExchanges), func(kex string) bool {
+		return kex == ssh.KeyExchangeDH16SHA512
+	}))
+	supportedCiphers = append(supportedAlgos.Ciphers, insecureAlgos.Ciphers...)
+	preferredCiphers = supportedAlgos.Ciphers
+	supportedMACs    = append(supportedAlgos.MACs, insecureAlgos.MACs...)
+	preferredMACs    = []string{
 		ssh.HMACSHA256ETM, ssh.HMACSHA256,
 	}
 
