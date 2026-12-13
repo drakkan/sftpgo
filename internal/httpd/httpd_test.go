@@ -19159,7 +19159,7 @@ func TestUserAPIShareErrors(t *testing.T) {
 
 func TestUserEditableFieldsLimits(t *testing.T) {
 	var publicKeys []string
-	for range dataprovider.MaxProfileItems + 2 {
+	for range dataprovider.MaxProfileKeysAndCerts + 2 {
 		_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		signer, err := ssh.NewSignerFromKey(privateKey)
@@ -19177,10 +19177,10 @@ func TestUserEditableFieldsLimits(t *testing.T) {
 	// administrators have no limits
 	u := getTestUser()
 	u.Description = longDescription
-	u.PublicKeys = publicKeys[:dataprovider.MaxProfileItems+1]
+	u.PublicKeys = publicKeys[:dataprovider.MaxProfileKeysAndCerts+1]
 	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
 	assert.NoError(t, err)
-	assert.Len(t, user.PublicKeys, dataprovider.MaxProfileItems+1)
+	assert.Len(t, user.PublicKeys, dataprovider.MaxProfileKeysAndCerts+1)
 	assert.Equal(t, longDescription, user.Description)
 	token, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
 	assert.NoError(t, err)
@@ -19195,13 +19195,13 @@ func TestUserEditableFieldsLimits(t *testing.T) {
 		checkResponseCode(t, expectedStatusCode, rr)
 	}
 	// the stored values are preserved even if they exceed the limits
-	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems+1],
+	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileKeysAndCerts+1],
 		"description": longDescription}, http.StatusOK)
 	updateProfile(map[string]any{"public_keys": publicKeys, "description": longDescription}, http.StatusBadRequest)
 	updateProfile(map[string]any{"public_keys": publicKeys[:2], "description": longDescription + "a"}, http.StatusBadRequest)
 	updateProfile(map[string]any{"public_keys": publicKeys[:2], "description": strings.Repeat("à", 512)}, http.StatusOK)
-	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems+1]}, http.StatusBadRequest)
-	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileItems]}, http.StatusOK)
+	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileKeysAndCerts+1]}, http.StatusBadRequest)
+	updateProfile(map[string]any{"public_keys": publicKeys[:dataprovider.MaxProfileKeysAndCerts]}, http.StatusOK)
 	updateProfile(map[string]any{"description": overLimitDescription}, http.StatusBadRequest)
 	updateProfile(map[string]any{"email": strings.Repeat("a", 250) + "@example.com"}, http.StatusBadRequest)
 
@@ -19263,7 +19263,7 @@ func TestUserProfileKeysAndCertsLimits(t *testing.T) {
 	require.NoError(t, err)
 	publicKey := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
 	var cidrs []string
-	for i := range 400 {
+	for i := range 2000 {
 		cidrs = append(cidrs, fmt.Sprintf("10.%d.%d.0/24", i/256, i%256))
 	}
 	keyWithOptions := `from="` + strings.Join(cidrs, ",") + `" ` + publicKey
@@ -19279,7 +19279,7 @@ func TestUserProfileKeysAndCertsLimits(t *testing.T) {
 		}
 		err := cert.SignCert(rand.Reader, signer)
 		require.NoError(t, err)
-		return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert)))
+		return string(ssh.MarshalAuthorizedKey(cert))
 	}
 	getTLSCert := func(extensionSize int) string {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -19297,22 +19297,21 @@ func TestUserProfileKeysAndCertsLimits(t *testing.T) {
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 		require.NoError(t, err)
-		return strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
+		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	}
-	largeSSHCert := getSSHCert(40000)
+	largeSSHCert := getSSHCert(20000)
 	tlsCert := getTLSCert(0)
-	largeTLSCert := getTLSCert(40000)
-	// administrators have no size limits, comments and data after the
-	// certificates are removed
+	largeTLSCert := getTLSCert(20000)
+	// administrators have no limits
 	u := getTestUser()
 	u.PublicKeys = []string{publicKey + " " + strings.Repeat("c", 101), keyWithOptions, largeSSHCert}
-	u.Filters.TLSCerts = []string{tlsCert + "\n" + strings.Repeat("x", 1000), largeTLSCert}
+	u.Filters.TLSCerts = []string{tlsCert, largeTLSCert, getTLSCert(0)}
 	err = dataprovider.AddUser(&u, "", "", "")
 	require.NoError(t, err)
 	user, _, err := httpdtest.GetUserByUsername(u.Username, http.StatusOK)
 	require.NoError(t, err)
-	assert.Equal(t, []string{publicKey, keyWithOptions, largeSSHCert}, user.PublicKeys)
-	assert.Equal(t, []string{tlsCert, largeTLSCert}, user.Filters.TLSCerts)
+	assert.Equal(t, u.PublicKeys, user.PublicKeys)
+	assert.Equal(t, u.Filters.TLSCerts, user.Filters.TLSCerts)
 	token, err := getJWTAPIUserTokenFromTestServer(defaultUsername, defaultPassword)
 	assert.NoError(t, err)
 
@@ -19327,21 +19326,110 @@ func TestUserProfileKeysAndCertsLimits(t *testing.T) {
 	}
 	// the stored values are preserved even if they exceed the limits
 	updateProfile(user.PublicKeys, user.Filters.TLSCerts, http.StatusOK)
-	updateProfile([]string{keyWithOptions + " comment", largeSSHCert + " comment"},
+	updateProfile([]string{keyWithOptions + " comment", strings.TrimSpace(largeSSHCert) + " comment"},
 		[]string{strings.ReplaceAll(largeTLSCert, "\n", "\r\n")}, http.StatusOK)
-	updateProfile([]string{"no-pty " + keyWithOptions}, nil, http.StatusBadRequest)
-	updateProfile([]string{getSSHCert(40000)}, nil, http.StatusBadRequest)
-	updateProfile(nil, []string{getTLSCert(40000)}, http.StatusBadRequest)
-	updateProfile([]string{publicKey + " " + strings.Repeat("d", 100), getSSHCert(100)},
-		[]string{tlsCert + "\n" + strings.Repeat("y", 1000), getTLSCert(100)}, http.StatusOK)
 	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
 	assert.NoError(t, err)
-	if assert.Len(t, user.PublicKeys, 2) {
-		assert.Equal(t, publicKey+" "+strings.Repeat("d", 100), user.PublicKeys[0])
+	assert.Equal(t, []string{keyWithOptions, largeSSHCert}, user.PublicKeys)
+	assert.Equal(t, []string{largeTLSCert}, user.Filters.TLSCerts)
+	// copies of a stored item
+	updateProfile(user.PublicKeys, []string{largeTLSCert, strings.ReplaceAll(largeTLSCert, "\n", "\r\n"),
+		largeTLSCert + "\n"}, http.StatusOK)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{keyWithOptions, largeSSHCert}, user.PublicKeys)
+	assert.Equal(t, []string{largeTLSCert}, user.Filters.TLSCerts)
+	updateProfile([]string{"no-pty " + keyWithOptions}, nil, http.StatusBadRequest)
+	updateProfile([]string{getSSHCert(20000)}, nil, http.StatusBadRequest)
+	updateProfile(nil, []string{getTLSCert(20000)}, http.StatusBadRequest)
+	updateProfile([]string{publicKey, getSSHCert(100), getSSHCert(100)},
+		[]string{tlsCert, getTLSCert(100), getTLSCert(100)}, http.StatusBadRequest)
+	newKeys := []string{publicKey + " " + strings.Repeat("d", 1000) + "\n", getSSHCert(100), getSSHCert(100)}
+	newCerts := []string{strings.ReplaceAll(tlsCert, "\n", "\r\n"), getTLSCert(100)}
+	updateProfile(newKeys, newCerts, http.StatusOK)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, newKeys, user.PublicKeys)
+	assert.Equal(t, newCerts, user.Filters.TLSCerts)
+	newCerts = nil
+	for range dataprovider.MaxProfileKeysAndCerts {
+		newCerts = append(newCerts, getTLSCert(100))
 	}
-	if assert.Len(t, user.Filters.TLSCerts, 2) {
-		assert.Equal(t, tlsCert, user.Filters.TLSCerts[0])
+	updateProfile(nil, newCerts, http.StatusOK)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Len(t, user.PublicKeys, 0)
+	assert.Equal(t, newCerts, user.Filters.TLSCerts)
+	// items users cannot change count toward the limit
+	newKeys = []string{publicKey + "\n"}
+	newCerts = []string{strings.ReplaceAll(tlsCert, "\n", "\r\n"), largeTLSCert}
+	user.PublicKeys = newKeys
+	user.Filters.TLSCerts = newCerts
+	user.Filters.WebClient = []string{sdk.WebClientTLSCertChangeDisabled}
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	require.NoError(t, err)
+	assert.Equal(t, newKeys, user.PublicKeys)
+	assert.Equal(t, newCerts, user.Filters.TLSCerts)
+	updateProfile([]string{publicKey, getSSHCert(100), getSSHCert(100), getSSHCert(100)}, nil, http.StatusBadRequest)
+	newKeys = []string{publicKey, getSSHCert(100), getSSHCert(100)}
+	updateProfile(newKeys, nil, http.StatusOK)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, newKeys, user.PublicKeys)
+	assert.Equal(t, newCerts, user.Filters.TLSCerts)
+	user.Filters.WebClient = []string{sdk.WebClientPubKeyChangeDisabled}
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	require.NoError(t, err)
+	updateProfile(nil, []string{getTLSCert(100), getTLSCert(100), getTLSCert(100)}, http.StatusBadRequest)
+	newCerts = []string{getTLSCert(100), getTLSCert(100)}
+	updateProfile(nil, newCerts, http.StatusOK)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, newKeys, user.PublicKeys)
+	assert.Equal(t, newCerts, user.Filters.TLSCerts)
+	// WebClient
+	user.Filters.WebClient = nil
+	user.PublicKeys = []string{publicKey}
+	user.Filters.TLSCerts = []string{largeTLSCert}
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	require.NoError(t, err)
+	webToken, err := getJWTWebClientTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	csrfToken, err := getCSRFTokenFromInternalPageMock(webClientProfilePath, webToken)
+	assert.NoError(t, err)
+	postProfile := func(publicKeys, tlsCerts []string) *httptest.ResponseRecorder {
+		form := make(url.Values)
+		form.Set(csrfFormToken, csrfToken)
+		for idx, key := range publicKeys {
+			form.Set(fmt.Sprintf("public_keys[%d][public_key]", idx), key)
+		}
+		for idx, cert := range tlsCerts {
+			form.Set(fmt.Sprintf("tls_certs[%d][tls_cert]", idx), cert)
+		}
+		req, err := http.NewRequest(http.MethodPost, webClientProfilePath, bytes.NewBuffer([]byte(form.Encode())))
+		assert.NoError(t, err)
+		req.RemoteAddr = defaultRemoteAddr
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		setJWTCookieForReq(req, webToken)
+		rr := executeRequest(req)
+		checkResponseCode(t, http.StatusOK, rr)
+		return rr
 	}
+	rr := postProfile([]string{publicKey}, []string{strings.ReplaceAll(largeTLSCert, "\n", "\r\n")})
+	assert.Contains(t, rr.Body.String(), util.I18nProfileUpdated)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{publicKey}, user.PublicKeys)
+	assert.Equal(t, []string{largeTLSCert}, user.Filters.TLSCerts)
+	rr = postProfile([]string{publicKey}, []string{getTLSCert(20000)})
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidInput)
+	rr = postProfile([]string{publicKey, getSSHCert(100), getSSHCert(100)},
+		[]string{largeTLSCert, getTLSCert(100), getTLSCert(100)})
+	assert.Contains(t, rr.Body.String(), util.I18nErrorInvalidInput)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{publicKey}, user.PublicKeys)
+	assert.Equal(t, []string{largeTLSCert}, user.Filters.TLSCerts)
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

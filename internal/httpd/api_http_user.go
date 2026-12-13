@@ -517,19 +517,20 @@ func updateUserProfile(w http.ResponseWriter, r *http.Request) {
 		sendAPIResponse(w, r, nil, "You are not allowed to change anything", http.StatusForbidden)
 		return
 	}
-	if userMerged.CanManagePublicKeys() {
-		if err := dataprovider.CheckProfilePublicKeys(user.PublicKeys, req.PublicKeys); err != nil {
+	if userMerged.CanManagePublicKeys() || userMerged.CanManageTLSCerts() {
+		publicKeys, tlsCerts := user.PublicKeys, user.Filters.TLSCerts
+		if userMerged.CanManagePublicKeys() {
+			publicKeys = req.PublicKeys
+		}
+		if userMerged.CanManageTLSCerts() {
+			tlsCerts = req.TLSCerts
+		}
+		publicKeys, tlsCerts, err = dataprovider.CheckProfileKeysAndCerts(&user, publicKeys, tlsCerts)
+		if err != nil {
 			sendAPIResponse(w, r, err, "", http.StatusBadRequest)
 			return
 		}
-		user.PublicKeys = req.PublicKeys
-	}
-	if userMerged.CanManageTLSCerts() {
-		if err := dataprovider.CheckProfileTLSCerts(user.Filters.TLSCerts, req.TLSCerts); err != nil {
-			sendAPIResponse(w, r, err, "", http.StatusBadRequest)
-			return
-		}
-		user.Filters.TLSCerts = req.TLSCerts
+		user.PublicKeys, user.Filters.TLSCerts = publicKeys, tlsCerts
 	}
 	if userMerged.CanChangeAPIKeyAuth() {
 		user.Filters.AllowAPIKeyAuth = req.AllowAPIKeyAuth

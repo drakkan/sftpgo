@@ -1731,29 +1731,30 @@ func (s *httpdServer) handleWebClientProfilePost(w http.ResponseWriter, r *http.
 		))
 		return
 	}
-	if userMerged.CanManagePublicKeys() {
-		for _, k := range sortedRepeaterKeys(r.Form) {
-			if hasPrefixAndSuffix(k, "public_keys[", "][public_key]") {
-				r.Form.Add("public_keys", r.Form.Get(k))
+	if userMerged.CanManagePublicKeys() || userMerged.CanManageTLSCerts() {
+		publicKeys, tlsCerts := user.PublicKeys, user.Filters.TLSCerts
+		if userMerged.CanManagePublicKeys() {
+			for _, k := range sortedRepeaterKeys(r.Form) {
+				if hasPrefixAndSuffix(k, "public_keys[", "][public_key]") {
+					r.Form.Add("public_keys", r.Form.Get(k))
+				}
 			}
+			publicKeys = r.Form["public_keys"]
 		}
-		if err := dataprovider.CheckProfilePublicKeys(user.PublicKeys, r.Form["public_keys"]); err != nil {
+		if userMerged.CanManageTLSCerts() {
+			for _, k := range sortedRepeaterKeys(r.Form) {
+				if hasPrefixAndSuffix(k, "tls_certs[", "][tls_cert]") {
+					r.Form.Add("tls_certs", r.Form.Get(k))
+				}
+			}
+			tlsCerts = r.Form["tls_certs"]
+		}
+		publicKeys, tlsCerts, err = dataprovider.CheckProfileKeysAndCerts(&user, publicKeys, tlsCerts)
+		if err != nil {
 			s.renderClientProfilePage(w, r, util.NewI18nError(err, util.I18nErrorInvalidInput))
 			return
 		}
-		user.PublicKeys = r.Form["public_keys"]
-	}
-	if userMerged.CanManageTLSCerts() {
-		for _, k := range sortedRepeaterKeys(r.Form) {
-			if hasPrefixAndSuffix(k, "tls_certs[", "][tls_cert]") {
-				r.Form.Add("tls_certs", r.Form.Get(k))
-			}
-		}
-		if err := dataprovider.CheckProfileTLSCerts(user.Filters.TLSCerts, r.Form["tls_certs"]); err != nil {
-			s.renderClientProfilePage(w, r, util.NewI18nError(err, util.I18nErrorInvalidInput))
-			return
-		}
-		user.Filters.TLSCerts = r.Form["tls_certs"]
+		user.PublicKeys, user.Filters.TLSCerts = publicKeys, tlsCerts
 	}
 	if userMerged.CanChangeAPIKeyAuth() {
 		user.Filters.AllowAPIKeyAuth = r.Form.Get("allow_api_key_auth") != ""
