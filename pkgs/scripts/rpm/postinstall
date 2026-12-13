@@ -22,16 +22,10 @@ if [ $1 -eq 1 ]; then
 fi
 
 # rpm reapplies the packaged directory metadata on every transaction,
-# restore the ownership set at install for /srv/sftpgo, /etc/sftpgo/env.d
-# and /var/lib/sftpgo
+# restore the ownership set at install for /srv/sftpgo and /var/lib/sftpgo
 if [ -d /srv/sftpgo ]; then
     /usr/bin/chown sftpgo:sftpgo /srv/sftpgo
     /usr/bin/chmod 750 /srv/sftpgo
-fi
-
-if [ -d /etc/sftpgo/env.d ]; then
-    /usr/bin/chown sftpgo:sftpgo /etc/sftpgo/env.d
-    /usr/bin/chmod 750 /etc/sftpgo/env.d
 fi
 
 if [ -d /var/lib/sftpgo ]; then
