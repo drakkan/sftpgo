@@ -451,6 +451,9 @@ func (c *BaseConnection) CreateDir(virtualPath string) error {
 	}
 	startTime := time.Now()
 	if err := fs.Mkdir(fsPath); err != nil {
+		if c.protocol == ProtocolWebDAV && errors.Is(err, os.ErrExist) {
+			return err
+		}
 		c.Log(logger.LevelError, "error creating dir: %q error: %+v", fsPath, err)
 		return c.GetFsError(fs, err)
 	}
