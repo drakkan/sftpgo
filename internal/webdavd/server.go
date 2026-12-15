@@ -23,6 +23,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime/debug"
@@ -458,6 +459,9 @@ func writeLog(r *http.Request, status int, err error) {
 	var ev *zerolog.Event
 	if status >= http.StatusInternalServerError {
 		ev = logger.GetLogger().Error()
+	} else if status >= http.StatusBadRequest &&
+		r.Method == "MKCOL" && errors.Is(err, os.ErrExist) {
+		ev = logger.GetLogger().Info()
 	} else if status >= http.StatusBadRequest {
 		ev = logger.GetLogger().Warn()
 	} else {
