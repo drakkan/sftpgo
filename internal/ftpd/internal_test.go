@@ -1477,17 +1477,11 @@ func TestWildcardListLimits(t *testing.T) {
 	assert.True(t, connection.isListDirWithWildcards(pattern))
 	assert.False(t, connection.isListDirWithWildcards("a"+pattern))
 
-	files, err := connection.consumeDirLister(&mockDirLister{remaining: maxWildcardListEntries}, "/",
-		maxWildcardListEntries)
+	files, err := connection.consumeDirLister(&mockDirLister{remaining: maxDirListEntries}, "/")
 	assert.NoError(t, err)
-	assert.Len(t, files, maxWildcardListEntries)
-	_, err = connection.consumeDirLister(&mockDirLister{remaining: maxWildcardListEntries + 1}, "/",
-		maxWildcardListEntries)
-	assert.ErrorContains(t, err, "too many directory entries")
-	files, err = connection.consumeDirLister(&mockDirLister{remaining: maxWildcardListEntries + 1}, "/",
-		maxDirListEntries)
-	assert.NoError(t, err)
-	assert.Len(t, files, maxWildcardListEntries+1)
+	assert.Len(t, files, maxDirListEntries)
+	_, err = connection.consumeDirLister(&mockDirLister{remaining: maxDirListEntries + 1}, "/")
+	assert.ErrorIs(t, err, errTooManyEntries)
 }
 
 func TestPatternDirLister(t *testing.T) {
