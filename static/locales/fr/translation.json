@@ -277,7 +277,8 @@
         "friday": "Vendredi",
         "saturday": "Samedi",
         "sunday": "Dimanche",
-        "expired_session": "Votre session a expiré. Veuillez vous reconnecter"
+        "expired_session": "Votre session a expiré. Veuillez vous reconnecter",
+        "expired_csrf": "Votre session a expiré. Veuillez recharger la page et réessayer."
     },
     "fs": {
         "view_file": "Voir le fichier \"{{- path}}\"",

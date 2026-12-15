@@ -193,7 +193,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 }).catch(function(error){
                     KTApp.hidePageLoading();
                     let errorMessage;
-                    if (error && error.response) {
+                    if (isInvalidCSRFError(error)) {
+                        errorMessage = "general.expired_csrf";
+                    } else if (error && error.response) {
                         switch (error.response.status) {
                             case 403:
                                 errorMessage = "general.delete_error_403";
