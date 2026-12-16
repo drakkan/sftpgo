@@ -4515,6 +4515,7 @@ func (s *httpdServer) handleOAuth2TokenRedirect(w http.ResponseWriter, r *http.R
 		Provider:     pendingAuth.Provider,
 		ClientID:     pendingAuth.ClientID,
 		ClientSecret: pendingAuth.ClientSecret.GetPayload(),
+		Tenant:       pendingAuth.Tenant,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

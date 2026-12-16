@@ -1577,7 +1577,7 @@ func TestOAuth2RedirectBoundToBrowser(t *testing.T) {
 
 	ip := "127.1.1.5"
 	pendingAuth := newOAuth2PendingAuth(0, "http://127.0.0.1/web/oauth2/redirect", "clientID",
-		kms.NewPlainSecret("secret"))
+		"", kms.NewPlainSecret("secret"))
 	pendingAuth.Browser = util.GenerateOpaqueString()
 	oauth2Mgr.addPendingAuth(pendingAuth)
 	tokenString := createOAuth2Token(server.csrfTokenAuth, pendingAuth.State, ip)

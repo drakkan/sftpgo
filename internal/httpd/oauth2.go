@@ -52,18 +52,20 @@ type oauth2PendingAuth struct {
 	Provider     int         `json:"provider"`
 	ClientID     string      `json:"client_id"`
 	ClientSecret *kms.Secret `json:"client_secret"`
+	Tenant       string      `json:"tenant,omitempty"`
 	RedirectURL  string      `json:"redirect_url"`
 	IssuedAt     int64       `json:"issued_at"`
 	Verifier     string      `json:"verifier"`
 	Browser      string      `json:"browser,omitempty"`
 }
 
-func newOAuth2PendingAuth(provider int, redirectURL, clientID string, clientSecret *kms.Secret) oauth2PendingAuth {
+func newOAuth2PendingAuth(provider int, redirectURL, clientID, tenant string, clientSecret *kms.Secret) oauth2PendingAuth {
 	return oauth2PendingAuth{
 		State:        util.GenerateOpaqueString(),
 		Provider:     provider,
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
+		Tenant:       tenant,
 		RedirectURL:  redirectURL,
 		IssuedAt:     util.GetTimeAsMsSinceEpoch(time.Now()),
 		Verifier:     oauth2.GenerateVerifier(),
