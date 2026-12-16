@@ -28,6 +28,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -190,6 +191,18 @@ const (
 	otpHeaderCode        = "X-SFTPGO-OTP"
 	mTimeHeader          = "X-SFTPGO-MTIME"
 	acmeChallengeURI     = "/.well-known/acme-challenge/"
+)
+
+const (
+	defaultDateFormat    = "YYYY-MM-DD"
+	defaultTimeFormat    = "HH:mm:ss"
+	maxDateTimeFormatLen = 32
+)
+
+var (
+	// allowed token lengths for each pattern letter
+	dateFormatTokens = map[rune][]int{'Y': {2, 4}, 'M': {1, 2}, 'D': {1, 2}}
+	timeFormatTokens = map[rune][]int{'H': {1, 2}, 'h': {1, 2}, 'm': {2}, 's': {2}, 'A': {1}}
 )
 
 var (
@@ -497,6 +510,9 @@ type UIBranding struct {
 	ExtraCSS           []string `json:"extra_css" mapstructure:"extra_css"`
 	DefaultLogoPath    string   `json:"-" mapstructure:"-"`
 	DefaultFaviconPath string   `json:"-" mapstructure:"-"`
+	// DateFormat and TimeFormat are copied from the binding configuration
+	DateFormat string `json:"-" mapstructure:"-"`
+	TimeFormat string `json:"-" mapstructure:"-"`
 }
 
 func (b *UIBranding) check() {
@@ -637,6 +653,18 @@ type Binding struct {
 	BaseURL string `json:"base_url" mapstructure:"base_url"`
 	// Languages defines the list of enabled translations for the WebAdmin and WebClient UI.
 	Languages []string `json:"languages" mapstructure:"languages"`
+	// DateFormat defines a custom pattern for dates shown in the WebAdmin and
+	// WebClient UI. Supported tokens: YYYY, YY, MM, M, DD, D. Allowed separators:
+	// "-", "/", ".", ",", " ". Empty means dates are formatted according to
+	// the UI language.
+	DateFormat string `json:"date_format" mapstructure:"date_format"`
+	// TimeFormat defines a custom pattern for times shown in the WebAdmin and
+	// WebClient UI. Supported tokens: HH, H (24-hour), hh, h, A (12-hour with AM/PM),
+	// mm, ss. Allowed separators: ":", ".", " ". Seconds are only shown where the UI
+	// displays them. Empty means times are formatted according to the UI language.
+	// If only one of DateFormat and TimeFormat is set, the other one defaults to
+	// "YYYY-MM-DD" or "HH:mm:ss".
+	TimeFormat string `json:"time_format" mapstructure:"time_format"`
 	// Defining an OIDC configuration the web admin and web client UI will use OpenID to authenticate users.
 	OIDC OIDC `json:"oidc" mapstructure:"oidc"`
 	// Security defines security headers to add to HTTP responses and allows to restrict allowed hosts
@@ -664,11 +692,17 @@ func (b *Binding) checkBranding() {
 }
 
 func (b *Binding) webAdminBranding() UIBranding {
-	return dbBrandingConfig.mergeBrandingConfig(b.Branding.WebAdmin, false)
+	branding := dbBrandingConfig.mergeBrandingConfig(b.Branding.WebAdmin, false)
+	branding.DateFormat = b.DateFormat
+	branding.TimeFormat = b.TimeFormat
+	return branding
 }
 
 func (b *Binding) webClientBranding() UIBranding {
-	return dbBrandingConfig.mergeBrandingConfig(b.Branding.WebClient, true)
+	branding := dbBrandingConfig.mergeBrandingConfig(b.Branding.WebClient, true)
+	branding.DateFormat = b.DateFormat
+	branding.TimeFormat = b.TimeFormat
+	return branding
 }
 
 func (b *Binding) languages() []string {
@@ -691,6 +725,59 @@ func (b *Binding) validateBaseURL() error {
 	}
 	b.BaseURL = strings.TrimRight(u.String(), "/")
 	return nil
+}
+
+func (b *Binding) validateDateTimeFormats() error {
+	if b.DateFormat == "" && b.TimeFormat == "" {
+		return nil
+	}
+	if b.DateFormat == "" {
+		b.DateFormat = defaultDateFormat
+	}
+	if b.TimeFormat == "" {
+		b.TimeFormat = defaultTimeFormat
+	}
+	if !isValidDateTimeFormat(b.DateFormat, dateFormatTokens, "-/., ") {
+		return fmt.Errorf("invalid date format %q, supported tokens: YYYY, YY, MM, M, DD, D, "+
+			"allowed separators: \"-\", \"/\", \".\", \",\", \" \"", b.DateFormat)
+	}
+	if !isValidDateTimeFormat(b.TimeFormat, timeFormatTokens, ":. ") {
+		return fmt.Errorf("invalid time format %q, supported tokens: HH, H, hh, h, mm, ss, A, "+
+			"allowed separators: \":\", \".\", \" \"", b.TimeFormat)
+	}
+	return nil
+}
+
+// isValidDateTimeFormat checks that the pattern only contains the allowed
+// separators and runs of the allowed token letters with a supported length,
+// for example "MM" is valid while "MMM" is not. At least one token is required.
+func isValidDateTimeFormat(pattern string, tokens map[rune][]int, separators string) bool {
+	if pattern == "" || len(pattern) > maxDateTimeFormatLen {
+		return false
+	}
+	runes := []rune(pattern)
+	hasToken := false
+	for i := 0; i < len(runes); {
+		r := runes[i]
+		if strings.ContainsRune(separators, r) {
+			i++
+			continue
+		}
+		lengths, ok := tokens[r]
+		if !ok {
+			return false
+		}
+		j := i
+		for j < len(runes) && runes[j] == r {
+			j++
+		}
+		if !slices.Contains(lengths, j-i) {
+			return false
+		}
+		hasToken = true
+		i = j
+	}
+	return hasToken
 }
 
 func (b *Binding) parseAllowedProxy() error {
@@ -731,6 +818,9 @@ func (b *Binding) check() error {
 		return err
 	}
 	if err := b.validateBaseURL(); err != nil {
+		return err
+	}
+	if err := b.validateDateTimeFormats(); err != nil {
 		return err
 	}
 	b.checkBranding()

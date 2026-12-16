@@ -236,6 +236,10 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     console.error(err);
                 } else {
                     jqueryI18next.init(i18next, $, { useOptionsAttr: true });
+                    //{{- if .Branding.DateFormat}}
+                    i18next.services.formatter.add('datetime', (value, lng, options) =>
+                        formatDateTimeWithPattern(value, options, {{.Branding.DateFormat}}, {{.Branding.TimeFormat}}));
+                    //{{- end}}
 
                     var languageSwitcher = $('#languageSwitcher');
                     if (languageSwitcher.length){
@@ -270,6 +274,43 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     type: "i18nshow"
                 });
             });
+    }
+
+    // formatDateTimeWithPattern formats a date using the configured date and time
+    // patterns. The time is added only if the caller requests the hour, seconds
+    // only if the caller requests them.
+    function formatDateTimeWithPattern(value, options, dateFormat, timeFormat) {
+        const d = value instanceof Date ? value : new Date(value);
+        if (isNaN(d.getTime())) {
+            return "";
+        }
+        const pad = (n) => String(n).padStart(2, '0');
+        const hours = d.getHours();
+        const tokens = {
+            YYYY: () => String(d.getFullYear()),
+            YY: () => pad(d.getFullYear() % 100),
+            MM: () => pad(d.getMonth() + 1),
+            M: () => String(d.getMonth() + 1),
+            DD: () => pad(d.getDate()),
+            D: () => String(d.getDate()),
+            HH: () => pad(hours),
+            H: () => String(hours),
+            hh: () => pad(hours % 12 || 12),
+            h: () => String(hours % 12 || 12),
+            mm: () => pad(d.getMinutes()),
+            ss: () => pad(d.getSeconds()),
+            A: () => (hours < 12 ? 'AM' : 'PM')
+        };
+        const render = (pattern) => pattern.replace(/YYYY|YY|MM|M|DD|D|HH|H|hh|h|mm|ss|A/g, (t) => tokens[t]());
+        let result = render(dateFormat);
+        if (options && options.hour) {
+            let tf = timeFormat;
+            if (!options.second) {
+                tf = tf.replace(/[^A-Za-z]*ss/g, '');
+            }
+            result += ' ' + render(tf);
+        }
+        return result;
     }
 
     function setI18NData(el, value, options) {
