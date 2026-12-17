@@ -2545,6 +2545,9 @@ func executeUserExpirationCheckRuleAction(conditions dataprovider.ConditionOptio
 				continue
 			}
 		}
+		if err := user.LoadAndApplyGroupSettings(); err != nil {
+			return fmt.Errorf("unable to apply group settings for user %q: %w", user.Username, err)
+		}
 		executed++
 		if user.ExpirationDate > 0 {
 			expDate := util.GetTimeFromMsecSinceEpoch(user.ExpirationDate)
