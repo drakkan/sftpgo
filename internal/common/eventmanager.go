@@ -2626,6 +2626,10 @@ func executeUserInactivityCheckRuleAction(config dataprovider.EventActionUserIna
 }
 
 func executePwdExpirationCheckForUser(user *dataprovider.User, config dataprovider.EventActionPasswordExpiration) error {
+	if user.Status == 0 {
+		eventManagerLog(logger.LevelDebug, "skipping password expiration check for disabled user %q", user.Username)
+		return nil
+	}
 	if err := user.LoadAndApplyGroupSettings(); err != nil {
 		eventManagerLog(logger.LevelError, "skipping password expiration check for user %q, cannot apply group settings: %v",
 			user.Username, err)
