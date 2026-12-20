@@ -152,6 +152,7 @@
     "ca_revocation_lists": []
   },
   "webdavd": {
+    "conditional_writes": false,
     "bindings": [
       {
         "port": 0,
