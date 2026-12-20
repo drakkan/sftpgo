@@ -206,6 +206,9 @@ func (b *Binding) listenerWrapper() func(net.Listener) (net.Listener, error) {
 
 // Configuration defines the configuration for the WevDAV server
 type Configuration struct {
+	// ConditionalWrites enables strong validators for regular local files. Requires
+	// atomic upload mode 1 and a single instance with exclusively WebDAV writers.
+	ConditionalWrites bool `json:"conditional_writes" mapstructure:"conditional_writes"`
 	// Addresses and ports to bind to
 	Bindings []Binding `json:"bindings" mapstructure:"bindings"`
 	// If files containing a certificate and matching private key for the server are provided you
@@ -348,6 +351,9 @@ func (c *Configuration) Initialize(configDir string) error {
 		return common.ErrNoBinding
 	}
 
+	if c.ConditionalWrites && common.Config.UploadMode != common.UploadModeAtomic {
+		return fmt.Errorf("WebDAV conditional writes require upload_mode 1")
+	}
 	keyPairs := c.getKeyPairs(configDir)
 	if len(keyPairs) > 0 {
 		mgr, err := common.NewCertManager(keyPairs, configDir, logSender)

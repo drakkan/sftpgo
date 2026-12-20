@@ -43,6 +43,24 @@ import (
 	"github.com/drakkan/sftpgo/v2/internal/vfs"
 )
 
+type failingCloseFile struct{ vfs.File }
+
+func (failingCloseFile) Close() error { return io.ErrClosedPipe }
+
+func TestUploadCloseError(t *testing.T) {
+	conn := common.NewBaseConnection("close-error", common.ProtocolWebDAV, "", "", dataprovider.User{})
+	transfer := common.NewBaseTransfer(failingCloseFile{}, conn, nil, "target", "temp", "/target",
+		common.TransferUpload, 0, 0, 0, 0, false, nil, dataprovider.TransferQuota{})
+	defer conn.RemoveTransfer(transfer)
+	file := newWebDavFile(transfer, nil, nil)
+	require.ErrorIs(t, file.closeIO(), io.ErrClosedPipe)
+	require.ErrorIs(t, transfer.ErrTransfer, io.ErrClosedPipe)
+}
+
+func NewConditionalTestHandler() http.Handler {
+	return &webDavServer{config: &Configuration{ConditionalWrites: true}}
+}
+
 const (
 	testFile   = "test_dav_file"
 	webDavCert = `-----BEGIN CERTIFICATE-----

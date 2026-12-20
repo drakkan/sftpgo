@@ -52,7 +52,11 @@ type webDavServer struct {
 }
 
 func (s *webDavServer) listenAndServe(compressor *middleware.Compressor) error {
-	handler := compressor.Handler(s)
+	var handler http.Handler = s
+	// A compressed representation must not reuse the identity representation's strong ETag.
+	if !s.config.ConditionalWrites {
+		handler = compressor.Handler(s)
+	}
 	httpServer := &http.Server{
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -251,6 +255,21 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	dataprovider.UpdateLastLogin(&user)
 
+	if s.config.ConditionalWrites {
+		release := lockDAVRequest(ctx, r, s.binding.Prefix, connection)
+		if release == nil {
+			http.Error(w, http.StatusText(http.StatusRequestTimeout), http.StatusRequestTimeout)
+			writeLog(r, http.StatusRequestTimeout, ctx.Err())
+			return
+		}
+		defer release()
+		ctx = context.WithValue(ctx, validatorConnectionKey{}, connection)
+		if status := checkDAVConditions(ctx, r, s.binding.Prefix, connection); status != 0 {
+			http.Error(w, http.StatusText(status), status)
+			writeLog(r, status, nil)
+			return
+		}
+	}
 	if s.checkRequestMethod(ctx, r, connection) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		if r.Method == http.MethodGet {
