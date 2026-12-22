@@ -10,8 +10,12 @@ case ${ARCH} in
     aarch64)
         SUFFIX=arm64
         ;;
+    armv7l)
+        SUFFIX=armv7
+        ;;
     *)
-        SUFFIX=ppc64le
+        echo "Unsupported arch ${ARCH}" >&2
+        exit 1
         ;;
 esac
 

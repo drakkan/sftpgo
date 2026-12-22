@@ -1,12 +1,15 @@
 #!/bin/bash
 
+set -e
+
 NFPM_VERSION=2.49.2
+NFPM_SHA256=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
 NFPM_ARCH=${NFPM_ARCH:-amd64}
 if [ -z ${SFTPGO_VERSION} ]
 then
   LATEST_TAG=$(git describe --tags $(git rev-list --tags --max-count=1))
   NUM_COMMITS_FROM_TAG=$(git rev-list ${LATEST_TAG}.. --count)
-  VERSION=$(echo "${LATEST_TAG}" | awk -F. -v OFS=. '{$NF++;print}')-dev.${NUM_COMMITS_FROM_TAG}
+  VERSION=$(echo "${LATEST_TAG}" | awk -F. -v OFS=. '{$NF+=1;print}')-dev.${NUM_COMMITS_FROM_TAG}
 else
   VERSION=${SFTPGO_VERSION}
 fi
@@ -128,11 +131,17 @@ deb:
 
 EOF
 
-curl --retry 5 --retry-delay 2 --connect-timeout 10 -L -O \
-  https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz
-tar xvf nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz nfpm
-chmod 755 nfpm
+# NFPM points to an installed nfpm binary, such as the one in the Linux build image.
+if [ -z "${NFPM}" ]
+then
+  curl --retry 5 --retry-delay 2 --connect-timeout 10 -L -O \
+    https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz
+  echo "${NFPM_SHA256}  nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" | sha256sum -c -
+  tar xvf nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz nfpm
+  chmod 755 nfpm
+  NFPM=./nfpm
+fi
 mkdir rpm
-./nfpm -f nfpm.yaml pkg -p rpm -t rpm
+${NFPM} -f nfpm.yaml pkg -p rpm -t rpm
 mkdir deb
-./nfpm -f nfpm.yaml pkg -p deb -t deb
+${NFPM} -f nfpm.yaml pkg -p deb -t deb

@@ -17,6 +17,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v7
       with:
+        persist-credentials: false
         fetch-depth: 0
 
     - name: Set up Go
