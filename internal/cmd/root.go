@@ -22,6 +22,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/drakkan/sftpgo/v2/internal/dataprovider"
+	"github.com/drakkan/sftpgo/v2/internal/logger"
 	"github.com/drakkan/sftpgo/v2/internal/version"
 )
 
@@ -298,4 +300,10 @@ interrupt signal.
 This flag can be set using SFTPGO_GRACE_TIME env
 var too. 0 means disabled. (default 0)`)
 	_ = viper.BindPFlag(graceTimeKey, cmd.Flags().Lookup(graceTimeFlag))
+}
+
+func closeProvider() {
+	if err := dataprovider.Close(); err != nil {
+		logger.WarnToConsole("Unable to close the data provider: %v", err)
+	}
 }

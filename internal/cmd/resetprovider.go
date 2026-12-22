@@ -76,6 +76,7 @@ Please take a look at the usage below to customize the options.`,
 				logger.WarnToConsole("Error resetting provider: %v", err)
 				os.Exit(1)
 			}
+			closeProvider()
 			logger.InfoToConsole("Tha data provider was successfully reset")
 		},
 	}

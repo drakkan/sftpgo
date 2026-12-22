@@ -101,6 +101,7 @@ Please take a look at the usage below to customize the options.`,
 			if providerConf.Driver != dataprovider.MemoryDataProviderName && loadDataFrom != "" {
 				if err := common.Initialize(config.GetCommonConfig(), providerConf.GetShared()); err != nil {
 					logger.ErrorToConsole("%v", err)
+					closeProvider()
 					os.Exit(1)
 				}
 				service := service.Service{
@@ -111,9 +112,11 @@ Please take a look at the usage below to customize the options.`,
 				}
 				if err = service.LoadInitialData(); err != nil {
 					logger.ErrorToConsole("Cannot load initial data: %v", err)
+					closeProvider()
 					os.Exit(1)
 				}
 			}
+			closeProvider()
 		},
 	}
 )

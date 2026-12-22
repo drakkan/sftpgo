@@ -80,6 +80,7 @@ Please take a look at the usage below to customize the options.`,
 				logger.WarnToConsole("Error reverting provider: %v", err)
 				os.Exit(1)
 			}
+			closeProvider()
 			logger.InfoToConsole("Data provider successfully reverted")
 		},
 	}
