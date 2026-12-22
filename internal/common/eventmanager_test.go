@@ -782,6 +782,9 @@ func TestEventManagerErrors(t *testing.T) {
 	})
 	assert.Error(t, err)
 	err = executePwdExpirationCheckForUser(&dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Status: 1,
+		},
 		Groups: []sdk.GroupMapping{
 			{
 				Name: groupName,
