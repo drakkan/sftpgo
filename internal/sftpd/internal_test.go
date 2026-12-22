@@ -316,7 +316,7 @@ func TestReadWriteErrors(t *testing.T) {
 	r, w, err := pipeat.Pipe()
 	assert.NoError(t, err)
 	pipeWriter := vfs.NewPipeWriter(w)
-	baseTransfer = common.NewBaseTransfer(nil, conn, nil, file.Name(), file.Name(), testfile, common.TransferDownload,
+	baseTransfer = common.NewBaseTransfer(nil, conn, nil, file.Name(), file.Name(), testfile, common.TransferUpload,
 		0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
 	transfer = newTransfer(baseTransfer, pipeWriter, nil, nil)
 
@@ -1767,6 +1767,56 @@ func TestUploadError(t *testing.T) {
 	assert.NoFileExists(t, fileTempName)
 
 	common.Config.UploadMode = common.UploadModeAtomicWithResume
+}
+
+func TestUploadCloseError(t *testing.T) {
+	common.Config.UploadMode = common.UploadModeAtomic
+	defer func() {
+		common.Config.UploadMode = common.UploadModeAtomicWithResume
+	}()
+
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username: "testuser",
+		},
+	}
+	fs := vfs.NewOsFs("", os.TempDir(), "", nil)
+	connection := &Connection{
+		BaseConnection: common.NewBaseConnection("", common.ProtocolSFTP, "", "", user),
+	}
+
+	testfile := filepath.Join(os.TempDir(), "testfile_close_error")
+	fileTempName := filepath.Join(os.TempDir(), "temptestfile_close_error")
+	file, err := os.Create(fileTempName)
+	require.NoError(t, err)
+	baseTransfer := common.NewBaseTransfer(file, connection.BaseConnection, nil, testfile, file.Name(),
+		"/testfile_close_error", common.TransferUpload, 0, 0, 0, 0, true, fs, dataprovider.TransferQuota{})
+	transfer := newTransfer(baseTransfer, nil, nil, nil)
+	_, err = transfer.WriteAt([]byte("data"), 0)
+	assert.NoError(t, err)
+	// the second close, done by the transfer, fails
+	require.NoError(t, file.Close())
+
+	err = transfer.Close()
+	assert.Error(t, err)
+	assert.ErrorIs(t, transfer.ErrTransfer, os.ErrClosed)
+	assert.NoFileExists(t, testfile)
+	assert.NoFileExists(t, fileTempName)
+
+	// a failed close does not fail a download
+	err = os.WriteFile(testfile, []byte("data"), 0666)
+	require.NoError(t, err)
+	file, err = os.Open(testfile)
+	require.NoError(t, err)
+	baseTransfer = common.NewBaseTransfer(file, connection.BaseConnection, nil, testfile, testfile,
+		"/testfile_close_error", common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
+	transfer = newTransfer(baseTransfer, nil, nil, nil)
+	require.NoError(t, file.Close())
+
+	err = transfer.Close()
+	assert.Error(t, err)
+	assert.NoError(t, transfer.ErrTransfer)
+	assert.NoError(t, os.Remove(testfile))
 }
 
 func TestTransferFailingReader(t *testing.T) {

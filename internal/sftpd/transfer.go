@@ -210,18 +210,13 @@ func (t *transfer) closeIO() error {
 		err = t.File.Close()
 	} else if t.writerAt != nil {
 		err = t.writerAt.Close()
-		t.Lock()
-		// we set ErrTransfer here so quota is not updated, in this case the uploads are atomic
-		if err != nil && t.ErrTransfer == nil {
-			t.ErrTransfer = err
-		}
-		t.Unlock()
 	} else if t.readerAt != nil {
 		err = t.readerAt.Close()
 		if metadater, ok := t.readerAt.(vfs.Metadater); ok {
 			t.SetMetadata(metadater.Metadata())
 		}
 	}
+	t.SetCloseError(err)
 	return err
 }
 

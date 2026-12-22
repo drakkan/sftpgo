@@ -107,18 +107,13 @@ func (f *httpdFile) closeIO() error {
 		err = f.File.Close()
 	} else if f.writer != nil {
 		err = f.writer.Close()
-		f.Lock()
-		// we set ErrTransfer here so quota is not updated, in this case the uploads are atomic
-		if err != nil && f.ErrTransfer == nil {
-			f.ErrTransfer = err
-		}
-		f.Unlock()
 	} else if f.reader != nil {
 		err = f.reader.Close()
 		if metadater, ok := f.reader.(vfs.Metadater); ok {
 			f.SetMetadata(metadater.Metadata())
 		}
 	}
+	f.SetCloseError(err)
 	return err
 }
 

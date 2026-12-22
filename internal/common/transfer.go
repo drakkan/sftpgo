@@ -463,6 +463,19 @@ func (t *BaseTransfer) TransferError(err error) {
 		t.BytesReceived.Load(), elapsed)
 }
 
+// SetCloseError records the error returned closing an upload.
+func (t *BaseTransfer) SetCloseError(err error) {
+	if err == nil || t.transferType != TransferUpload {
+		return
+	}
+	t.Lock()
+	defer t.Unlock()
+
+	if t.ErrTransfer == nil {
+		t.ErrTransfer = err
+	}
+}
+
 func (t *BaseTransfer) getUploadFileSize() int64 {
 	if t.fileRemoved {
 		return 0
