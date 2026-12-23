@@ -243,11 +243,33 @@ func (c *Connection) getFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File
 			return nil, c.GetErrorForDeniedFile(policy)
 		}
 	}
+	transferQuota := c.GetTransferQuota()
+	preDownloadDone := false
+	if c.isCopy() {
+		transferQuota = dataprovider.TransferQuota{}
+		info, err := fs.Stat(fsPath)
+		if err != nil {
+			return nil, c.GetFsError(fs, err)
+		}
+		if !info.IsDir() {
+			// an existing destination is removed before the first read
+			if _, err := common.ExecutePreAction(c.BaseConnection, common.OperationPreDownload, fsPath, virtualPath, 0, 0); err != nil {
+				c.Log(logger.LevelDebug, "download for file %q denied by pre action: %v", virtualPath, err)
+				return nil, c.GetPermissionDeniedError()
+			}
+			preDownloadDone = true
+		}
+	}
 	// we open the file when we receive the first read so we only open the file if necessary
 	baseTransfer := common.NewBaseTransfer(nil, c.BaseConnection, cancelFn, fsPath, fsPath, virtualPath,
-		common.TransferDownload, 0, 0, 0, 0, false, fs, c.GetTransferQuota())
+		common.TransferDownload, 0, 0, 0, 0, false, fs, transferQuota)
+	davFile := newWebDavFile(baseTransfer, nil, nil)
+	davFile.preDownloadDone = preDownloadDone
+	return davFile, nil
+}
 
-	return newWebDavFile(baseTransfer, nil, nil), nil
+func (c *Connection) isCopy() bool {
+	return c.request != nil && c.request.Method == "COPY"
 }
 
 func isWebDAVMetadataOnly(r *http.Request) bool {
@@ -293,6 +315,9 @@ func (c *Connection) putFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File
 
 func (c *Connection) handleUploadToNewFile(fs vfs.Fs, resolvedPath, filePath, requestPath string) (webdav.File, error) {
 	diskQuota, transferQuota := c.HasSpace(true, false, requestPath)
+	if c.isCopy() {
+		transferQuota = dataprovider.TransferQuota{}
+	}
 	if !diskQuota.HasSpace || !transferQuota.HasUploadSpace() {
 		c.Log(logger.LevelInfo, "denying file write due to quota limits")
 		return nil, common.ErrQuotaExceeded
@@ -324,6 +349,9 @@ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePat
 ) (webdav.File, error) {
 	var err error
 	diskQuota, transferQuota := c.HasSpace(false, false, requestPath)
+	if c.isCopy() {
+		transferQuota = dataprovider.TransferQuota{}
+	}
 	if !diskQuota.HasSpace || !transferQuota.HasUploadSpace() {
 		c.Log(logger.LevelInfo, "denying file write due to quota limits")
 		return nil, common.ErrQuotaExceeded

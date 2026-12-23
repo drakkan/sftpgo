@@ -45,6 +45,7 @@ type webDavFile struct {
 	info            os.FileInfo
 	startOffset     int64
 	isFinished      bool
+	preDownloadDone bool
 	readTried       atomic.Bool
 	uploadFinalized atomic.Bool
 }
@@ -168,10 +169,12 @@ func (f *webDavFile) checkFirstRead() error {
 		f.Connection.Log(logger.LevelWarn, "reading file %q is not allowed", f.GetVirtualPath())
 		return f.Connection.GetErrorForDeniedFile(policy)
 	}
-	_, err := common.ExecutePreAction(f.Connection, common.OperationPreDownload, f.GetFsPath(), f.GetVirtualPath(), 0, 0)
-	if err != nil {
-		f.Connection.Log(logger.LevelDebug, "download for file %q denied by pre action: %v", f.GetVirtualPath(), err)
-		return f.Connection.GetPermissionDeniedError()
+	if !f.preDownloadDone {
+		_, err := common.ExecutePreAction(f.Connection, common.OperationPreDownload, f.GetFsPath(), f.GetVirtualPath(), 0, 0)
+		if err != nil {
+			f.Connection.Log(logger.LevelDebug, "download for file %q denied by pre action: %v", f.GetVirtualPath(), err)
+			return f.Connection.GetPermissionDeniedError()
+		}
 	}
 	f.readTried.Store(true)
 	return nil

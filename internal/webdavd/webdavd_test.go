@@ -680,6 +680,10 @@ func TestCopyMoveOverlap(t *testing.T) {
 	// distinct paths are copied and moved
 	assert.NoError(t, client.Copy(filePath, dir+"_copy", true))
 	assert.NoError(t, client.Rename(dir+"_copy", dir+"_moved", true))
+	// the source no longer exists: a repeated move does not remove the target
+	err = client.Rename(dir+"_copy", dir+"_moved", true)
+	assert.True(t, gowebdav.IsErrCode(err, http.StatusNotFound), "unexpected error: %v", err)
+	assert.FileExists(t, filepath.Join(user.GetHomeDir(), dir+"_moved"))
 	if _, err := os.Stat(filepath.Join(user.GetHomeDir(), strings.ToUpper(dir))); err == nil {
 		// case-insensitive storage: an ancestor spelled with a different case is the same directory
 		err = client.Copy(filePath, strings.ToUpper(dir), true)
@@ -1987,6 +1991,22 @@ func TestPreDownloadHook(t *testing.T) {
 	assert.Error(t, err)
 	err = os.Remove(localDownloadPath)
 	assert.NoError(t, err)
+	// a denied copy does not remove the existing destination
+	targetPath := filepath.Join(user.GetHomeDir(), "target")
+	err = os.WriteFile(targetPath, []byte("content"), 0o666)
+	assert.NoError(t, err)
+	err = client.Copy(testFileName, "target", true)
+	assert.True(t, gowebdav.IsErrCode(err, http.StatusForbidden), "unexpected error: %v", err)
+	assert.FileExists(t, targetPath)
+	// the hook is executed for files
+	err = client.Mkdir("dir", os.ModePerm)
+	assert.NoError(t, err)
+	err = client.Copy("dir", "dir_copy", true)
+	assert.NoError(t, err)
+	err = createTestFile(filepath.Join(user.GetHomeDir(), "dir", testFileName), testFileSize)
+	assert.NoError(t, err)
+	err = client.Copy("dir", "dir_copy", true)
+	assert.True(t, gowebdav.IsErrCode(err, http.StatusForbidden), "unexpected error: %v", err)
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
@@ -2038,6 +2058,11 @@ func TestPreUploadHook(t *testing.T) {
 	err = uploadFileWithRawClient(testFilePath, testFileName+"1", user.Username, defaultPassword,
 		false, testFileSize, client)
 	assert.Error(t, err)
+
+	err = createTestFile(filepath.Join(user.GetHomeDir(), "dir", testFileName), testFileSize)
+	assert.NoError(t, err)
+	err = client.Copy("dir", "dir_copy", true)
+	assert.True(t, gowebdav.IsErrCode(err, http.StatusForbidden), "unexpected error: %v", err)
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
@@ -2439,21 +2464,73 @@ func TestInterruptedCopy(t *testing.T) {
 	defer func() { common.Config.UploadMode = oldUploadMode }()
 	common.Config.UploadMode = common.UploadModeAtomic
 
+	user, _, err := httpdtest.AddUser(getTestUserWithCryptFs(), http.StatusCreated)
+	assert.NoError(t, err)
+	client := getWebDavClient(user, false, nil)
+	err = client.Write("src", make([]byte, 2*1048576), 0o666)
+	assert.NoError(t, err)
+	// damage the second half of the source, the first half can be read
+	f, err := os.OpenFile(filepath.Join(user.GetHomeDir(), "src"), os.O_RDWR, 0)
+	if assert.NoError(t, err) {
+		_, err = f.WriteAt(make([]byte, 65536), 1048576)
+		assert.NoError(t, err)
+		err = f.Close()
+		assert.NoError(t, err)
+	}
+	err = client.Copy("src", "dst", true)
+	assert.Error(t, err)
+	// the partial copy is discarded
+	entries, err := os.ReadDir(user.GetHomeDir())
+	assert.NoError(t, err)
+	assert.Len(t, entries, 1)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestCopyTransferQuota(t *testing.T) {
 	u := getTestUser()
-	u.DownloadDataTransfer = 1
+	u.TotalDataTransfer = 1
+	u.QuotaSize = 5 * 1048576
 	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
 	assert.NoError(t, err)
 	err = createTestFile(filepath.Join(user.GetHomeDir(), "src"), 2*1048576)
 	assert.NoError(t, err)
 
 	client := getWebDavClient(user, false, nil)
+	// the file is larger than the data transfer quota
 	err = client.Copy("src", "dst", true)
-	assert.Error(t, err)
-	// the transfer quota is exceeded while reading, the partial copy is discarded
+	assert.NoError(t, err)
 	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
 	assert.NoError(t, err)
-	assert.Greater(t, user.UsedDownloadDataTransfer, int64(1048576))
-	assert.NoFileExists(t, filepath.Join(user.GetHomeDir(), "dst"))
+	assert.Equal(t, int64(0), user.UsedUploadDataTransfer)
+	assert.Equal(t, int64(0), user.UsedDownloadDataTransfer)
+	assert.Equal(t, int64(2*1048576), user.UsedQuotaSize)
+	// no data transfer quota left
+	user.UsedDownloadDataTransfer = 1048576
+	_, err = httpdtest.UpdateTransferQuotaUsage(user, "", http.StatusOK)
+	assert.NoError(t, err)
+	err = client.Copy("src", "dst", true)
+	assert.NoError(t, err)
+	err = client.Copy("src", "dst1", true)
+	assert.NoError(t, err)
+	info, err := os.Stat(filepath.Join(user.GetHomeDir(), "dst"))
+	if assert.NoError(t, err) {
+		assert.Equal(t, int64(2*1048576), info.Size())
+	}
+	_, err = client.Read("src")
+	assert.Error(t, err)
+	err = client.Write("file", []byte("content"), 0o666)
+	assert.Error(t, err)
+	// the disk quota applies
+	err = client.Copy("src", "dst2", true)
+	assert.Error(t, err)
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, int64(0), user.UsedUploadDataTransfer)
+	assert.Equal(t, int64(1048576), user.UsedDownloadDataTransfer)
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)

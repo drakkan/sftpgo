@@ -21,7 +21,7 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/cockroachdb/cockroach-go/v2 v2.4.3
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/drakkan/webdav v0.0.0-20261223125854-bb7b78caf7a8
+	github.com/drakkan/webdav v0.0.0-20261223171554-d895b73642fe
 	github.com/eikenb/pipeat v0.0.0-20260709234154-608894928e53
 	github.com/fclairamb/ftpserverlib v0.35.0
 	github.com/go-acme/lego/v5 v5.10.3
