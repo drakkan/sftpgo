@@ -23,9 +23,13 @@ if [ "$1" = "configure" ]; then
     # initialize data provider
     sftpgo initprovider -c /etc/sftpgo
     # ensure files and folders have the appropriate permissions
-    chown -R sftpgo:sftpgo /etc/sftpgo /var/lib/sftpgo /srv/sftpgo
-    chmod 750 /etc/sftpgo /etc/sftpgo/env.d /var/lib/sftpgo /srv/sftpgo
-    chmod 640 /etc/sftpgo/sftpgo.json
+    # the sftpgo user can create files in /etc/sftpgo, such as the host keys,
+    # but cannot modify, rename or remove the ones owned by root
+    chown root:sftpgo /etc/sftpgo
+    chmod 1770 /etc/sftpgo
+    chown -R sftpgo:sftpgo /var/lib/sftpgo
+    chown sftpgo:sftpgo /srv/sftpgo
+    chmod 750 /var/lib/sftpgo /srv/sftpgo
   fi
 
   # set the cap_net_bind_service capability so the service and the CLI

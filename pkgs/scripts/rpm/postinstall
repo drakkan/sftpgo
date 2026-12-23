@@ -16,9 +16,13 @@ if [ $1 -eq 1 ]; then
   # initialize data provider
   /usr/bin/sftpgo initprovider -c /etc/sftpgo
   # ensure files and folders have the appropriate permissions
-  /usr/bin/chown -R sftpgo:sftpgo /etc/sftpgo /var/lib/sftpgo /srv/sftpgo
-  /usr/bin/chmod 750 /etc/sftpgo /etc/sftpgo/env.d /var/lib/sftpgo /srv/sftpgo
-  /usr/bin/chmod 640 /etc/sftpgo/sftpgo.json
+  # the sftpgo user can create files in /etc/sftpgo, such as the host keys,
+  # but cannot modify, rename or remove the ones owned by root
+  /usr/bin/chown root:sftpgo /etc/sftpgo
+  /usr/bin/chmod 1770 /etc/sftpgo
+  /usr/bin/chown -R sftpgo:sftpgo /var/lib/sftpgo
+  /usr/bin/chown sftpgo:sftpgo /srv/sftpgo
+  /usr/bin/chmod 750 /var/lib/sftpgo /srv/sftpgo
 fi
 
 # rpm reapplies the packaged directory metadata on every transaction,
