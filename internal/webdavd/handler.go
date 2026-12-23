@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/drakkan/webdav"
+	"github.com/sftpgo/sdk"
 
 	"github.com/drakkan/sftpgo/v2/internal/common"
 	"github.com/drakkan/sftpgo/v2/internal/dataprovider"
@@ -143,7 +144,7 @@ func (c *Connection) ValidateCopyMove(_ context.Context, src, dst string, isMove
 
 	src = util.CleanPath(src)
 	if !isMove {
-		if info, err := c.DoStat(src, 1, false); err == nil && !info.IsDir() && !info.Mode().IsRegular() {
+		if info, err := c.DoStat(src, 1, true); err == nil && !info.IsDir() && !info.Mode().IsRegular() {
 			c.Log(logger.LevelDebug, "copying %q is not supported, mode %s", src, info.Mode())
 			return fmt.Errorf("copying %q is not supported: %w", src, c.GetOpUnsupportedError())
 		}
@@ -229,11 +230,28 @@ func (c *Connection) OpenFile(_ context.Context, name string, flag int, _ os.Fil
 func (c *Connection) getFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File, error) {
 	var cancelFn func()
 
+	if isWebDAVMetadataOnly(c.request) {
+		if ok, policy := c.User.IsFileAllowed(virtualPath); !ok && policy == sdk.DenyPolicyHide && virtualPath != "/" {
+			return nil, c.GetErrorForDeniedFile(policy)
+		}
+	} else {
+		if !c.User.HasPerm(dataprovider.PermDownload, path.Dir(virtualPath)) {
+			return nil, c.GetPermissionDeniedError()
+		}
+		if ok, policy := c.User.IsFileAllowed(virtualPath); !ok {
+			c.Log(logger.LevelWarn, "reading file %q is not allowed", virtualPath)
+			return nil, c.GetErrorForDeniedFile(policy)
+		}
+	}
 	// we open the file when we receive the first read so we only open the file if necessary
 	baseTransfer := common.NewBaseTransfer(nil, c.BaseConnection, cancelFn, fsPath, fsPath, virtualPath,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, c.GetTransferQuota())
 
 	return newWebDavFile(baseTransfer, nil, nil), nil
+}
+
+func isWebDAVMetadataOnly(r *http.Request) bool {
+	return r != nil && (r.Method == "PROPFIND" || r.Method == "PROPPATCH" || r.Method == http.MethodHead)
 }
 
 func (c *Connection) putFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File, error) {

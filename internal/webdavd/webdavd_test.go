@@ -2328,6 +2328,139 @@ func TestDownloadErrors(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestDeniedSources(t *testing.T) {
+	u := getTestUser()
+	u.Permissions["/"] = []string{dataprovider.PermListItems, dataprovider.PermUpload, dataprovider.PermOverwrite,
+		dataprovider.PermDelete, dataprovider.PermCreateDirs}
+	u.Permissions["/dl"] = []string{dataprovider.PermAny}
+	u.Filters.FilePatterns = []sdk.PatternsFilter{
+		{
+			Path:           "/",
+			DeniedPatterns: []string{"*.hidden"},
+			DenyPolicy:     sdk.DenyPolicyHide,
+		},
+		{
+			Path:           "/dl/denied",
+			DeniedPatterns: []string{"*.jpg"},
+		},
+	}
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	homeDir := user.GetHomeDir()
+	content := []byte("content")
+	for _, name := range []string{"file.txt", "file.hidden", "dir.hidden/file.txt", "target", "dl/file.txt",
+		"dl/file.hidden", "dl/dir.hidden/file.txt", "dl/denied/file.jpg"} {
+		p := filepath.Join(homeDir, filepath.FromSlash(name))
+		assert.NoError(t, os.MkdirAll(filepath.Dir(p), os.ModePerm))
+		assert.NoError(t, os.WriteFile(p, content, 0o666))
+	}
+	assert.NoError(t, os.WriteFile(filepath.Join(homeDir, "empty.hidden"), nil, 0o666))
+
+	rootPath := fmt.Sprintf("http://%v/", webDavServerAddr)
+	doRequest := func(method, name string, headers map[string]string) int {
+		req, err := http.NewRequest(method, rootPath+name, nil)
+		if !assert.NoError(t, err) {
+			return 0
+		}
+		req.SetBasicAuth(user.Username, defaultPassword)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := httpclient.GetHTTPClient().Do(req)
+		if !assert.NoError(t, err) {
+			return 0
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= http.StatusBadRequest {
+			assert.Empty(t, resp.Header.Get("ETag"))
+			assert.Empty(t, resp.Header.Get("Last-Modified"))
+		}
+		return resp.StatusCode
+	}
+
+	for _, tt := range []struct {
+		name       string
+		headStatus int
+		status     int
+	}{
+		// HEAD returns what a listing returns, so it does not require the download permission
+		{"file.txt", http.StatusOK, http.StatusForbidden},
+		{"file.hidden", http.StatusNotFound, http.StatusForbidden},
+		{"empty.hidden", http.StatusNotFound, http.StatusForbidden},
+		{"dir.hidden", http.StatusNotFound, http.StatusForbidden},
+		{"missing", http.StatusNotFound, http.StatusForbidden},
+		{"dl/file.hidden", http.StatusNotFound, http.StatusNotFound},
+		{"dl/dir.hidden", http.StatusNotFound, http.StatusNotFound},
+		{"dl/dir.hidden/file.txt", http.StatusNotFound, http.StatusNotFound},
+		{"dl/missing", http.StatusNotFound, http.StatusNotFound},
+		{"dl/denied/file.jpg", http.StatusOK, http.StatusForbidden},
+	} {
+		assert.Equal(t, tt.headStatus, doRequest(http.MethodHead, tt.name, nil), "HEAD %s", tt.name)
+		assert.Equal(t, tt.status, doRequest(http.MethodGet, tt.name, nil), "GET %s", tt.name)
+		assert.Equal(t, tt.status, doRequest(http.MethodGet, tt.name, map[string]string{"If-None-Match": "*"}),
+			"conditional GET %s", tt.name)
+		// a refused copy does not touch the destination
+		assert.Equal(t, tt.status, doRequest("COPY", tt.name, map[string]string{
+			"Destination": rootPath + "target",
+			"Overwrite":   "T",
+			"Depth":       "0",
+		}), "COPY %s", tt.name)
+		data, err := os.ReadFile(filepath.Join(homeDir, "target"))
+		assert.NoError(t, err)
+		assert.Equal(t, content, data)
+	}
+	// a hidden link is reported as missing, not as an unsupported source
+	if err := os.Symlink("file.txt", filepath.Join(homeDir, "dl", "lnk.hidden")); err == nil {
+		assert.Equal(t, http.StatusNotFound, doRequest("COPY", "dl/lnk.hidden", map[string]string{
+			"Destination": rootPath + "target",
+			"Overwrite":   "T",
+		}))
+	}
+	assert.Equal(t, http.StatusOK, doRequest(http.MethodHead, "dl/file.txt", nil))
+	assert.Equal(t, http.StatusOK, doRequest(http.MethodGet, "dl/file.txt", nil))
+	assert.Equal(t, http.StatusNoContent, doRequest("COPY", "dl/file.txt", map[string]string{
+		"Destination": rootPath + "target",
+		"Overwrite":   "T",
+	}))
+	// denied files are listed if they are not hidden
+	client := getWebDavClient(user, false, nil)
+	files, err := client.ReadDir("dl/denied")
+	assert.NoError(t, err)
+	assert.Len(t, files, 1)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(homeDir)
+	assert.NoError(t, err)
+}
+
+func TestInterruptedCopy(t *testing.T) {
+	oldUploadMode := common.Config.UploadMode
+	defer func() { common.Config.UploadMode = oldUploadMode }()
+	common.Config.UploadMode = common.UploadModeAtomic
+
+	u := getTestUser()
+	u.DownloadDataTransfer = 1
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	err = createTestFile(filepath.Join(user.GetHomeDir(), "src"), 2*1048576)
+	assert.NoError(t, err)
+
+	client := getWebDavClient(user, false, nil)
+	err = client.Copy("src", "dst", true)
+	assert.Error(t, err)
+	// the transfer quota is exceeded while reading, the partial copy is discarded
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Greater(t, user.UsedDownloadDataTransfer, int64(1048576))
+	assert.NoFileExists(t, filepath.Join(user.GetHomeDir(), "dst"))
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestUploadErrors(t *testing.T) {
 	u := getTestUser()
 	u.QuotaSize = 65535
