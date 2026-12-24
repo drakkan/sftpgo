@@ -267,6 +267,11 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox")
 	}
 
+	if r.Method == http.MethodHead {
+		// ranges are only defined for GET
+		r.Header.Del("Range")
+	}
+
 	handler := webdav.Handler{
 		Prefix:     s.binding.Prefix,
 		FileSystem: connection,

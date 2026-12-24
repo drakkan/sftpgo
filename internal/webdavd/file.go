@@ -371,8 +371,11 @@ func (f *webDavFile) Seek(offset int64, whence int) (int64, error) {
 		f.ErrTransfer = err
 		f.SetCancelFn(cancelFn)
 		f.Unlock()
+		if err != nil {
+			return 0, f.Connection.GetFsError(f.Fs, err)
+		}
 
-		return startByte, err
+		return startByte, nil
 	}
 	return 0, common.ErrOpUnsupported
 }

@@ -3330,6 +3330,14 @@ func TestBytesRangeRequests(t *testing.T) {
 				assert.NoError(t, err)
 				assert.Equal(t, "file", string(bodyBytes))
 			}
+			// the range is ignored for HEAD
+			req.Method = http.MethodHead
+			resp, err = httpClient.Do(req)
+			if assert.NoError(t, err) {
+				defer resp.Body.Close()
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, int64(len(fileContent)), resp.ContentLength)
+			}
 		}
 		// seek on a missing file
 		remotePath = fmt.Sprintf("http://%v/%v", webDavServerAddr, testFileName+"_missing")
@@ -3409,6 +3417,45 @@ func TestContentTypeGET(t *testing.T) {
 
 	err = os.Remove(testFilePath)
 	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestRangeRequestOpenError(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	user, _, err := httpdtest.AddUser(getTestUserWithCryptFs(), http.StatusCreated)
+	assert.NoError(t, err)
+	client := getWebDavClient(user, false, nil)
+	err = client.Write(testFileName, []byte("test file contents"), 0o666)
+	assert.NoError(t, err)
+	err = os.Chmod(filepath.Join(user.GetHomeDir(), testFileName), 0)
+	assert.NoError(t, err)
+
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%v/%v", webDavServerAddr, testFileName), nil)
+	if assert.NoError(t, err) {
+		req.SetBasicAuth(user.Username, defaultPassword)
+		req.Header.Set("Range", "bytes=5-")
+		resp, err := httpclient.GetHTTPClient().Do(req)
+		if assert.NoError(t, err) {
+			defer resp.Body.Close()
+			assert.Equal(t, http.StatusRequestedRangeNotSatisfiable, resp.StatusCode)
+			body, err := io.ReadAll(resp.Body)
+			assert.NoError(t, err)
+			assert.Equal(t, common.ErrPermissionDenied.Error(), strings.TrimSpace(string(body)))
+		}
+		// HEAD does not open the file
+		req.Method = http.MethodHead
+		resp, err = httpclient.GetHTTPClient().Do(req)
+		if assert.NoError(t, err) {
+			defer resp.Body.Close()
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+		}
+	}
+
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
 	err = os.RemoveAll(user.GetHomeDir())
