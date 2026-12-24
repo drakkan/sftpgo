@@ -50,7 +50,7 @@ type webDavFile struct {
 	uploadFinalized atomic.Bool
 }
 
-func newWebDavFile(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, pipeReader vfs.PipeReader) *webDavFile {
+func newWebDavFile(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter) *webDavFile {
 	var writer io.WriteCloser
 	var reader io.ReadCloser
 	if baseTransfer.File != nil {
@@ -58,8 +58,6 @@ func newWebDavFile(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter,
 		reader = baseTransfer.File
 	} else if pipeWriter != nil {
 		writer = pipeWriter
-	} else if pipeReader != nil {
-		reader = pipeReader
 	}
 	f := &webDavFile{
 		BaseTransfer: baseTransfer,

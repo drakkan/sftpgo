@@ -250,7 +250,7 @@ func (c *Connection) getFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File
 	baseTransfer := common.NewBaseTransfer(nil, c.BaseConnection, cancelFn, fsPath, fsPath, virtualPath,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, c.GetTransferQuota())
 
-	return newWebDavFile(baseTransfer, nil, nil), nil
+	return newWebDavFile(baseTransfer, nil), nil
 }
 
 // getCopySource returns the source of a COPY. It is checked when it is opened,
@@ -288,7 +288,7 @@ func (c *Connection) getCopySource(fs vfs.Fs, fsPath, virtualPath string) (webda
 	}
 	baseTransfer := common.NewBaseTransfer(nil, c.BaseConnection, nil, fsPath, fsPath, virtualPath,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
-	davFile := newWebDavFile(baseTransfer, nil, nil)
+	davFile := newWebDavFile(baseTransfer, nil)
 	davFile.preDownloadDone = !isDir
 	return davFile, nil
 }
@@ -366,7 +366,7 @@ func (c *Connection) handleUploadToNewFile(fs vfs.Fs, resolvedPath, filePath, re
 		common.TransferUpload, 0, 0, maxWriteSize, 0, true, fs, transferQuota)
 	c.setModificationTimeFromHeader(requestPath)
 
-	return newWebDavFile(baseTransfer, w, nil), nil
+	return newWebDavFile(baseTransfer, w), nil
 }
 
 func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePath string, fileSize int64,
@@ -423,5 +423,5 @@ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePat
 	}
 	c.setModificationTimeFromHeader(requestPath)
 
-	return newWebDavFile(baseTransfer, w, nil), nil
+	return newWebDavFile(baseTransfer, w), nil
 }

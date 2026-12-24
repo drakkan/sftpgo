@@ -724,7 +724,7 @@ func TestContentType(t *testing.T) {
 	fs = newMockOsFs(false, fs.ConnectionID(), user.GetHomeDir(), nil, nil)
 	err := os.WriteFile(testFilePath, []byte(""), os.ModePerm)
 	assert.NoError(t, err)
-	davFile := newWebDavFile(baseTransfer, nil, nil)
+	davFile := newWebDavFile(baseTransfer, nil)
 	davFile.Fs = fs
 	fi, err := davFile.Stat()
 	if assert.NoError(t, err) {
@@ -741,7 +741,7 @@ func TestContentType(t *testing.T) {
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile+".unknown1",
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = vfs.NewOsFs("id", user.HomeDir, "", nil)
 	fi, err = davFile.Stat()
 	if assert.NoError(t, err) {
@@ -754,7 +754,7 @@ func TestContentType(t *testing.T) {
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = vfs.NewOsFs("id", user.HomeDir, "", nil)
 	fi, err = davFile.Stat()
 	if assert.NoError(t, err) {
@@ -768,7 +768,7 @@ func TestContentType(t *testing.T) {
 	for range 2 {
 		baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile+".custom",
 			common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
-		davFile = newWebDavFile(baseTransfer, nil, nil)
+		davFile = newWebDavFile(baseTransfer, nil)
 		davFile.Fs = vfs.NewOsFs("id", user.HomeDir, "", nil)
 		fi, err = davFile.Stat()
 		if assert.NoError(t, err) {
@@ -783,7 +783,7 @@ func TestContentType(t *testing.T) {
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile+".sftpgo",
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
 	fs = newMockOsFs(false, fs.ConnectionID(), user.GetHomeDir(), nil, os.ErrInvalid)
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = fs
 	fi, err = davFile.Stat()
 	if assert.NoError(t, err) {
@@ -797,7 +797,7 @@ func TestContentType(t *testing.T) {
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile+".unknown2",
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
 	fs = newMockOsFs(false, fs.ConnectionID(), user.GetHomeDir(), nil, os.ErrInvalid)
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = fs
 	fi, err = davFile.Stat()
 	if assert.NoError(t, err) {
@@ -825,16 +825,14 @@ func TestTransferReadWriteErrors(t *testing.T) {
 	testFilePath := filepath.Join(user.HomeDir, testFile)
 	baseTransfer := common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferUpload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
-	davFile := newWebDavFile(baseTransfer, nil, nil)
+	davFile := newWebDavFile(baseTransfer, nil)
 	p := make([]byte, 1)
 	_, err := davFile.Read(p)
 	assert.EqualError(t, err, common.ErrOpUnsupported.Error())
 
 	r, w, err := pipeat.Pipe()
 	assert.NoError(t, err)
-	davFile = newWebDavFile(baseTransfer, nil, vfs.NewPipeReader(r))
-	davFile.Connection.RemoveTransfer(davFile.BaseTransfer)
-	davFile = newWebDavFile(baseTransfer, vfs.NewPipeWriter(w), nil)
+	davFile = newWebDavFile(baseTransfer, vfs.NewPipeWriter(w))
 	davFile.Connection.RemoveTransfer(davFile.BaseTransfer)
 	err = r.Close()
 	assert.NoError(t, err)
@@ -845,7 +843,7 @@ func TestTransferReadWriteErrors(t *testing.T) {
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	_, err = davFile.Read(p)
 	assert.True(t, fs.IsNotExist(err))
 	_, err = davFile.Stat()
@@ -862,7 +860,7 @@ func TestTransferReadWriteErrors(t *testing.T) {
 		err = f.Close()
 		assert.NoError(t, err)
 	}
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.reader = f
 	err = davFile.Close()
 	assert.EqualError(t, err, common.ErrGenericFailure.Error())
@@ -882,7 +880,7 @@ func TestTransferReadWriteErrors(t *testing.T) {
 	mockFs := newMockOsFs(false, fs.ConnectionID(), user.HomeDir, r, nil)
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, mockFs, dataprovider.TransferQuota{})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 
 	writeContent := []byte("content\r\n")
 	go func() {
@@ -902,7 +900,7 @@ func TestTransferReadWriteErrors(t *testing.T) {
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.writer = f
 	err = davFile.Close()
 	assert.EqualError(t, err, common.ErrGenericFailure.Error())
@@ -936,7 +934,7 @@ func TestTransferReadAfterError(t *testing.T) {
 	testFilePath := filepath.Join(user.HomeDir, testFile)
 	baseTransfer := common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedDLSize: 4})
-	davFile := newWebDavFile(baseTransfer, nil, nil)
+	davFile := newWebDavFile(baseTransfer, nil)
 	buf := make([]byte, 4)
 	n, err := davFile.Read(buf)
 	assert.NoError(t, err)
@@ -974,7 +972,7 @@ func TestTransferSeek(t *testing.T) {
 	testFileContents := []byte("content")
 	baseTransfer := common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferUpload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
-	davFile := newWebDavFile(baseTransfer, nil, nil)
+	davFile := newWebDavFile(baseTransfer, nil)
 	_, err := davFile.Seek(0, io.SeekStart)
 	assert.EqualError(t, err, common.ErrOpUnsupported.Error())
 	err = davFile.Close()
@@ -982,7 +980,7 @@ func TestTransferSeek(t *testing.T) {
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	_, err = davFile.Seek(0, io.SeekCurrent)
 	assert.True(t, fs.IsNotExist(err))
 	davFile.Connection.RemoveTransfer(davFile.BaseTransfer)
@@ -996,14 +994,14 @@ func TestTransferSeek(t *testing.T) {
 	}
 	baseTransfer = common.NewBaseTransfer(f, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	_, err = davFile.Seek(0, io.SeekStart)
 	assert.Error(t, err)
 	davFile.Connection.RemoveTransfer(davFile.BaseTransfer)
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	res, err := davFile.Seek(0, io.SeekStart)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(0), res)
@@ -1011,7 +1009,7 @@ func TestTransferSeek(t *testing.T) {
 	assert.NoError(t, err)
 	davFile.Connection.RemoveTransfer(davFile.BaseTransfer)
 
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	res, err = davFile.Seek(0, io.SeekEnd)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(len(testFileContents)), res)
@@ -1022,7 +1020,7 @@ func TestTransferSeek(t *testing.T) {
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath+"1", testFilePath+"1", testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	_, err = davFile.Seek(0, io.SeekEnd)
 	assert.True(t, fs.IsNotExist(err))
 	davFile.Connection.RemoveTransfer(davFile.BaseTransfer)
@@ -1030,14 +1028,14 @@ func TestTransferSeek(t *testing.T) {
 	fs = vfs.NewOsFs(fs.ConnectionID(), user.GetHomeDir(), "", nil)
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath+"1", testFilePath+"1", testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	_, err = davFile.Seek(0, io.SeekEnd)
 	assert.True(t, fs.IsNotExist(err))
 	davFile.Connection.RemoveTransfer(davFile.BaseTransfer)
 
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath, testFilePath, testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.reader = f
 	r, _, err := pipeat.Pipe()
 	assert.NoError(t, err)
@@ -1050,7 +1048,7 @@ func TestTransferSeek(t *testing.T) {
 
 	r, _, err = pipeat.Pipe()
 	assert.NoError(t, err)
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = newMockOsFs(true, fs.ConnectionID(), user.GetHomeDir(), r, nil)
 	res, err = davFile.Seek(2, io.SeekEnd)
 	assert.NoError(t, err)
@@ -1061,7 +1059,7 @@ func TestTransferSeek(t *testing.T) {
 	baseTransfer = common.NewBaseTransfer(nil, connection.BaseConnection, nil, testFilePath+"1", testFilePath+"1", testFile,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
 
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = newMockOsFs(true, fs.ConnectionID(), user.GetHomeDir(), nil, nil)
 	res, err = davFile.Seek(2, io.SeekEnd)
 	assert.True(t, fs.IsNotExist(err))
@@ -1074,7 +1072,7 @@ func TestTransferSeek(t *testing.T) {
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
 	r, _, err = pipeat.Pipe()
 	assert.NoError(t, err)
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = newMockOsFs(true, fs.ConnectionID(), user.GetHomeDir(), r, nil)
 	davFile.BytesSent.Store(3)
 	res, err = davFile.Seek(2, io.SeekStart)
@@ -1089,7 +1087,7 @@ func TestTransferSeek(t *testing.T) {
 		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{AllowedTotalSize: 100})
 	r, _, err = pipeat.Pipe()
 	assert.NoError(t, err)
-	davFile = newWebDavFile(baseTransfer, nil, nil)
+	davFile = newWebDavFile(baseTransfer, nil)
 	davFile.Fs = newMockOsFs(true, fs.ConnectionID(), user.GetHomeDir(), r, nil)
 	err = davFile.Close()
 	assert.NoError(t, err)
