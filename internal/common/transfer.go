@@ -202,6 +202,11 @@ func (t *BaseTransfer) GetTruncatedSize() int64 {
 	return t.truncatedSize
 }
 
+// HasTransferQuota returns true if the data transfer quota applies to this transfer
+func (t *BaseTransfer) HasTransferQuota() bool {
+	return t.transferQuota.HasSizeLimits()
+}
+
 // HasSizeLimit returns true if there is an upload or download size limit
 func (t *BaseTransfer) HasSizeLimit() bool {
 	if t.hasWriteLimit {

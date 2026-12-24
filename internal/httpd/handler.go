@@ -386,6 +386,10 @@ func (t *throttledReader) HasSizeLimit() bool {
 	return false
 }
 
+func (t *throttledReader) HasTransferQuota() bool {
+	return false
+}
+
 func (t *throttledReader) Truncate(_ string, _ int64) (int64, error) {
 	return 0, vfs.ErrVfsUnsupported
 }

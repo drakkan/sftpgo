@@ -173,17 +173,21 @@ func (c *BaseConnection) AddTransfer(t ActiveTransfer) {
 
 	if t.HasSizeLimit() {
 		folderName := ""
-		if t.GetType() == TransferUpload {
+		transferType := t.GetType()
+		if transferType == TransferUpload {
 			vfolder, err := c.User.GetVirtualFolderForPath(path.Dir(t.GetVirtualPath()))
 			if err == nil {
 				if !vfolder.IsIncludedInUserQuota() {
 					folderName = vfolder.Name
 				}
 			}
+			if !t.HasTransferQuota() {
+				transferType = transferUploadNoTransferQuota
+			}
 		}
 		transfersChecker.AddTransfer(dataprovider.ActiveTransfer{
 			ID:            t.GetID(),
-			Type:          t.GetType(),
+			Type:          transferType,
 			ConnID:        c.ID,
 			Username:      c.GetUsername(),
 			FolderName:    folderName,

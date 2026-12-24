@@ -107,6 +107,9 @@ func (t *baseTransferChecker) aggregateTransfersByUser(usersToFetch map[string]b
 ) (map[string]bool, map[string][]dataprovider.ActiveTransfer) {
 	aggregations := make(map[string][]dataprovider.ActiveTransfer)
 	for _, transfer := range t.transfers {
+		if transfer.Type == transferUploadNoTransferQuota {
+			continue
+		}
 		aggregations[transfer.Username] = append(aggregations[transfer.Username], transfer)
 		if len(aggregations[transfer.Username]) > 1 {
 			if _, ok := usersToFetch[transfer.Username]; !ok {
@@ -124,7 +127,7 @@ func (t *baseTransferChecker) aggregateUploadTransfers() (map[string]bool, map[i
 	var keys []uploadAggregationKey
 
 	for _, transfer := range t.transfers {
-		if transfer.Type != TransferUpload {
+		if transfer.Type == TransferDownload {
 			continue
 		}
 		key := -1

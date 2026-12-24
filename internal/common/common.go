@@ -103,6 +103,9 @@ const maxClientVersionLength = 255
 const (
 	TransferUpload = iota
 	TransferDownload
+	// used by the transfers checker for the uploads that are not counted
+	// against the data transfer quota
+	transferUploadNoTransferQuota
 )
 
 // Supported protocols
@@ -498,6 +501,7 @@ type ActiveTransfer interface {
 	SetTimes(fsPath string, atime time.Time, mtime time.Time) bool
 	GetTruncatedSize() int64
 	HasSizeLimit() bool
+	HasTransferQuota() bool
 }
 
 // ActiveConnection defines the interface for the current active connections

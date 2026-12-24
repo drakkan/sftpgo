@@ -230,6 +230,9 @@ func (c *Connection) OpenFile(_ context.Context, name string, flag int, _ os.Fil
 func (c *Connection) getFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File, error) {
 	var cancelFn func()
 
+	if c.isCopy() {
+		return c.getCopySource(fs, fsPath, virtualPath)
+	}
 	if isWebDAVMetadataOnly(c.request) {
 		if ok, policy := c.User.IsFileAllowed(virtualPath); !ok && policy == sdk.DenyPolicyHide && virtualPath != "/" {
 			return nil, c.GetErrorForDeniedFile(policy)
@@ -243,28 +246,50 @@ func (c *Connection) getFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File
 			return nil, c.GetErrorForDeniedFile(policy)
 		}
 	}
-	transferQuota := c.GetTransferQuota()
-	preDownloadDone := false
-	if c.isCopy() {
-		transferQuota = dataprovider.TransferQuota{}
-		info, err := fs.Stat(fsPath)
-		if err != nil {
-			return nil, c.GetFsError(fs, err)
-		}
-		if !info.IsDir() {
-			// an existing destination is removed before the first read
-			if _, err := common.ExecutePreAction(c.BaseConnection, common.OperationPreDownload, fsPath, virtualPath, 0, 0); err != nil {
-				c.Log(logger.LevelDebug, "download for file %q denied by pre action: %v", virtualPath, err)
-				return nil, c.GetPermissionDeniedError()
-			}
-			preDownloadDone = true
-		}
-	}
 	// we open the file when we receive the first read so we only open the file if necessary
 	baseTransfer := common.NewBaseTransfer(nil, c.BaseConnection, cancelFn, fsPath, fsPath, virtualPath,
-		common.TransferDownload, 0, 0, 0, 0, false, fs, transferQuota)
+		common.TransferDownload, 0, 0, 0, 0, false, fs, c.GetTransferQuota())
+
+	return newWebDavFile(baseTransfer, nil, nil), nil
+}
+
+// getCopySource returns the source of a COPY. It is checked when it is opened,
+// an existing destination is removed before the first read.
+func (c *Connection) getCopySource(fs vfs.Fs, fsPath, virtualPath string) (webdav.File, error) {
+	if !c.User.HasPerm(dataprovider.PermListItems, path.Dir(virtualPath)) {
+		return nil, c.GetPermissionDeniedError()
+	}
+	ok, policy := c.User.IsFileAllowed(virtualPath)
+	if !ok && policy == sdk.DenyPolicyHide {
+		return nil, c.GetErrorForDeniedFile(policy)
+	}
+	info, err := fs.Stat(fsPath)
+	if err != nil {
+		return nil, c.GetFsError(fs, err)
+	}
+	isDir := info.IsDir()
+	if isDir {
+		// the files it contains are checked one by one
+		if !c.User.HasPerm(dataprovider.PermListItems, virtualPath) {
+			return nil, c.GetPermissionDeniedError()
+		}
+	} else {
+		if !c.User.HasPerm(dataprovider.PermDownload, path.Dir(virtualPath)) {
+			return nil, c.GetPermissionDeniedError()
+		}
+		if !ok {
+			c.Log(logger.LevelWarn, "reading file %q is not allowed", virtualPath)
+			return nil, c.GetErrorForDeniedFile(policy)
+		}
+		if _, err := common.ExecutePreAction(c.BaseConnection, common.OperationPreDownload, fsPath, virtualPath, 0, 0); err != nil {
+			c.Log(logger.LevelDebug, "download for file %q denied by pre action: %v", virtualPath, err)
+			return nil, c.GetPermissionDeniedError()
+		}
+	}
+	baseTransfer := common.NewBaseTransfer(nil, c.BaseConnection, nil, fsPath, fsPath, virtualPath,
+		common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
 	davFile := newWebDavFile(baseTransfer, nil, nil)
-	davFile.preDownloadDone = preDownloadDone
+	davFile.preDownloadDone = !isDir
 	return davFile, nil
 }
 

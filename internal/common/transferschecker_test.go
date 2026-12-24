@@ -494,6 +494,96 @@ func TestTransferCheckerTransferQuota(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestTransfersCheckerNoTransferQuota(t *testing.T) {
+	username := "transfers_check_no_transfer_quota_username"
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:          username,
+			Password:          "test_pwd",
+			HomeDir:           filepath.Join(os.TempDir(), username),
+			Status:            1,
+			QuotaSize:         10 * 1024 * 1024,
+			TotalDataTransfer: 1,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err := dataprovider.AddUser(&user, "", "", "")
+	assert.NoError(t, err)
+
+	connID1 := xid.New().String()
+	fsUser, err := user.GetFilesystemForPath("/file1", connID1)
+	assert.NoError(t, err)
+	conn1 := NewBaseConnection(connID1, ProtocolWebDAV, "", "", user)
+	fakeConn1 := &fakeConnection{
+		BaseConnection: conn1,
+	}
+	// uploads with a disk quota limit that are not counted against the data
+	// transfer quota, such as the destination of a WebDAV COPY
+	transfer1 := NewBaseTransfer(nil, conn1, nil, filepath.Join(user.HomeDir, "file1"), filepath.Join(user.HomeDir, "file1"),
+		"/file1", TransferUpload, 0, 0, user.QuotaSize, 0, true, fsUser, dataprovider.TransferQuota{})
+	err = Connections.Add(fakeConn1)
+	assert.NoError(t, err)
+	connID2 := xid.New().String()
+	conn2 := NewBaseConnection(connID2, ProtocolWebDAV, "", "", user)
+	fakeConn2 := &fakeConnection{
+		BaseConnection: conn2,
+	}
+	transfer2 := NewBaseTransfer(nil, conn2, nil, filepath.Join(user.HomeDir, "file2"), filepath.Join(user.HomeDir, "file2"),
+		"/file2", TransferUpload, 0, 0, user.QuotaSize, 0, true, fsUser, dataprovider.TransferQuota{})
+	err = Connections.Add(fakeConn2)
+	assert.NoError(t, err)
+	connID3 := xid.New().String()
+	conn3 := NewBaseConnection(connID3, ProtocolWebDAV, "", "", user)
+	fakeConn3 := &fakeConnection{
+		BaseConnection: conn3,
+	}
+	transfer3 := NewBaseTransfer(nil, conn3, nil, filepath.Join(user.HomeDir, "file3"), filepath.Join(user.HomeDir, "file3"),
+		"/file3", TransferDownload, 0, 0, 0, 0, true, fsUser, dataprovider.TransferQuota{AllowedTotalSize: 1024 * 1024})
+	err = Connections.Add(fakeConn3)
+	assert.NoError(t, err)
+	waitForCheckerTransfers(t, username, 3)
+	// the data transfer limit is exceeded only if we count the first two transfers
+	transfer1.BytesReceived.Store(2 * 1024 * 1024)
+	transfer2.BytesReceived.Store(2 * 1024 * 1024)
+	transfer3.BytesSent.Store(1024)
+	Connections.checkTransfers()
+	assert.Nil(t, transfer1.errAbort)
+	assert.Nil(t, transfer2.errAbort)
+	assert.Nil(t, transfer3.errAbort)
+	// the disk quota is still checked
+	transfer1.BytesReceived.Store(6 * 1024 * 1024)
+	transfer2.BytesReceived.Store(6 * 1024 * 1024)
+	Connections.checkTransfers()
+	assert.True(t, conn1.IsQuotaExceededError(transfer1.errAbort), transfer1.errAbort)
+	assert.True(t, conn2.IsQuotaExceededError(transfer2.errAbort), transfer2.errAbort)
+	assert.Nil(t, transfer3.errAbort)
+	transfer1.BytesReceived.Store(0)
+	transfer2.BytesReceived.Store(0)
+	transfer1.errAbort = nil
+	transfer2.errAbort = nil
+
+	err = transfer1.Close()
+	assert.NoError(t, err)
+	err = transfer2.Close()
+	assert.NoError(t, err)
+	err = transfer3.Close()
+	assert.NoError(t, err)
+	Connections.Remove(fakeConn1.GetID())
+	Connections.Remove(fakeConn2.GetID())
+	Connections.Remove(fakeConn3.GetID())
+	waitForCheckerTransfers(t, username, 0)
+	stats := Connections.GetStats("")
+	assert.Len(t, stats, 0)
+	assert.Equal(t, int32(0), Connections.GetTotalTransfers())
+
+	err = dataprovider.DeleteUser(user.Username, "", "", "")
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
 func TestAggregateTransfers(t *testing.T) {
 	checker := transfersCheckerMem{}
 	checker.AddTransfer(dataprovider.ActiveTransfer{
@@ -1011,6 +1101,52 @@ func TestDBTransferChecker(t *testing.T) {
 	transfers, err = dataprovider.GetActiveTransfers(time.Now().Add(-periodicTimeoutCheckInterval * 2))
 	assert.NoError(t, err)
 	assert.Len(t, transfers, 0)
+
+	// the uploads not counted against the data transfer quota are only checked
+	// against the disk quota
+	user := dataprovider.User{
+		BaseUser: sdk.BaseUser{
+			Username:          "db_transfers_checker_username",
+			Password:          "test_pwd",
+			HomeDir:           filepath.Join(os.TempDir(), "db_transfers_checker_username"),
+			Status:            1,
+			QuotaSize:         10 * 1024 * 1024,
+			TotalDataTransfer: 1,
+			Permissions: map[string][]string{
+				"/": {dataprovider.PermAny},
+			},
+		},
+	}
+	err = dataprovider.AddUser(&user, "", "", "")
+	assert.NoError(t, err)
+	connID := xid.New().String()
+	for idx, transferType := range []int{transferUploadNoTransferQuota, transferUploadNoTransferQuota, TransferDownload} {
+		checker.AddTransfer(dataprovider.ActiveTransfer{
+			ID:       int64(idx + 1),
+			Type:     transferType,
+			ConnID:   connID,
+			Username: user.Username,
+			IP:       "127.0.0.1",
+		})
+	}
+	checker.UpdateTransferCurrentSizes(2*1024*1024, 0, 1, connID)
+	checker.UpdateTransferCurrentSizes(2*1024*1024, 0, 2, connID)
+	checker.UpdateTransferCurrentSizes(0, 1024, 3, connID)
+	res = checker.GetOverquotaTransfers()
+	assert.Len(t, res, 0)
+	checker.UpdateTransferCurrentSizes(6*1024*1024, 0, 1, connID)
+	checker.UpdateTransferCurrentSizes(6*1024*1024, 0, 2, connID)
+	res = checker.GetOverquotaTransfers()
+	if assert.Len(t, res, 2) {
+		for _, overquotaTransfer := range res {
+			assert.Equal(t, transferUploadNoTransferQuota, overquotaTransfer.TransferType)
+		}
+	}
+	for id := int64(1); id <= 3; id++ {
+		checker.RemoveTransfer(id, connID)
+	}
+	err = dataprovider.DeleteUser(user.Username, "", "", "")
+	assert.NoError(t, err)
 
 	err = dataprovider.Close()
 	assert.NoError(t, err)
