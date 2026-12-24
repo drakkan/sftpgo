@@ -280,10 +280,6 @@ func (c *sshCommand) sendExitStatus(err error) {
 	}
 }
 
-// computeHashForFile reads the file content to compute its digest. The read is a
-// download: it requires the same access, it is accounted against the data transfer
-// quota and it is registered among the active transfers, so it is throttled, it is
-// visible to the admins and it can be aborted.
 func (c *sshCommand) computeHashForFile(hasher hash.Hash, virtualPath string) (string, error) {
 	c.connection.UpdateLastActivity()
 
@@ -293,11 +289,6 @@ func (c *sshCommand) computeHashForFile(hasher hash.Hash, virtualPath string) (s
 	if err := common.Connections.IsNewTransferAllowed(c.connection.BaseConnection); err != nil {
 		c.connection.Log(logger.LevelInfo, "denying file read due to transfer count limits")
 		return "", c.connection.GetPermissionDeniedError()
-	}
-	transferQuota := c.connection.GetTransferQuota()
-	if !transferQuota.HasDownloadSpace() {
-		c.connection.Log(logger.LevelInfo, "denying file read due to quota limits")
-		return "", c.connection.GetReadQuotaExceededError()
 	}
 	if ok, policy := c.connection.User.IsFileAllowed(virtualPath); !ok {
 		c.connection.Log(logger.LevelInfo, "reading file %q is not allowed", virtualPath)
@@ -318,7 +309,8 @@ func (c *sshCommand) computeHashForFile(hasher hash.Hash, virtualPath string) (s
 		return "", c.connection.GetFsError(fs, err)
 	}
 	baseTransfer := common.NewBaseTransfer(file, c.connection.BaseConnection, cancelFn, fsPath, fsPath,
-		virtualPath, common.TransferDownload, 0, 0, 0, 0, false, fs, transferQuota)
+		virtualPath, common.TransferDownload, 0, 0, 0, 0, false, fs, dataprovider.TransferQuota{})
+	baseTransfer.SkipDownloadEvents()
 	t := newTransfer(baseTransfer, nil, r, nil)
 
 	_, err = io.Copy(hasher, &transferReader{transfer: t})

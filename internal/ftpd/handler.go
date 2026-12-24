@@ -356,11 +356,24 @@ func (c *Connection) GetHandle(name string, flags int, offset int64) (ftpserver.
 	return c.downloadFile(fs, p, name, offset)
 }
 
+func (c *Connection) isHashCommand() bool {
+	switch c.GetCommand() {
+	case "HASH", "XCRC", "MD5", "XMD5", "XSHA", "XSHA1", "XSHA256", "XSHA512":
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Connection) downloadFile(fs vfs.Fs, fsPath, ftpPath string, offset int64) (ftpserver.FileTransfer, error) {
 	if !c.User.HasPerm(dataprovider.PermDownload, path.Dir(ftpPath)) {
 		return nil, c.GetPermissionDeniedError()
 	}
 	transferQuota := c.GetTransferQuota()
+	isHash := c.isHashCommand()
+	if isHash {
+		transferQuota = dataprovider.TransferQuota{}
+	}
 	if !transferQuota.HasDownloadSpace() {
 		c.Log(logger.LevelInfo, "denying file read due to quota limits")
 		return nil, c.GetReadQuotaExceededError()
@@ -385,6 +398,9 @@ func (c *Connection) downloadFile(fs vfs.Fs, fsPath, ftpPath string, offset int6
 	baseTransfer := common.NewBaseTransfer(file, c.BaseConnection, cancelFn, fsPath, fsPath, ftpPath,
 		common.TransferDownload, 0, 0, 0, 0, false, fs, transferQuota)
 	baseTransfer.SetFtpMode(c.getFTPMode())
+	if isHash {
+		baseTransfer.SkipDownloadEvents()
+	}
 	t := newTransfer(baseTransfer, nil, r, offset)
 
 	return t, nil

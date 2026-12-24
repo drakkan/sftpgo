@@ -27,12 +27,14 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/textproto"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -3709,6 +3711,135 @@ func TestHASH(t *testing.T) {
 	_, err = httpdtest.RemoveUser(cryptUser, http.StatusOK)
 	assert.NoError(t, err)
 	err = os.RemoveAll(cryptUser.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestHASHTransferQuota(t *testing.T) {
+	u := getTestUser()
+	u.DownloadDataTransfer = 1
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	testFilePath := filepath.Join(homeBasePath, testFileName)
+	testFileSize := int64(65535)
+	err = createTestFile(testFilePath, testFileSize)
+	assert.NoError(t, err)
+	hashCommands := []string{"HASH", "XCRC", "MD5", "XMD5", "XSHA", "XSHA1", "XSHA256", "XSHA512"}
+	checkHashCommands := func(client *ftp.ServerConn) {
+		for _, cmd := range hashCommands {
+			code, response, err := client.SendCommand("%s %s", cmd, testFileName)
+			assert.NoError(t, err)
+			assert.Contains(t, []int{ftp.StatusRequestedFileActionOK, ftp.StatusFile}, code, "%s: %s", cmd, response)
+		}
+	}
+	client, err := getFTPClientImplicitTLS(user)
+	if assert.NoError(t, err) {
+		err = ftpUploadFile(testFilePath, testFileName, testFileSize, client, 0)
+		assert.NoError(t, err)
+		// the content is not sent to the client, a hash is not a download
+		checkHashCommands(client)
+		user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(0), user.UsedDownloadDataTransfer)
+		assert.Equal(t, int64(0), user.FirstDownload)
+
+		localDownloadPath := filepath.Join(homeBasePath, testDLFileName)
+		err = ftpDownloadFile(testFileName, localDownloadPath, testFileSize, client, 0)
+		assert.NoError(t, err)
+		assert.Eventually(t, func() bool {
+			user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+			return err == nil && user.UsedDownloadDataTransfer == testFileSize && user.FirstDownload > 0
+		}, 2*time.Second, 50*time.Millisecond)
+		// no data transfer quota left
+		user.UsedDownloadDataTransfer = 1048576
+		_, err = httpdtest.UpdateTransferQuotaUsage(user, "reset", http.StatusOK)
+		assert.NoError(t, err)
+		checkHashCommands(client)
+		err = ftpDownloadFile(testFileName, localDownloadPath, testFileSize, client, 0)
+		assert.Error(t, err)
+		err = os.Remove(localDownloadPath)
+		assert.NoError(t, err)
+		err = client.Quit()
+		assert.NoError(t, err)
+	}
+	err = os.Remove(testFilePath)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+}
+
+func TestPipelinedDownloadAndHASH(t *testing.T) {
+	u := getTestUser()
+	u.DownloadDataTransfer = 1
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	testFileSize := int64(10000)
+	err = createTestFile(filepath.Join(user.GetHomeDir(), testFileName), testFileSize)
+	assert.NoError(t, err)
+	tlsConfig := &tls.Config{
+		ServerName:         "localhost",
+		InsecureSkipVerify: true, // use this for tests only
+		MinVersion:         tls.VersionTLS12,
+		ClientSessionCache: tls.NewLRUClientSessionCache(0),
+	}
+	conn, err := tls.Dial("tcp", ftpSrvAddrTLS, tlsConfig)
+	require.NoError(t, err)
+	defer conn.Close()
+	err = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	require.NoError(t, err)
+	client := textproto.NewConn(conn)
+	checkResponse := func(expectedCode int) string {
+		_, message, err := client.ReadResponse(expectedCode)
+		require.NoError(t, err)
+		return message
+	}
+	sendCommand := func(expectedCode int, command string) string {
+		_, err := conn.Write([]byte(command + "\r\n"))
+		require.NoError(t, err)
+		return checkResponse(expectedCode)
+	}
+	checkResponse(ftp.StatusReady)
+	sendCommand(ftp.StatusUserOK, "USER "+user.Username)
+	sendCommand(ftp.StatusLoggedIn, "PASS "+defaultPassword)
+	sendCommand(ftp.StatusCommandOK, "PBSZ 0")
+	sendCommand(ftp.StatusCommandOK, "PROT P")
+	sendCommand(ftp.StatusCommandOK, "TYPE I")
+
+	numDownloads := 20
+	for range numDownloads {
+		response := sendCommand(ftp.StatusPassiveMode, "PASV")
+		_, addr, _ := strings.Cut(response, "(")
+		addr, _, _ = strings.Cut(addr, ")")
+		parts := strings.Split(addr, ",")
+		require.Len(t, parts, 6)
+		p1, err := strconv.Atoi(parts[4])
+		require.NoError(t, err)
+		p2, err := strconv.Atoi(parts[5])
+		require.NoError(t, err)
+		rawDataConn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", p1*256+p2))
+		require.NoError(t, err)
+		dataConn := tls.Client(rawDataConn, tlsConfig)
+		// the hash command is received while the download is starting
+		_, err = fmt.Fprintf(conn, "RETR %s\r\nXSHA256 %s\r\n", testFileName, testFileName)
+		require.NoError(t, err)
+		n, err := io.Copy(io.Discard, dataConn)
+		require.NoError(t, err)
+		require.Equal(t, testFileSize, n)
+		err = dataConn.Close()
+		require.NoError(t, err)
+		checkResponse(ftp.StatusAboutToSend)
+		checkResponse(ftp.StatusClosingDataConnection)
+		checkResponse(ftp.StatusRequestedFileActionOK)
+	}
+	sendCommand(ftp.StatusClosing, "QUIT")
+
+	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, testFileSize*int64(numDownloads), user.UsedDownloadDataTransfer)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
 	assert.NoError(t, err)
 }
 

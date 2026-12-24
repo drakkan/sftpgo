@@ -67,9 +67,10 @@ type BaseTransfer struct {
 	openSize        int64
 	writtenBytes    atomic.Int64
 	// set if the uploaded file was removed by the transfer itself
-	fileRemoved bool
-	freshTemp   bool
-	published   bool
+	fileRemoved        bool
+	freshTemp          bool
+	published          bool
+	skipDownloadEvents bool
 	sync.Mutex
 	errAbort    error
 	ErrTransfer error
@@ -111,6 +112,12 @@ func NewBaseTransfer(file vfs.File, conn *BaseConnection, cancelFn func(), fsPat
 // GetTransferQuota returns data transfer quota limits
 func (t *BaseTransfer) GetTransferQuota() dataprovider.TransferQuota {
 	return t.transferQuota
+}
+
+// SkipDownloadEvents disables the download and first-download events, for a
+// file that is read but not sent to the client
+func (t *BaseTransfer) SkipDownloadEvents() {
+	t.skipDownloadEvents = true
 }
 
 // SetFtpMode sets the FTP mode for the current transfer
@@ -606,8 +613,10 @@ func (t *BaseTransfer) Close() error {
 		logger.TransferLog(downloadLogSender, t.fsPath, t.requestPath, elapsed, t.BytesSent.Load(), t.Connection.User.Username,
 			t.Connection.ID, t.Connection.protocol, t.Connection.localAddr, t.Connection.remoteAddr, t.ftpMode,
 			t.ErrTransfer)
-		_ = ExecuteActionNotification(t.Connection, operationDownload, t.fsPath, t.requestPath, "", "", "",
-			t.BytesSent.Load(), t.ErrTransfer, elapsed, t.metadata)
+		if !t.skipDownloadEvents {
+			_ = ExecuteActionNotification(t.Connection, operationDownload, t.fsPath, t.requestPath, "", "", "",
+				t.BytesSent.Load(), t.ErrTransfer, elapsed, t.metadata)
+		}
 	} else {
 		t.removePartialCryptFile()
 		uploadFileSize = t.getUploadFileSize()
@@ -737,7 +746,7 @@ func (t *BaseTransfer) isAtomicUpload() bool {
 }
 
 func (t *BaseTransfer) updateTransferTimestamps(uploadFileSize, elapsed int64) {
-	if t.ErrTransfer != nil {
+	if t.ErrTransfer != nil || t.skipDownloadEvents {
 		return
 	}
 	if t.transferType == TransferUpload {

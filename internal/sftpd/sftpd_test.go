@@ -4417,9 +4417,13 @@ func TestPreDownloadHook(t *testing.T) {
 	remoteSCPDownPath := fmt.Sprintf("%v@127.0.0.1:%v", user.Username, path.Join("/", testFileName))
 	err = scpDownload(localDownloadPath, remoteSCPDownPath, false, false)
 	assert.NoError(t, err)
+	_, err = runSSHCommand("sha256sum "+testFileName, user, usePubKey)
+	assert.NoError(t, err)
 
 	err = os.WriteFile(preDownloadPath, getExitCodeScriptContent(1), os.ModePerm)
 	assert.NoError(t, err)
+	_, err = runSSHCommand("sha256sum "+testFileName, user, usePubKey)
+	assert.Error(t, err)
 
 	conn, client, err = getSftpClient(user, usePubKey)
 	if assert.NoError(t, err) {
@@ -11839,21 +11843,34 @@ func TestSSHFileHashTransferQuota(t *testing.T) {
 	}
 	initialHash, err := computeHashForFile(sha256.New(), testFilePath)
 	assert.NoError(t, err)
-	// the file content is read, the digest is accounted as a download
+	// the content is not sent to the client, the data transfer quota is not used
 	out, err := runSSHCommand("sha256sum "+testFileName, user, usePubKey)
 	if assert.NoError(t, err) {
 		assert.Contains(t, string(out), initialHash)
 	}
 	user, _, err = httpdtest.GetUserByUsername(user.Username, http.StatusOK)
 	assert.NoError(t, err)
-	assert.Equal(t, testFileSize, user.UsedDownloadDataTransfer)
+	assert.Equal(t, int64(0), user.UsedDownloadDataTransfer)
 	// exhaust the download allowance, reset mode sets the usage to the given
 	// values and 1 MB is the configured limit
 	user.UsedDownloadDataTransfer = 1048576
 	_, err = httpdtest.UpdateTransferQuotaUsage(user, "reset", http.StatusOK)
 	assert.NoError(t, err)
-	_, err = runSSHCommand("sha256sum "+testFileName, user, usePubKey)
-	assert.Error(t, err, "hash with no download allowance must fail")
+	out, err = runSSHCommand("sha256sum "+testFileName, user, usePubKey)
+	if assert.NoError(t, err) {
+		assert.Contains(t, string(out), initialHash)
+	}
+	conn, client, err = getSftpClient(user, usePubKey)
+	if assert.NoError(t, err) {
+		defer conn.Close()
+		defer client.Close()
+
+		localDownloadPath := filepath.Join(homeBasePath, testDLFileName)
+		err = sftpDownloadFile(testFileName, localDownloadPath, testFileSize, client)
+		assert.Error(t, err)
+		err = os.Remove(localDownloadPath)
+		assert.NoError(t, err)
+	}
 
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
