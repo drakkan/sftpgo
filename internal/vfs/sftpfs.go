@@ -303,7 +303,7 @@ func (c *SFTPFsConfig) getUniqueID(partition int) string {
 	b.WriteString(c.PrivateKey.GetPayload())
 	b.WriteString(c.KeyPassphrase.GetPayload())
 	if allowSelfConnections != 0 {
-		b.WriteString(strings.Join(c.forbiddenSelfUsernames, ""))
+		b.WriteString(strconv.FormatBool(slices.Contains(c.forbiddenSelfUsernames, c.Username)))
 	}
 	b.WriteString(strconv.Itoa(partition))
 
@@ -344,11 +344,11 @@ func NewSFTPFs(connectionID, mountPath, localTempDir string, forbiddenSelfUserna
 			return nil, err
 		}
 	}
+	config.forbiddenSelfUsernames = forbiddenSelfUsernames
 	conn, err := sftpConnsCache.Get(&config, connectionID)
 	if err != nil {
 		return nil, err
 	}
-	config.forbiddenSelfUsernames = forbiddenSelfUsernames
 	sftpFs := &SFTPFs{
 		connectionID: connectionID,
 		mountPath:    getMountPath(mountPath),
