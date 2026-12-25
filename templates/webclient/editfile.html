@@ -27,13 +27,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
 {{- define "additionalnavitems"}}
 <div class="d-flex align-items-center ms-2 ms-lg-3" id="kt_header_user_menu_toggle">
-    <div class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-bs-toggle="modal" data-bs-target="#info_modal">
-        <i class="ki-duotone ki-information-2 fs-2">
+    <button type="button" class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-bs-toggle="modal" data-bs-target="#info_modal" data-i18n="[aria-label]editor.keybinding" aria-label="Editor keybindings">
+        <i aria-hidden="true" class="ki-duotone ki-information-2 fs-2">
             <i class="path1"></i>
             <i class="path2"></i>
             <i class="path3"></i>
         </i>
-    </div>
+    </button>
 </div>
 {{- end}}
 
@@ -41,17 +41,17 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- template "errmsg" ""}}
 <div class="card shadow-sm">
     <div class="card-header">
-        <h6 id="card_title" class="card-title section-title"></h6>
+        <h1 id="card_title" class="card-title section-title"></h1>
         <div class="card-toolbar">
-            <a data-i18n="general.back" class="btn btn-light-primary px-10 me-5" href='{{.FilesURL}}?path={{.CurrentDir}}' role="button">Back</a>
+            <a data-i18n="general.back" class="btn btn-light-primary px-10 me-5" href='{{.FilesURL}}?path={{.CurrentDir}}'>Back</a>
             {{- if not .ReadOnly}}
-            <a id="save_button" type="button" class="btn btn-primary px-10" href="#" role="button">
+            <button id="save_button" type="button" class="btn btn-primary px-10">
                 <span data-i18n="general.submit" class="indicator-label">Save</span>
 			    <span data-i18n="general.wait" class="indicator-progress">
                     Please wait...
 					<span class="spinner-border spinner-border-sm align-middle ms-2"></span>
 				</span>
-            </a>
+            </button>
             {{- end}}
         </div>
     </div>
@@ -62,14 +62,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 
 {{- define "modals"}}
-<div class="modal fade" id="info_modal" tabindex="-1">
+<div class="modal fade" id="info_modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="info_modal_title">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h3 data-i18n="editor.keybinding" class="modal-title">Editor keybindings</h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
-                    <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                <h2 id="info_modal_title" data-i18n="editor.keybinding" class="modal-title">Editor keybindings</h2>
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                    <i aria-hidden="true" class="ki-solid ki-cross fs-2x text-gray-700"></i>
+                </button>
             </div>
             <div class="modal-body fs-5 fw-semibold">
                 <p>

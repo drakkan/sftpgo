@@ -20,9 +20,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     {{- if not .LoggedUser.Username}}
     {{- if .LoginURL}}
     <div class="mb-12">
-        <a href="{{.LoginURL}}">
-            <img alt="Logo" src="{{.StaticURL}}{{.Branding.LogoPath}}" class="h-80px h-md-90px h-lg-100px" />
-        </a>
+        <img alt="" src="{{.StaticURL}}{{.Branding.LogoPath}}" class="h-80px h-md-90px h-lg-100px" />
         <a href="{{.LoginURL}}" class="text-gray-900 fs-1 fw-bold ms-3 ps-5">
 		    {{.Branding.ShortName}}
         </a>
@@ -30,7 +28,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     {{- else}}
     <div class="mb-12">
         <span>
-            <img alt="Logo" src="{{.StaticURL}}{{.Branding.LogoPath}}" class="h-80px h-md-90px h-lg-100px" />
+            <img alt="" src="{{.StaticURL}}{{.Branding.LogoPath}}" class="h-80px h-md-90px h-lg-100px" />
         </span>
         <span class="text-gray-900 fs-1 fw-bold ms-3 ps-5">
 		    {{.Branding.ShortName}}
@@ -40,7 +38,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     {{- end}}
     <div class="card shadow-sm w-lg-600px">
         <div class="card-header bg-light">
-            <h3 data-i18n="{{.Title}}" class="card-title section-title"></h3>
+            <h1 data-i18n="{{.Title}}" class="card-title section-title"></h1>
         </div>
         <div class="card-body">
         {{- if .Error}}

@@ -50,7 +50,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="2fa.title" class="card-title section-title">Two-factor authentication using Authenticator apps</h3>
+        <h1 data-i18n="2fa.title" class="card-title section-title">Two-factor authentication using Authenticator apps</h1>
     </div>
     <div class="card-body">
         {{- if not .TOTPConfig.Enabled}}
@@ -170,25 +170,25 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
 {{- define "additionalnavitems"}}
 <div class="d-flex align-items-center ms-2 ms-lg-3" id="kt_header_user_menu_toggle">
-    <div class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-bs-toggle="modal" data-bs-target="#info_modal">
+    <button type="button" class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-bs-toggle="modal" data-bs-target="#info_modal" data-i18n="[aria-label]general.info" aria-label="Info">
         <i class="ki-duotone ki-information-2 fs-2">
             <i class="path1"></i>
             <i class="path2"></i>
             <i class="path3"></i>
         </i>
-    </div>
+    </button>
 </div>
 {{- end}}
 
 {{- define "modals"}}
-<div class="modal fade" id="recovery_codes_modal" tabindex="-1">
+<div class="modal fade" id="recovery_codes_modal" tabindex="-1" role="dialog" aria-modal="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 id="idRecoveryCodesTitle" class="modal-title"></h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
                     <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                </button>
             </div>
             <div class="modal-body">
                 <div id="idRecoveryCodesList" class="d-flex flex-column">
@@ -201,14 +201,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     </div>
 </div>
 
-<div class="modal fade" id="info_modal" tabindex="-1">
+<div class="modal fade" id="info_modal" tabindex="-1" role="dialog" aria-modal="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 data-i18n="2fa.info_title" class="modal-title">Learn about two-factor authentication</h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
                     <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                </button>
             </div>
             <div class="modal-body fw-semibold fs-6">
                 <p data-i18n="2fa.info1">SSH protocol (SFTP/SCP/SSH commands) will ask for the passcode if the client uses keyboard interactive authentication.</p>
@@ -226,14 +226,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     </div>
 </div>
 
-<div class="modal fade" id="qrcode_modal" tabindex="-1">
+<div class="modal fade" id="qrcode_modal" tabindex="-1" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 data-i18n="2fa.setup_title" class="modal-title">Set up two-factor authentication</h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
                     <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                </button>
             </div>
             <div class="modal-body scroll-y pt-10 pb-15 px-lg-17">
                 <div class="text-gray-700 fw-semibold fs-6 mb-10">

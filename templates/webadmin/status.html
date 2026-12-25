@@ -18,13 +18,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="{{.Title}}" class="card-title section-title"></h3>
+        <h1 data-i18n="{{.Title}}" class="card-title section-title"></h1>
     </div>
     <div class="card-body">
 
         <div class="card">
             <div class="card-header bg-light">
-                <h3 data-i18n="status.ssh" class="card-title section-title-inner">SSH/SFTP server</h3>
+                <h2 data-i18n="status.ssh" class="card-title section-title-inner">SSH/SFTP server</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4" {{if .Status.SSH.IsActive}}data-i18n="status.active"{{else}}data-i18n="status.disabled"{{end}}></p>
@@ -80,7 +80,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
         <div class="card mt-10">
             <div class="card-header bg-light">
-                <h3 data-i18n="status.ftp" class="card-title section-title-inner">FTP server</h3>
+                <h2 data-i18n="status.ftp" class="card-title section-title-inner">FTP server</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4" {{if .Status.FTP.IsActive}}data-i18n="status.active"{{else}}data-i18n="status.disabled"{{end}}></p>
@@ -121,7 +121,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
         <div class="card mt-10">
             <div class="card-header bg-light">
-                <h3 data-i18n="status.webdav" class="card-title section-title-inner">WebDAV server</h3>
+                <h2 data-i18n="status.webdav" class="card-title section-title-inner">WebDAV server</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4" {{if .Status.WebDAV.IsActive}}data-i18n="status.active"{{else}}data-i18n="status.disabled"{{end}}></p>
@@ -142,7 +142,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
         <div class="card mt-10">
             <div class="card-header bg-light">
-                <h3 data-i18n="general.data_provider" class="card-title section-title-inner">Database</h3>
+                <h2 data-i18n="general.data_provider" class="card-title section-title-inner">Database</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4">
@@ -159,7 +159,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
         <div class="card mt-10">
             <div class="card-header bg-light">
-                <h3 data-i18n="ip_list.defender_list" class="card-title section-title-inner">Defender</h3>
+                <h2 data-i18n="ip_list.defender_list" class="card-title section-title-inner">Defender</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4" {{if .Status.Defender.IsActive}}data-i18n="status.active"{{else}}data-i18n="status.disabled"{{end}}></p>
@@ -168,7 +168,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
         <div class="card mt-10">
             <div class="card-header bg-light">
-                <h3 data-i18n="ip_list.allow_list" class="card-title section-title-inner">Allow list</h3>
+                <h2 data-i18n="ip_list.allow_list" class="card-title section-title-inner">Allow list</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4" {{if .Status.AllowList.IsActive}}data-i18n="status.active"{{else}}data-i18n="status.disabled"{{end}}></p>
@@ -177,7 +177,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
         <div class="card mt-10">
             <div class="card-header bg-light">
-                <h3 data-i18n="status.rate_limiters" class="card-title section-title-inner">Rate limiters</h3>
+                <h2 data-i18n="status.rate_limiters" class="card-title section-title-inner">Rate limiters</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4" {{if .Status.RateLimiters.IsActive}}data-i18n="status.active"{{else}}data-i18n="status.disabled"{{end}}></p>
@@ -193,7 +193,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
         <div class="card mt-10">
             <div class="card-header bg-light">
-                <h3 data-i18n="title.two_factor_auth" class="card-title section-title-inner">Two-factor authentication</h3>
+                <h2 data-i18n="title.two_factor_auth" class="card-title section-title-inner">Two-factor authentication</h2>
             </div>
             <div class="card-body">
                 <p class="fs-3 fw-semibold mb-4" {{if .Status.MFA.IsActive}}data-i18n="status.active"{{else}}data-i18n="status.disabled"{{end}}></p>
