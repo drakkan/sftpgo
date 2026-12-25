@@ -155,6 +155,7 @@ func init() {
 var (
 	ErrPermissionDenied  = errors.New("permission denied")
 	ErrNotExist          = errors.New("no such file or directory")
+	ErrExist             = errors.New("the destination already exists")
 	ErrOpUnsupported     = errors.New("operation unsupported")
 	ErrGenericFailure    = errors.New("failure")
 	ErrQuotaExceeded     = errors.New("denying write due to space limit")

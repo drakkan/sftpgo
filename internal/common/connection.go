@@ -455,6 +455,10 @@ func (c *BaseConnection) CreateDir(virtualPath string) error {
 	}
 	startTime := time.Now()
 	if err := fs.Mkdir(fsPath); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			c.Log(logger.LevelDebug, "unable to create dir %q: %v", fsPath, err)
+			return c.GetExistError()
+		}
 		c.Log(logger.LevelError, "error creating dir: %q error: %+v", fsPath, err)
 		return c.GetFsError(fs, err)
 	}
@@ -2089,6 +2093,16 @@ func (c *BaseConnection) GetNotExistError() error {
 		return os.ErrNotExist
 	default:
 		return ErrNotExist
+	}
+}
+
+// GetExistError returns an appropriate destination already exists error for the connection protocol
+func (c *BaseConnection) GetExistError() error {
+	switch c.protocol {
+	case ProtocolSFTP:
+		return fmt.Errorf("%w: %w", sftp.ErrSSHFxFailure, ErrExist)
+	default:
+		return ErrExist
 	}
 }
 

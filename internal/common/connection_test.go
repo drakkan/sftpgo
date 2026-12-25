@@ -2508,6 +2508,28 @@ func TestPathLengthLimit(t *testing.T) {
 	assert.DirExists(t, filepath.Join(root, "a", "b", "c"))
 }
 
+func TestCreateDirExistingPath(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "dir"), os.ModePerm))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), []byte("f"), 0o600))
+	for _, protocol := range []string{ProtocolSFTP, ProtocolSCP, ProtocolFTP, ProtocolWebDAV, ProtocolHTTP} {
+		conn := NewBaseConnection("", protocol, "", "", dataprovider.User{
+			BaseUser: sdk.BaseUser{
+				HomeDir:     root,
+				Permissions: map[string][]string{"/": {dataprovider.PermAny}},
+			},
+		})
+		for _, name := range []string{"/dir", "/file"} {
+			err := conn.CreateDir(name)
+			assert.ErrorIs(t, err, ErrExist, "protocol %s, path %q", protocol, name)
+			if protocol == ProtocolSFTP {
+				assert.ErrorIs(t, err, sftp.ErrSSHFxFailure, "path %q", name)
+			}
+		}
+		assert.NoError(t, conn.CloseFS())
+	}
+}
+
 func TestControlCharsInNewNames(t *testing.T) {
 	root := t.TempDir()
 	conn := NewBaseConnection("", ProtocolSFTP, "", "", dataprovider.User{
