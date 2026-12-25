@@ -18,7 +18,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 {{if .IsAdd}}data-i18n="title.add_share"{{else}}data-i18n="title.update_share"{{end}} class="card-title section-title"></h3>
+        <h1 {{if .IsAdd}}data-i18n="title.add_share"{{else}}data-i18n="title.update_share"{{end}} class="card-title section-title"></h1>
     </div>
     <div class="card-body">
         {{- template "errmsg" .Error}}
@@ -34,7 +34,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             <div class="form-group row mt-10">
                 <label for="scope" data-i18n="share.scope" class="col-md-3 col-form-label">Scope</label>
                 <div class="col-md-9">
-                    <select id="scope" name="scope" class="form-select" data-control="i18n-select2" data-hide-search="true" aria-describedby="scopeHelp">
+                    <select id="scope" name="scope" class="form-select" aria-describedby="scopeHelp">
                         <option data-i18n="share.scope_read" value="1" {{if eq .Share.Scope 1 }}selected{{end}}>Read</option>
                         <option data-i18n="share.scope_write" value="2" {{if eq .Share.Scope 2 }}selected{{end}}>Write</option>
                         <option data-i18n="share.scope_read_write" value="3" {{if eq .Share.Scope 3 }}selected{{end}}>Read/Write</option>
@@ -47,7 +47,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="general.paths" class="card-title section-title-inner">Paths</h3>
+                    <h2 data-i18n="general.paths" class="card-title section-title-inner">Paths</h2>
                 </div>
                 <div class="card-body">
                     <div id="paths">
@@ -57,13 +57,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                 <div data-repeater-item>
                                     <div class="form-group row">
                                         <div class="col-md-9 mt-3 mt-md-8">
-                                            <input data-i18n="[placeholder]share.path_help" type="text" class="form-control"
+                                            <input data-i18n="[placeholder]share.path_help;[aria-label]general.paths" aria-label="Paths" type="text" class="form-control"
                                                 name="path" value="{{$val}}" />
                                         </div>
                                         <div class="col-md-3 mt-3 mt-md-8">
-                                            <a href="#" data-repeater-delete
+                                            <button type="button" data-repeater-delete
                                                 class="btn btn-light-danger">
-                                                <i class="ki-duotone ki-trash fs-5">
+                                                <i aria-hidden="true" class="ki-duotone ki-trash fs-5">
                                                     <span class="path1"></span>
                                                     <span class="path2"></span>
                                                     <span class="path3"></span>
@@ -71,7 +71,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                                     <span class="path5"></span>
                                                 </i>
                                                 <span data-i18n="general.delete">Delete</span>
-                                            </a>
+                                            </button>
                                         </div>
                                     </div>
                                 </div>
@@ -79,13 +79,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                 <div data-repeater-item>
                                     <div class="form-group row">
                                         <div class="col-md-9 mt-3 mt-md-8">
-                                            <input data-i18n="[placeholder]share.path_help" type="text" class="form-control"
+                                            <input data-i18n="[placeholder]share.path_help;[aria-label]general.paths" aria-label="Paths" type="text" class="form-control"
                                                 name="path" value="" />
                                         </div>
                                         <div class="col-md-3 mt-3 mt-md-8">
-                                            <a href="#" data-repeater-delete
+                                            <button type="button" data-repeater-delete
                                                 class="btn btn-light-danger">
-                                                <i class="ki-duotone ki-trash fs-5">
+                                                <i aria-hidden="true" class="ki-duotone ki-trash fs-5">
                                                     <span class="path1"></span>
                                                     <span class="path2"></span>
                                                     <span class="path3"></span>
@@ -93,7 +93,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                                     <span class="path5"></span>
                                                 </i>
                                                 <span data-i18n="general.delete">Delete</span>
-                                            </a>
+                                            </button>
                                         </div>
                                     </div>
                                 </div>
@@ -102,10 +102,10 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                         </div>
 
                         <div class="form-group mt-5">
-                            <a href="#" data-repeater-create class="btn btn-light-primary">
-                                <i class="ki-duotone ki-plus fs-3"></i>
+                            <button type="button" data-repeater-create class="btn btn-light-primary">
+                                <i aria-hidden="true" class="ki-duotone ki-plus fs-3"></i>
                                 <span data-i18n="general.add">Add</span>
-                            </a>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -126,8 +126,8 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 <label for="id_expiration" data-i18n="general.expiration" class="col-md-3 col-form-label">Expiration</label>
                 <div class="col-md-9 d-flex">
                     <input data-i18n="[placeholder]general.expiration_help" id="id_expiration" class="form-control" placeholder="Pick an expiration date" />
-                    <button class="btn btn-icon btn-light-danger ms-2 d-none" id="id_expiration_clear">
-                        <i class="ki-solid ki-cross fs-1"></i>
+                    <button type="button" data-i18n="[aria-label]a11y.clear_expiration" aria-label="Clear expiration date" class="btn btn-icon btn-light-danger ms-2 d-none" id="id_expiration_clear">
+                        <i aria-hidden="true" class="ki-solid ki-cross fs-1"></i>
                     </button>
                 </div>
             </div>

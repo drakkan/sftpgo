@@ -1,0 +1,72 @@
+/* Web Accessibility Stylesheet (Desktop VoiceOver/NVDA + Touch VoiceOver/TalkBack)
+ * Visuals remain clean; focus visibility, skip-link, and touch targets are guaranteed.
+ */
+
+.sftpgo-skip-link {
+    position: fixed;
+    top: -100px;
+    left: 12px;
+    z-index: 10000;
+    padding: 10px 18px;
+    background: var(--bs-primary, #009ef7);
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 1rem;
+    border-radius: 0.475rem;
+    text-decoration: none;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+    transition: top 0.12s ease;
+}
+
+.sftpgo-skip-link:focus,
+.sftpgo-skip-link:focus-visible {
+    top: 12px;
+    color: #ffffff;
+    outline: 3px solid var(--bs-warning, #ffc700);
+    outline-offset: 2px;
+}
+
+/* Clear keyboard focus ring without hurting mouse aesthetics */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid var(--bs-primary, #009ef7) !important;
+    outline-offset: 2px !important;
+}
+
+#kt_app_main:focus {
+    outline: none;
+}
+
+/* Native button resets when styled as KeenThemes menu links or scrolltop */
+button.menu-link {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+
+button.scrolltop {
+    border: 0;
+}
+
+button.sftpgo-dz-choose-btn {
+    margin-top: 0.75rem;
+}
+
+/* Minimum 44x44 touch target sizing on touch devices */
+@media (pointer: coarse) {
+    .btn.btn-icon,
+    .menu-link,
+    .form-select,
+    .page-link,
+    .app-header .btn,
+    [data-password-control="visibility"] {
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .form-check-input {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+}

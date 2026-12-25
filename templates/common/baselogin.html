@@ -28,6 +28,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     	<link href="{{$.StaticURL}}{{.}}" rel="stylesheet" type="text/css">
     	{{- end}}
 		{{- template "globalstyle" .CSPNonce }}
+		<link href="{{.StaticURL}}/assets/css/a11y.css" rel="stylesheet" type="text/css">
         {{- range .Branding.ExtraCSS}}
     	<link href="{{$.StaticURL}}{{.}}" rel="stylesheet" type="text/css">
     	{{- end}}
@@ -41,13 +42,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         </div>
         <div class="d-flex flex-column flex-root d-none" id="app_root">
 			<div class="d-flex flex-column flex-column-fluid bgi-position-y-bottom position-x-center bgi-no-repeat bgi-size-contain bgi-attachment-fixed">
-				<div class="d-flex flex-center flex-column flex-column-fluid p-10 pb-lg-20">
+				<main id="kt_app_main" tabindex="-1" class="d-flex flex-center flex-column flex-column-fluid p-10 pb-lg-20">
 					<div class="w-lg-500px w-md-450px w-sm-400px bg-body rounded shadow-sm p-10 p-lg-15 mx-auto">
                         {{template "content" .}}
 					</div>
-				</div>
+				</main>
 			</div>
 		</div>
+		<div id="sftpgo_a11y_status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 		<script {{- if .CSPNonce}} nonce="{{.CSPNonce}}"{{- end}} src="{{.StaticURL}}/assets/plugins/global/plugins.bundle.js"></script>
 		<script {{- if .CSPNonce}} nonce="{{.CSPNonce}}"{{- end}} src="{{.StaticURL}}/assets/js/scripts.bundle.js"></script>
 		<script {{- if .CSPNonce}} nonce="{{.CSPNonce}}"{{- end}} src="{{.StaticURL}}/vendor/i18next/i18next.min.js"></script>
@@ -57,6 +59,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         <script {{- if .CSPNonce}} nonce="{{.CSPNonce}}"{{- end}} src="{{.StaticURL}}/vendor/i18next/i18nextLocalStorageBackend.min.js"></script>
 		<script {{- if .CSPNonce}} nonce="{{.CSPNonce}}"{{- end}} src="{{.StaticURL}}/vendor/i18next/i18nextHttpBackend.min.js"></script>
 		{{- template "basejs" . }}
+		<script {{- if .CSPNonce}} nonce="{{.CSPNonce}}"{{- end}} src="{{.StaticURL}}/assets/js/a11y.js"></script>
 		<script type="text/javascript" {{- if .CSPNonce}} nonce="{{.CSPNonce}}"{{- end}}>
 			KTUtil.onDOMContentLoaded(function () {
 				$('#sign_in_form').submit(function (event) {

@@ -1143,5 +1143,26 @@
             "user": "Inicio de sesión de usuario",
             "admin": "Inicio de sesión de administrador"
         }
+    },
+    "a11y": {
+        "skip_to_main": "Skip to main content",
+        "primary_nav": "Main navigation",
+        "toggle_menu": "Toggle navigation menu",
+        "theme_menu": "Switch color theme",
+        "account_menu": "Account menu",
+        "back_to_top": "Back to top",
+        "language": "Language",
+        "show_password": "Show password",
+        "hide_password": "Hide password",
+        "breadcrumb": "Current folder path",
+        "choose_files": "Choose files",
+        "select_all": "Select all on this page",
+        "select_item": "Select",
+        "select_row": "Select item",
+        "col_select": "Select",
+        "col_type": "Type",
+        "more_actions": "More actions",
+        "preview_item": "Preview",
+        "clear_expiration": "Clear expiration date"
     }
 }

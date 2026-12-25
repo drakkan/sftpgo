@@ -19,7 +19,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 <div class="d-flex flex-center flex-column flex-column-fluid p-10 pb-lg-20">
     <div class="mb-12">
         <span>
-            <img alt="Logo" src="{{.StaticURL}}{{.Branding.LogoPath}}" class="h-80px" />
+            <img alt="" src="{{.StaticURL}}{{.Branding.LogoPath}}" class="h-80px" />
         </span>
         <span class="text-gray-800 fs-2 fw-semibold ps-5">
 		    {{.Branding.ShortName}}
@@ -27,12 +27,12 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     </div>
     <div class="card shadow-sm w-lg-600px w-md-450px">
         <div class="card-header bg-light">
-            <h3 data-i18n="title.upload_to_share" class="card-title section-title">Upload one or more files to share</h3>
+            <h1 data-i18n="title.upload_to_share" class="card-title section-title">Upload one or more files to share</h1>
             {{- if .LogoutURL}}
             <div class="card-toolbar">
-                <a id="id_logout_link" href="#" class="btn btn-light-primary">
+                <button type="button" id="id_logout_link" class="btn btn-light-primary">
                     <span data-i18n="login.signout">Sign out</span>
-                </a>
+                </button>
             </div>
             {{- end}}
         </div>
@@ -42,11 +42,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 <div class="fv-row">
                     <div class="dropzone mh-350px overflow-auto visibility-auto" id="upload_files">
                         <div class="dz-message needsclick align-items-center">
-                            <i class="ki-duotone ki-file-up fs-3x text-primary"><span class="path1"></span><span class="path2"></span></i>
+                            <i aria-hidden="true" class="ki-duotone ki-file-up fs-3x text-primary"><span class="path1"></span><span class="path2"></span></i>
                             <div class="ms-4">
-                                <h3 data-i18n="fs.upload.message" class="fs-5 fw-bold text-gray-900 mb-1">Drop files here or click to upload.</h3>
+                                <h2 data-i18n="fs.upload.message" class="fs-5 fw-bold text-gray-900 mb-1">Drop files here or click to upload.</h2>
                             </div>
                         </div>
+                    </div>
+                    <div class="mt-4">
+                        <button type="button" class="btn btn-light-primary sftpgo-dz-choose-btn" data-dz-target="upload_files" data-i18n="a11y.choose_files">Choose files</button>
                     </div>
                 </div>
                 <div class="d-flex justify-content-end mt-10">

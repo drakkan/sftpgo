@@ -18,7 +18,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="general.my_profile" class="card-title section-title">My profile</h3>
+        <h1 data-i18n="general.my_profile" class="card-title section-title">My profile</h1>
     </div>
     <div class="card-body">
         {{- template "errmsg" .Error}}
@@ -34,7 +34,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .LoggedUser.CanChangeInfo}}
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="user.additional_emails" class="card-title section-title-inner">Additional emails</h3>
+                    <h2 data-i18n="user.additional_emails" class="card-title section-title-inner">Additional emails</h2>
                 </div>
                 <div class="card-body">
                     <div id="additional_emails">
@@ -128,7 +128,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .LoggedUser.CanManagePublicKeys}}
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="general.pub_keys" class="card-title section-title-inner">Public keys</h3>
+                    <h2 data-i18n="general.pub_keys" class="card-title section-title-inner">Public keys</h2>
                 </div>
                 <div class="card-body">
                     <div id="public_keys">
@@ -196,7 +196,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .LoggedUser.CanManageTLSCerts}}
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="user.tls_certs" class="card-title section-title-inner">TLS certificates</h3>
+                    <h2 data-i18n="user.tls_certs" class="card-title section-title-inner">TLS certificates</h2>
                 </div>
                 <div class="card-body">
                     <div id="tls_certs">
