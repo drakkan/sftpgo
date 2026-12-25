@@ -5007,36 +5007,39 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 	if user.Username != username {
 		u, err = provider.userExists(user.Username, "")
 	}
-	if u.ID > 0 && err == nil {
-		user.ID = u.ID
-		user.UsedQuotaSize = u.UsedQuotaSize
-		user.UsedQuotaFiles = u.UsedQuotaFiles
-		user.UsedUploadDataTransfer = u.UsedUploadDataTransfer
-		user.UsedDownloadDataTransfer = u.UsedDownloadDataTransfer
-		user.LastQuotaUpdate = u.LastQuotaUpdate
-		user.LastLogin = u.LastLogin
-		user.LastPasswordChange = u.LastPasswordChange
-		user.FirstDownload = u.FirstDownload
-		user.FirstUpload = u.FirstUpload
-		user.CreatedAt = u.CreatedAt
-		user.UpdatedAt = util.GetTimeAsMsSinceEpoch(time.Now())
-		// preserve TOTP config and recovery codes
-		user.Filters.TOTPConfig = u.Filters.TOTPConfig
-		user.Filters.RecoveryCodes = u.Filters.RecoveryCodes
-		user, err = updateUserAfterExternalAuth(&user)
-		if err == nil {
-			if protocol != protocolWebDAV {
-				webDAVUsersCache.swap(&user, password)
-			}
-			cachedUserPasswords.Add(user.Username, password, user.Password)
+	if u.ID == 0 || err != nil {
+		var added bool
+		added, u, err = addUserAfterExternalAuth(&user)
+		if err != nil {
+			return user, err
 		}
-		return externalAuthApproved(user, err)
+		if added {
+			return externalAuthApproved(provider.userExists(user.Username, ""))
+		}
 	}
-	err = provider.addUser(&user)
-	if err != nil {
-		return user, err
+	user.ID = u.ID
+	user.UsedQuotaSize = u.UsedQuotaSize
+	user.UsedQuotaFiles = u.UsedQuotaFiles
+	user.UsedUploadDataTransfer = u.UsedUploadDataTransfer
+	user.UsedDownloadDataTransfer = u.UsedDownloadDataTransfer
+	user.LastQuotaUpdate = u.LastQuotaUpdate
+	user.LastLogin = u.LastLogin
+	user.LastPasswordChange = u.LastPasswordChange
+	user.FirstDownload = u.FirstDownload
+	user.FirstUpload = u.FirstUpload
+	user.CreatedAt = u.CreatedAt
+	user.UpdatedAt = util.GetTimeAsMsSinceEpoch(time.Now())
+	// preserve TOTP config and recovery codes
+	user.Filters.TOTPConfig = u.Filters.TOTPConfig
+	user.Filters.RecoveryCodes = u.Filters.RecoveryCodes
+	user, err = updateUserAfterExternalAuth(&user)
+	if err == nil {
+		if protocol != protocolWebDAV {
+			webDAVUsersCache.swap(&user, password)
+		}
+		cachedUserPasswords.Add(user.Username, password, user.Password)
 	}
-	return externalAuthApproved(provider.userExists(user.Username, ""))
+	return externalAuthApproved(user, err)
 }
 
 func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
@@ -5087,34 +5090,58 @@ func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
 		return u, fmt.Errorf("plugin auth returned username %q for the login username %q", user.Username, username)
 	}
 	updateUserFromExtAuthResponse(&user, password, pkey)
-	if u.ID > 0 {
-		user.ID = u.ID
-		user.UsedQuotaSize = u.UsedQuotaSize
-		user.UsedQuotaFiles = u.UsedQuotaFiles
-		user.UsedUploadDataTransfer = u.UsedUploadDataTransfer
-		user.UsedDownloadDataTransfer = u.UsedDownloadDataTransfer
-		user.LastQuotaUpdate = u.LastQuotaUpdate
-		user.LastLogin = u.LastLogin
-		user.LastPasswordChange = u.LastPasswordChange
-		user.FirstDownload = u.FirstDownload
-		user.FirstUpload = u.FirstUpload
-		// preserve TOTP config and recovery codes
-		user.Filters.TOTPConfig = u.Filters.TOTPConfig
-		user.Filters.RecoveryCodes = u.Filters.RecoveryCodes
-		user, err = updateUserAfterExternalAuth(&user)
-		if err == nil {
-			if protocol != protocolWebDAV {
-				webDAVUsersCache.swap(&user, password)
-			}
-			cachedUserPasswords.Add(user.Username, password, user.Password)
+	if u.ID == 0 {
+		var added bool
+		added, u, err = addUserAfterExternalAuth(&user)
+		if err != nil {
+			return user, err
 		}
-		return externalAuthApproved(user, err)
+		if added {
+			return externalAuthApproved(provider.userExists(user.Username, ""))
+		}
 	}
-	err = provider.addUser(&user)
-	if err != nil {
-		return user, err
+	user.ID = u.ID
+	user.UsedQuotaSize = u.UsedQuotaSize
+	user.UsedQuotaFiles = u.UsedQuotaFiles
+	user.UsedUploadDataTransfer = u.UsedUploadDataTransfer
+	user.UsedDownloadDataTransfer = u.UsedDownloadDataTransfer
+	user.LastQuotaUpdate = u.LastQuotaUpdate
+	user.LastLogin = u.LastLogin
+	user.LastPasswordChange = u.LastPasswordChange
+	user.FirstDownload = u.FirstDownload
+	user.FirstUpload = u.FirstUpload
+	// preserve TOTP config and recovery codes
+	user.Filters.TOTPConfig = u.Filters.TOTPConfig
+	user.Filters.RecoveryCodes = u.Filters.RecoveryCodes
+	user, err = updateUserAfterExternalAuth(&user)
+	if err == nil {
+		if protocol != protocolWebDAV {
+			webDAVUsersCache.swap(&user, password)
+		}
+		cachedUserPasswords.Add(user.Username, password, user.Password)
 	}
-	return externalAuthApproved(provider.userExists(user.Username, ""))
+	return externalAuthApproved(user, err)
+}
+
+// addUserAfterExternalAuth adds a user returned by an external auth hook or
+// plugin. Concurrent first logins for the same username race to add it, and
+// all but one get ErrDuplicatedKey. In that case added is false and existing is
+// the user the other login added, so the caller updates it instead of failing
+// a login the hook just approved.
+func addUserAfterExternalAuth(user *User) (added bool, existing User, err error) {
+	err = provider.addUser(user)
+	if err == nil {
+		return true, existing, nil
+	}
+	if !errors.Is(err, ErrDuplicatedKey) {
+		return false, existing, err
+	}
+	existing, errExists := provider.userExists(user.Username, "")
+	if errExists != nil {
+		return false, existing, err
+	}
+	providerLog(logger.LevelDebug, "user %q was added by a concurrent login, updating it", user.Username)
+	return false, existing, nil
 }
 
 func updateUserAfterExternalAuth(user *User) (User, error) {
