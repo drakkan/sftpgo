@@ -277,7 +277,8 @@
         "friday": "Freitag",
         "saturday": "Samstag",
         "sunday": "Sonntag",
-        "expired_session": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an"
+        "expired_session": "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an",
+        "expired_csrf": "Ihre Sitzung ist abgelaufen. Bitte laden Sie die Seite neu und versuchen Sie es erneut."
     },
     "fs": {
         "view_file": "Datei \"{{- path}} \" anzeigen",

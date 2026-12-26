@@ -277,7 +277,8 @@
         "friday": "Venerdì",
         "saturday": "Sabato",
         "sunday": "Domenica",
-        "expired_session": "La tua sessione è scaduta. Effettua nuovamente l'accesso"
+        "expired_session": "La tua sessione è scaduta. Effettua nuovamente l'accesso",
+        "expired_csrf": "La tua sessione è scaduta. Ricarica la pagina e riprova."
     },
     "fs": {
         "view_file": "Visualizza file \"{{- path}}\"",

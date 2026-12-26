@@ -349,7 +349,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 el.removeAttribute('data-kt-indicator');
                 el.disabled = false;
                 ModalAlert.fire({
-                    text: $.t('2fa.recovery_codes_gen_err'),
+                    text: $.t(isInvalidCSRFError(error) ? 'general.expired_csrf' : '2fa.recovery_codes_gen_err'),
                     icon: "warning",
                     confirmButtonText: $.t('general.ok'),
                     customClass: {
@@ -391,7 +391,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 el.removeAttribute('data-kt-indicator');
                 el.disabled = false;
                 ModalAlert.fire({
-                    text: $.t('2fa.recovery_codes_get_err'),
+                    text: $.t(isInvalidCSRFError(error) ? 'general.expired_csrf' : '2fa.recovery_codes_get_err'),
                     icon: "warning",
                     confirmButtonText: $.t('general.ok'),
                     customClass: {
@@ -470,7 +470,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             }).catch(function (error){
                 el.removeAttribute('data-kt-indicator');
                 el.disabled = false;
-                setI18NData(errTxtEl, errorMessage);
+                setI18NData(errTxtEl, isInvalidCSRFError(error) ? 'general.expired_csrf' : errorMessage);
                 errDivEl.removeClass("d-none");
             });
     }
@@ -556,7 +556,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 el.removeAttribute('data-kt-indicator');
                 el.disabled = false;
                 ModalAlert.fire({
-                    text: $.t(errorMessage),
+                    text: $.t(isInvalidCSRFError(error) ? 'general.expired_csrf' : errorMessage),
                     icon: "warning",
                     confirmButtonText: $.t('general.ok'),
                     customClass: {
@@ -660,7 +660,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 el.removeAttribute('data-kt-indicator');
                 el.disabled = false;
                 ModalAlert.fire({
-                    text: $.t(errorMessage),
+                    text: $.t(isInvalidCSRFError(error) ? 'general.expired_csrf' : errorMessage),
                     icon: "warning",
                     confirmButtonText: $.t('general.ok'),
                     customClass: {

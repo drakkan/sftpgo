@@ -343,22 +343,26 @@ func (s *httpdServer) verifyCSRFHeader(next http.Handler) http.Handler {
 		token, err := jwt.VerifyToken(s.csrfTokenAuth, tokenString)
 		if err != nil || token == nil {
 			logger.Debug(logSender, "", "error validating CSRF header: %v", err)
+			w.Header().Set(csrfInvalidHeader, "true")
 			sendAPIResponse(w, r, err, "Invalid token", http.StatusForbidden)
 			return
 		}
 
 		if !token.Audience.Contains(tokenAudienceCSRF) {
 			logger.Debug(logSender, "", "error validating CSRF header token audience")
+			w.Header().Set(csrfInvalidHeader, "true")
 			sendAPIResponse(w, r, errors.New("the token is not valid"), "", http.StatusForbidden)
 			return
 		}
 
 		if err := validateIPForToken(token, util.GetIPFromRemoteAddress(r.RemoteAddr)); err != nil {
 			logger.Debug(logSender, "", "error validating CSRF header IP audience")
+			w.Header().Set(csrfInvalidHeader, "true")
 			sendAPIResponse(w, r, errors.New("the token is not valid"), "", http.StatusForbidden)
 			return
 		}
 		if err := checkCSRFTokenRef(r, token); err != nil {
+			w.Header().Set(csrfInvalidHeader, "true")
 			sendAPIResponse(w, r, errors.New("the token is not valid"), "", http.StatusForbidden)
 			return
 		}

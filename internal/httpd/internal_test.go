@@ -1718,6 +1718,7 @@ func TestCSRFToken(t *testing.T) {
 	fn.ServeHTTP(rr, req)
 	assert.Equal(t, http.StatusForbidden, rr.Code)
 	assert.Contains(t, rr.Body.String(), "Invalid token")
+	assert.Equal(t, "true", rr.Header().Get(csrfInvalidHeader))
 
 	// invalid audience
 	req.Header.Set(csrfHeaderToken, tokenString)
@@ -1725,6 +1726,7 @@ func TestCSRFToken(t *testing.T) {
 	fn.ServeHTTP(rr, req)
 	assert.Equal(t, http.StatusForbidden, rr.Code)
 	assert.Contains(t, rr.Body.String(), "the token is not valid")
+	assert.Equal(t, "true", rr.Header().Get(csrfInvalidHeader))
 
 	// invalid IP
 	tokenString = createCSRFToken(httptest.NewRecorder(), req, server.csrfTokenAuth, "", webBaseAdminPath)
@@ -1734,6 +1736,7 @@ func TestCSRFToken(t *testing.T) {
 	fn.ServeHTTP(rr, req)
 	assert.Equal(t, http.StatusForbidden, rr.Code)
 	assert.Contains(t, rr.Body.String(), "the token is not valid")
+	assert.Equal(t, "true", rr.Header().Get(csrfInvalidHeader))
 
 	csrfTokenAuth, err := jwt.NewSigner(jose.HS256, util.GenerateRandomBytes(32))
 	require.NoError(t, err)
@@ -1743,6 +1746,85 @@ func TestCSRFToken(t *testing.T) {
 	rr = httptest.NewRecorder()
 	createLoginCookie(rr, req, csrfTokenAuth, "", webBaseAdminPath, req.RemoteAddr)
 	assert.Empty(t, rr.Header().Get("Set-Cookie"))
+}
+
+func TestCSRFHeaderResponseClassification(t *testing.T) {
+	server := httpdServer{}
+	err := server.initializeRouter()
+	require.NoError(t, err)
+
+	const (
+		clientIP   = "127.0.0.1"
+		remoteAddr = "127.0.0.1:1234"
+	)
+	loginTokenID := xid.New().String()
+	signToken := func(claims *jwt.Claims) string {
+		token, err := server.csrfTokenAuth.Sign(claims)
+		require.NoError(t, err)
+		return token
+	}
+
+	validClaims := jwt.NewClaims(tokenAudienceCSRF, clientIP, getTokenDuration(tokenAudienceCSRF))
+	validClaims.Ref = loginTokenID
+	validToken := signToken(validClaims)
+
+	expiredClaims := jwt.NewClaims(tokenAudienceCSRF, clientIP, -time.Minute)
+	expiredClaims.Ref = loginTokenID
+	expiredToken := signToken(expiredClaims)
+
+	staleClaims := jwt.NewClaims(tokenAudienceCSRF, clientIP, getTokenDuration(tokenAudienceCSRF))
+	staleClaims.Ref = xid.New().String()
+	staleToken := signToken(staleClaims)
+
+	cases := []struct {
+		name              string
+		token             string
+		businessForbidden bool
+		wantNext          bool
+		wantCSRFInvalid   string
+	}{
+		{
+			name:            "expired token",
+			token:           expiredToken,
+			wantCSRFInvalid: "true",
+		},
+		{
+			name:            "stale token reference",
+			token:           staleToken,
+			wantCSRFInvalid: "true",
+		},
+		{
+			name:              "valid token with permission error",
+			token:             validToken,
+			businessForbidden: true,
+			wantNext:          true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			nextCalled := false
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				nextCalled = true
+				if tc.businessForbidden {
+					sendAPIResponse(w, r, nil, "Permission denied", http.StatusForbidden)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			req := httptest.NewRequest(http.MethodDelete, webClientFilesPath, nil)
+			req.RemoteAddr = remoteAddr
+			req = req.WithContext(jwt.NewContext(req.Context(), &jwt.Claims{
+				Claims: josejwt.Claims{ID: loginTokenID},
+			}, nil))
+			req.Header.Set(csrfHeaderToken, tc.token)
+			rr := httptest.NewRecorder()
+			server.verifyCSRFHeader(next).ServeHTTP(rr, req)
+			assert.Equal(t, http.StatusForbidden, rr.Code)
+			assert.Equal(t, tc.wantNext, nextCalled)
+			assert.Equal(t, tc.wantCSRFInvalid, rr.Header().Get(csrfInvalidHeader))
+		})
+	}
 }
 
 func TestCreateShareCookieError(t *testing.T) {
