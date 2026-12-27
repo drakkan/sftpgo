@@ -122,6 +122,8 @@ var (
 		RenderOpenAPI:        true,
 		BaseURL:              "",
 		Languages:            []string{"en"},
+		DateFormat:           "",
+		TimeFormat:           "",
 		OIDC: httpd.OIDC{
 			ClientID:                   "",
 			ClientSecret:               "",
@@ -1910,6 +1912,18 @@ func getHTTPDBindingFromEnv(idx int) {
 	languages, ok := lookupStringListFromEnv(fmt.Sprintf("SFTPGO_HTTPD__BINDINGS__%d__LANGUAGES", idx))
 	if ok {
 		binding.Languages = languages
+		isSet = true
+	}
+
+	dateFormat, ok := os.LookupEnv(fmt.Sprintf("SFTPGO_HTTPD__BINDINGS__%d__DATE_FORMAT", idx))
+	if ok {
+		binding.DateFormat = dateFormat
+		isSet = true
+	}
+
+	timeFormat, ok := os.LookupEnv(fmt.Sprintf("SFTPGO_HTTPD__BINDINGS__%d__TIME_FORMAT", idx))
+	if ok {
+		binding.TimeFormat = timeFormat
 		isSet = true
 	}
 

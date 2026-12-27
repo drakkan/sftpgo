@@ -287,6 +287,8 @@
         "languages": [
           "en"
         ],
+        "date_format": "",
+        "time_format": "",
         "oidc": {
           "client_id": "",
           "client_secret": "",
