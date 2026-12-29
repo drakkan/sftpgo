@@ -5032,8 +5032,10 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 		}
 		return externalAuthApproved(user, err)
 	}
+	// a concurrent first login for the same user may have added it while the
+	// hook was running: use that user instead of failing an approved login
 	err = provider.addUser(&user)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrDuplicatedKey) {
 		return user, err
 	}
 	return externalAuthApproved(provider.userExists(user.Username, ""))
@@ -5110,8 +5112,10 @@ func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
 		}
 		return externalAuthApproved(user, err)
 	}
+	// a concurrent first login for the same user may have added it while the
+	// hook was running: use that user instead of failing an approved login
 	err = provider.addUser(&user)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrDuplicatedKey) {
 		return user, err
 	}
 	return externalAuthApproved(provider.userExists(user.Username, ""))
