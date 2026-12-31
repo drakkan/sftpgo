@@ -5485,6 +5485,66 @@ func TestLoginExternalAuthCache(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestExternalAuthConcurrentFirstLogin(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("this test is not available on Windows")
+	}
+	u := getTestUser(false)
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	// a slow hook keeps all the logins between the user lookup and the user
+	// add, so they all try to add the same, not yet existing, user
+	hook := getExtAuthScriptContent(u, false, false, "")
+	hook = bytes.Replace(hook, []byte("#!/bin/sh\n"), []byte("#!/bin/sh\nsleep 1\n"), 1)
+	err = os.WriteFile(extAuthPath, hook, os.ModePerm)
+	assert.NoError(t, err)
+	providerConf.ExternalAuthHook = extAuthPath
+	providerConf.ExternalAuthScope = 1
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+
+	const logins = 5
+	var wg sync.WaitGroup
+	errs := make(chan error, logins)
+	for range logins {
+		wg.Go(func() {
+			conn, client, err := getSftpClient(u, false)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer conn.Close()
+			defer client.Close()
+			errs <- checkBasicSFTP(client)
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		assert.NoError(t, err)
+	}
+
+	user, _, err := httpdtest.GetUserByUsername(defaultUsername, http.StatusOK)
+	assert.NoError(t, err)
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+	err = os.Remove(extAuthPath)
+	assert.NoError(t, err)
+}
+
 func TestExternalAuthCacheLoginWithoutHook(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")
