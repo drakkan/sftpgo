@@ -130,7 +130,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 		    saveButton.disabled = false;
 
             let errorMessage = "";
-            if (error && error.response) {
+            if (isInvalidCSRFError(error)) {
+                errorMessage = "general.expired_csrf";
+            } else if (error && error.response) {
                 switch (error.response.status) {
                     case 403:
                         errorMessage = "fs.save.err403";

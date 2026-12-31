@@ -291,6 +291,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     });
                 }
             }).catch(function(error){
+                if (isInvalidCSRFError(error)) {
+                    promiseResolve({
+                        status: error.response.status,
+                        csrfInvalid: true
+                    });
+                    return;
+                }
                 numErrors++;
                 if (numErrors >= 3){
                     promiseResolve({
@@ -500,7 +507,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     $('#dirsbrowser_new_folder').addClass("d-none");
                 }).catch(function (error) {
                     let errorMessage = "";
-                    if (error && error.response) {
+                    if (isInvalidCSRFError(error)) {
+                        errorMessage = "general.expired_csrf";
+                    } else if (error && error.response) {
                         switch (error.response.status) {
                             case 200:
                                 errorMessage = "general.expired_session";
@@ -1123,7 +1132,10 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             const deleteButton = document.querySelector('[data-kt-filemanager-table-select="delete_selected"]');
             if (deleteButton) {
 
-                function getMultiDeleteErrorMessage(status, deleted) {
+                function getMultiDeleteErrorMessage(status, deleted, csrfInvalid) {
+                    if (csrfInvalid) {
+                        return "general.expired_csrf";
+                    }
                     let errorMessage;
                     switch (status) {
                         case 403:
@@ -1230,7 +1242,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                                 deleted++;
                                             } else {
                                                 hasError = true;
-                                                let errorMessage = getMultiDeleteErrorMessage(result.status, deleted);
+                                                let errorMessage = getMultiDeleteErrorMessage(result.status, deleted, result.csrfInvalid);
                                                 setI18NData(errTxtEl, errorMessage);
                                                 errDivEl.removeClass("d-none");
                                             }
@@ -1248,7 +1260,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                     if (error && error.response) {
                                         status = error.response.status;
                                     }
-                                    let errorMessage = getMultiDeleteErrorMessage(status, deleted);
+                                    let errorMessage = getMultiDeleteErrorMessage(status, deleted, isInvalidCSRFError(error));
                                     setI18NData(errTxtEl, errorMessage);
                                     errDivEl.removeClass("d-none");
                                     deleteSelected();
@@ -1383,18 +1395,22 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             return;
         }
 
-        function showCopyError(status) {
+        function showCopyError(status, csrfInvalid) {
             KTApp.hidePageLoading();
             let errorMessage = "";
-            switch (status) {
-                case 403:
-                    errorMessage = "fs.copy.err_403";
-                    break;
-                case 429:
-                    errorMessage = "fs.copy.err_429";
-                    break;
-                default:
-                    errorMessage = "fs.copy.err_generic";
+            if (csrfInvalid) {
+                errorMessage = "general.expired_csrf";
+            } else {
+                switch (status) {
+                    case 403:
+                        errorMessage = "fs.copy.err_403";
+                        break;
+                    case 429:
+                        errorMessage = "fs.copy.err_429";
+                        break;
+                    default:
+                        errorMessage = "fs.copy.err_generic";
+                }
             }
             ModalAlert.fire({
                 text: $.t(errorMessage),
@@ -1459,7 +1475,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     index++;
                     if (result.status != 200){
                         hasError = true;
-                        showCopyError(result.status);
+                        showCopyError(result.status, result.csrfInvalid);
                     }
                     copyItem();
                 });
@@ -1470,7 +1486,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 if (error && error.response) {
                     status = error.response.status;
                 }
-                showCopyError(status);
+                showCopyError(status, isInvalidCSRFError(error));
                 copyItem();
             });
         }
@@ -1488,7 +1504,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             if (result.error) {
                 hasError = true;
                 let message = "fs.copy.err_generic";
-                if (result.is_redirect){
+                if (result.csrfInvalid){
+                    message = "general.expired_csrf";
+                } else if (result.is_redirect){
                     message = "general.expired_session";
                 }
                 ModalAlert.fire({
@@ -1533,21 +1551,25 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             return;
         }
 
-        function showMoveError(status) {
+        function showMoveError(status, csrfInvalid) {
             KTApp.hidePageLoading();
             let errorMessage = "";
-            switch (status) {
-                case 400:
-                    errorMessage = "fs.move.err_unsupported";
-                    break;
-                case 403:
-                    errorMessage = "fs.move.err_403";
-                    break;
-                case 429:
-                    errorMessage = "fs.move.err_429";
-                    break;
-                default:
-                    errorMessage = "fs.move.err_generic";
+            if (csrfInvalid) {
+                errorMessage = "general.expired_csrf";
+            } else {
+                switch (status) {
+                    case 400:
+                        errorMessage = "fs.move.err_unsupported";
+                        break;
+                    case 403:
+                        errorMessage = "fs.move.err_403";
+                        break;
+                    case 429:
+                        errorMessage = "fs.move.err_429";
+                        break;
+                    default:
+                        errorMessage = "fs.move.err_generic";
+                }
             }
             ModalAlert.fire({
                 text: $.t(errorMessage),
@@ -1612,7 +1634,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     index++;
                     if (result.status != 200){
                         hasError = true;
-                        showMoveError(result.status);
+                        showMoveError(result.status, result.csrfInvalid);
                     }
                     moveItem();
                 });
@@ -1623,7 +1645,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 if (error && error.response) {
                     status = error.response.status;
                 }
-                showMoveError(status);
+                showMoveError(status, isInvalidCSRFError(error));
                 moveItem();
             });
         }
@@ -1641,7 +1663,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             if (result.error) {
                 hasError = true;
                 let message = "fs.move.err_generic";
-                if (result.is_redirect){
+                if (result.csrfInvalid){
+                    message = "general.expired_csrf";
+                } else if (result.is_redirect){
                     message = "general.expired_session";
                 }
                 ModalAlert.fire({
@@ -1667,21 +1691,25 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         });
     }
 
-    function showDeleteItemError(status, itemName) {
+    function showDeleteItemError(status, itemName, csrfInvalid) {
         KTApp.hidePageLoading();
         let errorMessage;
-        switch (status) {
-            case 405:
-                errorMessage = "general.expired_session";
-                break;
-            case 403:
-                errorMessage = "fs.delete.err_403";
-                break;
-            case 429:
-                errorMessage = "fs.delete.err_429";
-                break;
-            default:
-                errorMessage = "fs.delete.err_generic";
+        if (csrfInvalid) {
+            errorMessage = "general.expired_csrf";
+        } else {
+            switch (status) {
+                case 405:
+                    errorMessage = "general.expired_session";
+                    break;
+                case 403:
+                    errorMessage = "fs.delete.err_403";
+                    break;
+                case 429:
+                    errorMessage = "fs.delete.err_429";
+                    break;
+                default:
+                    errorMessage = "fs.delete.err_generic";
+            }
         }
         ModalAlert.fire({
             text: $.t(errorMessage, {name: itemName}),
@@ -1739,7 +1767,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                             if (result.status == 200){
                                 location.reload();
                             } else {
-                                showDeleteItemError(result.status, itemName);
+                                showDeleteItemError(result.status, itemName, result.csrfInvalid);
                             }
                         });
                     } else {
@@ -1750,7 +1778,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     if (error && error.response) {
                         status = error.response.status;
                     }
-                    showDeleteItemError(status, itemName);
+                    showDeleteItemError(status, itemName, isInvalidCSRFError(error));
                 });
             }
         });
@@ -1775,21 +1803,25 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         $('#modal_rename').modal('show');
     }
 
-    function showRenameItemError(status, oldName) {
+    function showRenameItemError(status, oldName, csrfInvalid) {
         KTApp.hidePageLoading();
         let errorMessage;
-        switch (status) {
-            case 400:
-                errorMessage = "fs.rename.err_unsupported";
-                break;
-            case 403:
-                errorMessage = "fs.rename.err_403";
-                break;
-            case 429:
-                errorMessage = "fs.rename.err_429";
-                break;
-            default:
-                errorMessage = "fs.rename.err_generic";
+        if (csrfInvalid) {
+            errorMessage = "general.expired_csrf";
+        } else {
+            switch (status) {
+                case 400:
+                    errorMessage = "fs.rename.err_unsupported";
+                    break;
+                case 403:
+                    errorMessage = "fs.rename.err_403";
+                    break;
+                case 429:
+                    errorMessage = "fs.rename.err_429";
+                    break;
+                default:
+                    errorMessage = "fs.rename.err_generic";
+            }
         }
 
         ModalAlert.fire({
@@ -1862,7 +1894,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     if (result.status == 200){
                         location.reload();
                     } else {
-                        showRenameItemError(result.status, oldName);
+                        showRenameItemError(result.status, oldName, result.csrfInvalid);
                     }
                 });
             }).catch(function (error) {
@@ -1870,7 +1902,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 if (error && error.response) {
                     status = error.response.status;
                 }
-                showRenameItemError(status, oldName);
+                showRenameItemError(status, oldName, isInvalidCSRFError(error));
             });
         }
 
@@ -1882,7 +1914,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             if (result.error) {
                 KTApp.hidePageLoading();
                 let message = $.t('fs.rename.err_generic', { name: oldName });
-                if (result.is_redirect){
+                if (result.csrfInvalid){
+                    message = $.t('general.expired_csrf');
+                } else if (result.is_redirect){
                     message = $.t('general.expired_session');
                 }
                 ModalAlert.fire({
@@ -1974,7 +2008,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 location.reload();
             }).catch(function (error) {
                 let errorMessage = "";
-                if (error && error.response) {
+                if (isInvalidCSRFError(error)) {
+                    errorMessage = "general.expired_csrf";
+                } else if (error && error.response) {
                     switch (error.response.status) {
                         case 200:
                             errorMessage = "general.expired_session";
@@ -2093,7 +2129,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 uploadFile();
             }).catch(function (error) {
                 let errorMessage;
-                if (error && error.response) {
+                if (isInvalidCSRFError(error)) {
+                    errorMessage = "general.expired_csrf";
+                } else if (error && error.response) {
                     switch (error.response.status) {
                         case 403:
                             errorMessage = "fs.upload.err_403";
@@ -2140,7 +2178,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             if (result.error) {
                 has_errors = true;
                 let message = "fs.upload.err_generic";
-                if (result.is_redirect){
+                if (result.csrfInvalid){
+                    message = "general.expired_csrf";
+                } else if (result.is_redirect){
                     message = "general.expired_session";
                 }
                 setI18NData($('#errorTxt'), message);
@@ -2215,7 +2255,8 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 }).catch(function(error){
                     promiseResolve({
                         error: true,
-                        is_redirect: false
+                        is_redirect: false,
+                        csrfInvalid: isInvalidCSRFError(error)
                     });
                 });
             }

@@ -277,7 +277,8 @@
         "friday": "星期五",
         "saturday": "星期六",
         "sunday": "星期日",
-        "expired_session": "会话已过期，请重新登录。"
+        "expired_session": "会话已过期，请重新登录。",
+        "expired_csrf": "会话已过期，请刷新页面后重试。"
     },
     "fs": {
         "view_file": "查看文件 \"{{- path}}\"",

@@ -279,6 +279,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         el.localize(options);
     }
 
+    function isInvalidCSRFError(error) {
+        if (!error || !error.response || !error.response.headers) {
+            return false;
+        }
+        return error.response.headers['x-sftpgo-csrf-invalid'] === 'true';
+    }
+
     function flatpickrLocale() {
         const currentLang = i18next.resolvedLanguage;
         if (currentLang === 'zh-CN') {

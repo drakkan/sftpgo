@@ -22498,6 +22498,17 @@ func TestWebClientTasksAPI(t *testing.T) {
 		return status == http.StatusNotFound
 	}, 1000*time.Millisecond, 100*time.Millisecond)
 
+	webToken2, err := getJWTWebClientTokenFromTestServer(defaultUsername, defaultPassword)
+	assert.NoError(t, err)
+	req, err = http.NewRequest(http.MethodGet, webClientTasksPath+"/"+url.PathEscape(taskID), nil)
+	assert.NoError(t, err)
+	req.RemoteAddr = defaultRemoteAddr
+	req.Header.Set("X-CSRF-TOKEN", csrfToken)
+	setJWTCookieForReq(req, webToken2)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusForbidden, rr)
+	assert.Equal(t, "true", rr.Header().Get("X-SFTPGO-CSRF-INVALID"))
+
 	_, err = httpdtest.RemoveUser(user, http.StatusOK)
 	assert.NoError(t, err)
 	err = os.RemoveAll(user.GetHomeDir())
