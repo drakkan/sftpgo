@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/netip"
 	"runtime/debug"
 	"strconv"
@@ -4174,7 +4175,25 @@ func sqlCommonExecuteTx(ctx context.Context, dbHandle *sql.DB, txFn func(*sql.Tx
 	if config.Driver == CockroachDataProviderName {
 		return crdb.ExecuteTx(ctx, dbHandle, nil, txFn)
 	}
+	if config.Driver != MySQLDataProviderName {
+		return sqlCommonExecuteSingleTx(ctx, dbHandle, txFn)
+	}
 
+	for attempt := 1; ; attempt++ {
+		err := sqlCommonExecuteSingleTx(ctx, dbHandle, txFn)
+		if !isMySQLTxConflict(err) {
+			return err
+		}
+		providerLog(logger.LevelDebug, "transaction conflict, attempt %d: %v", attempt, err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(rand.N(time.Duration(attempt) * 10 * time.Millisecond)):
+		}
+	}
+}
+
+func sqlCommonExecuteSingleTx(ctx context.Context, dbHandle *sql.DB, txFn func(*sql.Tx) error) error {
 	tx, err := dbHandle.BeginTx(ctx, nil)
 	if err != nil {
 		return err

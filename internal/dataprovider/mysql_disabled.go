@@ -29,3 +29,7 @@ func init() {
 func initializeMySQLProvider() error {
 	return errors.New("MySQL disabled at build time")
 }
+
+func isMySQLTxConflict(_ error) bool {
+	return false
+}

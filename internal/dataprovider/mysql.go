@@ -936,6 +936,13 @@ func isMySQLAlreadyApplied(err error) bool {
 	return false
 }
 
+func isMySQLTxConflict(err error) bool {
+	if mysqlErr, ok := errors.AsType[*mysql.MySQLError](err); ok {
+		return mysqlErr.Number == 1213 || mysqlErr.Number == 1020
+	}
+	return false
+}
+
 func mysqlExecSQLAndUpdateDBVersion(dbHandle *sql.DB, sqlQueries []string, newVersion int, isUp bool) error {
 	return sqlCommonExecMigration(dbHandle, sqlQueries, newVersion, isUp, isMySQLAlreadyApplied)
 }

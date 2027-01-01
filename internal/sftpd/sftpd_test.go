@@ -4813,10 +4813,10 @@ func TestPostLoginHookUsername(t *testing.T) {
 	assert.Eventually(t, func() bool { return hasHookOutput("0 " + defaultUsername) },
 		5*time.Second, 100*time.Millisecond)
 	// names that cannot match a user
-	u.Username = defaultUsername + "\x00"
+	u.Username = defaultUsername + "1\x00"
 	_, _, err = getSftpClient(u, usePubKey)
 	assert.Error(t, err)
-	assert.Eventually(t, func() bool { return hasHookOutput("0 " + defaultUsername + "\uFFFD") },
+	assert.Eventually(t, func() bool { return hasHookOutput("0 " + defaultUsername + "1\uFFFD") },
 		5*time.Second, 100*time.Millisecond)
 	// 255 characters as for a varchar(255) column, 765 bytes
 	u.Username = strings.Repeat("\u20ac", 255)
