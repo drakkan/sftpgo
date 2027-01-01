@@ -1431,6 +1431,9 @@ func CheckKeyboardInteractiveAuth(username, authHook string, client ssh.Keyboard
 	}
 	if usePlugin {
 		user, err = doPluginAuth(username, "", nil, ip, protocol, nil, plugin.AuthScopeKeyboardInteractive, true)
+		// the password accepted by the plugin is not stored, so the login does not
+		// start the external auth cache period
+		user.externalAuthApprovedAt = 0
 	} else if useExternalAuth {
 		user, err = doExternalAuth(username, "", nil, "1", ip, protocol, nil, true)
 	} else if config.PreLoginHook != "" {
