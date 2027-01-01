@@ -2685,19 +2685,15 @@ func TestCheckAuthErrorAccountConfig(t *testing.T) {
 		}
 	}
 	ip := "172.16.44.9"
-	checkAuthError(ip, &ssh.ServerAuthError{
-		Errors: []error{newAuthError(dataprovider.ErrPlaceholderUnset, "misconfigured")},
-	})
+	checkAuthError(ip, []error{newAuthError(dataprovider.ErrPlaceholderUnset, "misconfigured")}, io.EOF)
 	hosts, err := common.GetDefenderHosts()
 	assert.NoError(t, err)
 	assert.Empty(t, hosts)
 
-	checkAuthError(ip, &ssh.ServerAuthError{
-		Errors: []error{
-			newAuthError(dataprovider.ErrPlaceholderUnset, "misconfigured"),
-			newAuthError(dataprovider.ErrInvalidCredentials, "guessed"),
-		},
-	})
+	checkAuthError(ip, []error{
+		newAuthError(dataprovider.ErrPlaceholderUnset, "misconfigured"),
+		newAuthError(dataprovider.ErrInvalidCredentials, "guessed"),
+	}, io.EOF)
 	hosts, err = common.GetDefenderHosts()
 	assert.NoError(t, err)
 	assert.Len(t, hosts, 1, "the guess following the misconfiguration is scored")

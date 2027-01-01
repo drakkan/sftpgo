@@ -659,10 +659,15 @@ func (c *Configuration) AcceptInboundConnection(conn net.Conn, config *ssh.Serve
 	// we'll set a Deadline for handshake to complete, the default is 2 minutes as OpenSSH
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 
-	sconn, chans, reqs, err := ssh.NewServerConn(conn, config)
+	var authErrs []error
+	serverConfig := *config
+	serverConfig.AuthLogCallback = func(_ ssh.ConnMetadata, _ string, err error) {
+		authErrs = append(authErrs, err)
+	}
+	sconn, chans, reqs, err := ssh.NewServerConn(conn, &serverConfig)
 	if err != nil {
 		logger.Debug(logSender, "", "failed to accept an incoming connection from ip %q: %v", ipAddr, err)
-		checkAuthError(ipAddr, err)
+		checkAuthError(ipAddr, authErrs, err)
 		return
 	}
 	// handshake completed so remove the deadline, we'll use IdleTimeout configuration from now on
@@ -896,10 +901,10 @@ func discardAllChannels(in <-chan ssh.NewChannel, message, connectionID string) 
 	}
 }
 
-func checkAuthError(ip string, err error) {
-	if authErrors, ok := errors.AsType[*ssh.ServerAuthError](err); ok {
+func checkAuthError(ip string, authErrs []error, err error) {
+	if hasLoginAttempt(authErrs) {
 		// check public key auth errors here
-		for _, err := range authErrors.Errors {
+		for _, err := range authErrs {
 			if sftpAuthErr, ok := errors.AsType[*authenticationError](err); ok {
 				if dataprovider.IsAccountConfigError(err) {
 					continue
@@ -928,6 +933,12 @@ func checkAuthError(ip string, err error) {
 		}
 		plugin.Handler.NotifyLogEvent(logEv, common.ProtocolSSH, "", ip, "", err)
 	}
+}
+
+func hasLoginAttempt(errs []error) bool {
+	return slices.ContainsFunc(errs, func(err error) bool {
+		return !errors.Is(err, ssh.ErrNoAuth)
+	})
 }
 
 func getConnectionID(sessionID []byte) string {
@@ -1322,38 +1333,38 @@ func (c *Configuration) validatePublicKeyCredentials(conn ssh.ConnMetadata, pubK
 		if revokedCertManager.isRevoked(certFingerprint) {
 			err := fmt.Errorf("ssh: certificate %s is revoked", certFingerprint)
 			user.Username = conn.User()
-			updateLoginMetrics(&user, ipAddr, method, err)
+			updateRejectedKeyMetrics(&user, ipAddr, method, err)
 			return nil, err
 		}
 		if c.OPKSSHPath != "" {
 			if err := c.verifyWithOPKSSH(conn.User(), cert); err != nil {
 				err := fmt.Errorf("ssh: verification with OPK failed: %v", err)
 				user.Username = conn.User()
-				updateLoginMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, method, err)
 				return nil, err
 			}
 		} else {
 			if cert.CertType != ssh.UserCert {
 				err := fmt.Errorf("ssh: cert has type %d", cert.CertType)
 				user.Username = conn.User()
-				updateLoginMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, method, err)
 				return nil, err
 			}
 			if !c.certChecker.IsUserAuthority(cert.SignatureKey) {
 				err := errors.New("ssh: certificate signed by unrecognized authority")
 				user.Username = conn.User()
-				updateLoginMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, method, err)
 				return nil, err
 			}
 			if len(cert.ValidPrincipals) == 0 {
 				err := fmt.Errorf("ssh: certificate %s has no valid principals, user: \"%s\"", certFingerprint, conn.User())
 				user.Username = conn.User()
-				updateLoginMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, method, err)
 				return nil, err
 			}
 			if err := c.certChecker.CheckCert(conn.User(), cert); err != nil {
 				user.Username = conn.User()
-				updateLoginMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, method, err)
 				return nil, err
 			}
 		}
@@ -1362,7 +1373,7 @@ func (c *Configuration) validatePublicKeyCredentials(conn ssh.ConnMetadata, pubK
 	user, keyID, err := dataprovider.CheckUserAndPubKey(conn.User(), pubKey.Marshal(), ipAddr, common.ProtocolSSH, ok)
 	if err != nil {
 		user.Username = conn.User()
-		updateLoginMetrics(&user, ipAddr, method, err)
+		updateRejectedKeyMetrics(&user, ipAddr, method, err)
 		return nil, err
 	}
 	if ok {
@@ -1418,6 +1429,13 @@ func (c *Configuration) validateKeyboardInteractiveCredentials(conn ssh.ConnMeta
 	return sshPerm, nil
 }
 
+func updateRejectedKeyMetrics(user *dataprovider.User, ip, method string, err error) {
+	metric.AddLoginAttempt(method)
+	logger.ConnectionFailedLog(user.Username, ip, method, common.ProtocolSSH, err.Error())
+	metric.AddLoginResult(method, err)
+	dataprovider.ExecutePostLoginHook(user, method, ip, common.ProtocolSSH, err)
+}
+
 func updateLoginMetrics(user *dataprovider.User, ip, method string, err error) {
 	metric.AddLoginAttempt(method)
 	if err == nil {
@@ -1425,10 +1443,7 @@ func updateLoginMetrics(user *dataprovider.User, ip, method string, err error) {
 		common.DelayLogin(nil)
 	} else {
 		logger.ConnectionFailedLog(user.Username, ip, method, common.ProtocolSSH, err.Error())
-		if method != dataprovider.SSHLoginMethodPublicKey && !dataprovider.IsAccountConfigError(err) {
-			// some clients try all available public keys for a user, we
-			// record failed login key auth only once for session if the
-			// authentication fails in checkAuthError
+		if !dataprovider.IsAccountConfigError(err) {
 			event := common.HostEventLoginFailed
 			logEv := notifier.LogEventTypeLoginFailed
 			if errors.Is(err, util.ErrNotFound) {
@@ -1437,9 +1452,7 @@ func updateLoginMetrics(user *dataprovider.User, ip, method string, err error) {
 			}
 			common.AddDefenderEvent(ip, common.ProtocolSSH, event)
 			plugin.Handler.NotifyLogEvent(logEv, common.ProtocolSSH, user.Username, ip, "", err)
-			if method != dataprovider.SSHLoginMethodPublicKey {
-				common.DelayLogin(err)
-			}
+			common.DelayLogin(err)
 		}
 	}
 	metric.AddLoginResult(method, err)

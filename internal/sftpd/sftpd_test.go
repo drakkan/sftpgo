@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -1342,6 +1343,103 @@ func TestDefender(t *testing.T) {
 	assert.NoError(t, err)
 
 	err = common.Initialize(oldConfig, 0)
+	assert.NoError(t, err)
+}
+
+func TestDefenderPublicKeys(t *testing.T) {
+	ip := "127.0.0.1"
+	oldConfig := config.GetCommonConfig()
+	defer func() {
+		common.DeleteDefenderHost(ip)
+		err := common.Initialize(oldConfig, 0)
+		assert.NoError(t, err)
+	}()
+
+	cfg := config.GetCommonConfig()
+	cfg.DefenderConfig.Enabled = true
+	cfg.DefenderConfig.Driver = common.DefenderDriverMemory
+	cfg.DefenderConfig.Threshold = 100
+	cfg.DefenderConfig.ScoreValid = 1
+	cfg.DefenderConfig.ScoreNoAuth = 10
+	cfg.DefenderConfig.LoginDelay.PasswordFailed = 0
+	waitNoClientConnections(t)
+	err := common.Initialize(cfg, 0)
+	assert.NoError(t, err)
+
+	signer, err := ssh.ParsePrivateKey([]byte(testPrivateKey))
+	require.NoError(t, err)
+	newSigner := func() ssh.Signer {
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		signer, err := ssh.NewSignerFromKey(key)
+		require.NoError(t, err)
+		return signer
+	}
+	otherSigner := newSigner()
+
+	assertScore := func(expected int) {
+		t.Helper()
+		waitNoClientConnections(t)
+		score, err := common.GetDefenderScore(ip)
+		assert.NoError(t, err)
+		assert.Equal(t, expected, score)
+	}
+
+	u := getTestUser(true)
+	u.Filters.DeniedProtocols = []string{common.ProtocolSSH}
+	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
+	assert.NoError(t, err)
+	// each login refused after verifying the signature is scored
+	_, _, err = getCustomAuthSftpClient(user, []ssh.AuthMethod{ssh.PublicKeys(signer, signer)}, "")
+	assert.Error(t, err)
+	assertScore(2)
+	// the rejected keys are scored once per session
+	_, _, err = getCustomAuthSftpClient(user, []ssh.AuthMethod{ssh.PublicKeys(otherSigner, newSigner())}, "")
+	assert.Error(t, err)
+	assertScore(3)
+	// the same if the connection is broken during the authentication
+	tcpConn, err := net.Dial("tcp", sftpServerAddr)
+	require.NoError(t, err)
+	_, _, _, err = ssh.NewClientConn(tcpConn, sftpServerAddr, &ssh.ClientConfig{
+		User:            user.Username,
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Auth: []ssh.AuthMethod{ssh.PublicKeys(otherSigner), ssh.PasswordCallback(func() (string, error) {
+			assert.NoError(t, tcpConn.(*net.TCPConn).SetLinger(0))
+			return "", tcpConn.Close()
+		})},
+	})
+	assert.Error(t, err)
+	assertScore(4)
+	// an accepted key that is not signed is not a login attempt
+	_, _, err = getCustomAuthSftpClient(user, []ssh.AuthMethod{ssh.PublicKeys(callbackSigner{
+		signer.(ssh.MultiAlgorithmSigner), func() error { return errors.New("not signed") }})}, "")
+	assert.Error(t, err)
+	assertScore(14)
+
+	// a partial success is not scored, a wrong second factor is
+	user.Password = defaultPassword
+	user.Filters.DeniedProtocols = nil
+	user.Filters.DeniedLoginMethods = []string{
+		dataprovider.SSHLoginMethodPublicKey,
+		dataprovider.LoginMethodPassword,
+		dataprovider.SSHLoginMethodKeyboardInteractive,
+	}
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	conn, client, err := getCustomAuthSftpClient(user,
+		[]ssh.AuthMethod{ssh.PublicKeys(otherSigner, signer), ssh.Password(defaultPassword)}, "")
+	if assert.NoError(t, err) {
+		client.Close()
+		conn.Close()
+	}
+	assertScore(14)
+	_, _, err = getCustomAuthSftpClient(user, []ssh.AuthMethod{ssh.PublicKeys(signer), ssh.Password("wrong")}, "")
+	assert.Error(t, err)
+	assertScore(15)
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
 	assert.NoError(t, err)
 }
 
@@ -5470,6 +5568,18 @@ func TestLoginExternalAuthPwdLikeHash(t *testing.T) {
 	assert.NoError(t, err)
 	err = os.Remove(extAuthPath)
 	assert.NoError(t, err)
+}
+
+type callbackSigner struct {
+	ssh.MultiAlgorithmSigner
+	callback func() error
+}
+
+func (s callbackSigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
+	if err := s.callback(); err != nil {
+		return nil, err
+	}
+	return s.MultiAlgorithmSigner.SignWithAlgorithm(rand, data, algorithm)
 }
 
 func TestLoginExternalAuthCache(t *testing.T) {
@@ -14495,6 +14605,12 @@ func TestMountAnchorSFTPSubPath(t *testing.T) {
 	})
 	_, _, err = tenant.ScanQuota()
 	assert.Error(t, err)
+}
+
+func waitNoClientConnections(t *testing.T) {
+	t.Helper()
+	assert.Eventually(t, func() bool { return common.Connections.GetClientConnections() == 0 },
+		2*time.Second, 10*time.Millisecond)
 }
 
 func getTestUser(usePubKey bool) dataprovider.User {
