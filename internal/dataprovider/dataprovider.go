@@ -4942,12 +4942,21 @@ func externalAuthApproved(user User, err error) (User, error) {
 	return user, err
 }
 
+func isSSHCertificate(pkey string) bool {
+	key, _, _, _, err := ssh.ParseAuthorizedKey(util.StringToBytes(pkey))
+	if err != nil {
+		return false
+	}
+	_, ok := key.(*ssh.Certificate)
+	return ok
+}
+
 func updateUserFromExtAuthResponse(user *User, password, pkey string) {
 	if password != "" {
 		user.Password = password
 		user.plainPassword = true
 	}
-	if pkey != "" && !util.IsStringPrefixInSlice(pkey, user.PublicKeys) {
+	if pkey != "" && !isSSHCertificate(pkey) && !util.IsStringPrefixInSlice(pkey, user.PublicKeys) {
 		user.PublicKeys = append(user.PublicKeys, pkey)
 	}
 	user.LastPasswordChange = 0
