@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path"
@@ -4249,6 +4250,68 @@ func TestPreLoginHookWithClientCert(t *testing.T) {
 	err = dataprovider.Initialize(providerConf, configDir, true)
 	assert.NoError(t, err)
 	err = os.Remove(preLoginPath)
+	assert.NoError(t, err)
+}
+
+func TestPreLoginHookWrongClientCert(t *testing.T) {
+	u := getTestUser()
+	u.Filters.TLSUsername = sdk.TLSUsernameCN
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var received dataprovider.User
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		user := u
+		user.Username = received.Username
+		json.NewEncoder(w).Encode(user) //nolint:errcheck
+	}))
+	defer hook.Close()
+
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	providerConf.PreLoginHook = hook.URL
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+
+	tlsCert, err := tls.X509KeyPair([]byte(client1Crt), []byte(client1Key))
+	require.NoError(t, err)
+	client := getTLSHTTPClient(&tls.Config{
+		ServerName:         "localhost",
+		InsecureSkipVerify: true, // use this for tests only
+		MinVersion:         tls.VersionTLS12,
+		Certificates:       []tls.Certificate{tlsCert},
+	})
+	// the returned user is not stored if the certificate is not valid for it
+	resp, err := client.Get(fmt.Sprintf("https://%v:%v@%v/", tlsClient2Username, defaultPassword, webDavTLSServerAddr))
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	_, _, err = httpdtest.GetUserByUsername(tlsClient2Username, http.StatusNotFound)
+	assert.NoError(t, err)
+	// login using the certificate only and the certificate and the password
+	for _, credentials := range []string{"", fmt.Sprintf("%s:%s@", tlsClient1Username, defaultPassword)} {
+		resp, err = client.Get(fmt.Sprintf("https://%s%s/", credentials, webDavTLSServerAddr))
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		user, _, err := httpdtest.GetUserByUsername(tlsClient1Username, http.StatusOK)
+		assert.NoError(t, err)
+		_, err = httpdtest.RemoveUser(user, http.StatusOK)
+		assert.NoError(t, err)
+	}
+
+	err = os.RemoveAll(u.GetHomeDir())
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
 	assert.NoError(t, err)
 }
 

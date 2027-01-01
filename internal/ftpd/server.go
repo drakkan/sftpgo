@@ -273,7 +273,7 @@ func (s *Server) VerifyConnection(cc ftpserver.ClientContext, user string, tlsCo
 
 	if len(state.PeerCertificates) > 0 {
 		ipAddr := util.GetIPFromRemoteAddress(cc.RemoteAddr().String())
-		dbUser, err := dataprovider.CheckUserBeforeTLSAuth(user, ipAddr, common.ProtocolFTP, state.PeerCertificates[0])
+		dbUser, err := dataprovider.CheckUserBeforeTLSAuth(user, ipAddr, common.ProtocolFTP, state.PeerCertificates[0], false)
 		if err != nil {
 			dbUser.Username = user
 			updateLoginMetrics(&dbUser, ipAddr, dataprovider.LoginMethodTLSCertificate, err, nil)

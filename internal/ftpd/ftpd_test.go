@@ -27,6 +27,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/textproto"
 	"os"
 	"os/exec"
@@ -35,6 +36,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -4194,6 +4196,89 @@ func TestPreLoginHookWithClientCert(t *testing.T) {
 	err = dataprovider.Initialize(providerConf, configDir, true)
 	assert.NoError(t, err)
 	err = os.Remove(preLoginPath)
+	assert.NoError(t, err)
+}
+
+func TestPreLoginHookUserOnly(t *testing.T) {
+	var executions atomic.Int32
+	u := getTestUser()
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		user := u
+		user.Description = fmt.Sprintf("execution %d", executions.Add(1))
+		json.NewEncoder(w).Encode(user) //nolint:errcheck
+	}))
+	defer hook.Close()
+
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	providerConf.PreLoginHook = hook.URL
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+
+	tlsCert, err := tls.X509KeyPair([]byte(client1Crt), []byte(client1Key))
+	require.NoError(t, err)
+	sendUser := func(useTLS bool) *textproto.Conn {
+		rawConn, err := net.Dial("tcp", ftpServerAddr)
+		require.NoError(t, err)
+		conn := textproto.NewConn(rawConn)
+		_, _, err = conn.ReadResponse(ftp.StatusReady)
+		require.NoError(t, err)
+		if useTLS {
+			err = conn.PrintfLine("AUTH TLS")
+			require.NoError(t, err)
+			_, _, err = conn.ReadResponse(ftp.StatusAuthOK)
+			require.NoError(t, err)
+			conn = textproto.NewConn(tls.Client(rawConn, &tls.Config{
+				ServerName:         "localhost",
+				InsecureSkipVerify: true, // use this for tests only
+				MinVersion:         tls.VersionTLS12,
+				Certificates:       []tls.Certificate{tlsCert},
+			}))
+		}
+		err = conn.PrintfLine("USER %s", u.Username)
+		require.NoError(t, err)
+		_, _, err = conn.ReadResponse(ftp.StatusUserOK)
+		require.NoError(t, err)
+		return conn
+	}
+	for _, useTLS := range []bool{false, true} {
+		executions.Store(0)
+		// the returned user is stored after receiving the password
+		conn := sendUser(useTLS)
+		assert.Equal(t, int32(1), executions.Load())
+		_, _, err = httpdtest.GetUserByUsername(u.Username, http.StatusNotFound)
+		assert.NoError(t, err)
+		err = conn.PrintfLine("PASS %s", defaultPassword)
+		assert.NoError(t, err)
+		_, _, err = conn.ReadResponse(ftp.StatusLoggedIn)
+		assert.NoError(t, err)
+		err = conn.Close()
+		assert.NoError(t, err)
+		user, _, err := httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, "execution 2", user.Description)
+		// the same for an existing user
+		err = sendUser(useTLS).Close()
+		assert.NoError(t, err)
+		assert.Equal(t, int32(3), executions.Load())
+		user, _, err = httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+		assert.NoError(t, err)
+		assert.Equal(t, "execution 2", user.Description)
+
+		_, err = httpdtest.RemoveUser(user, http.StatusOK)
+		assert.NoError(t, err)
+	}
+	err = os.RemoveAll(u.GetHomeDir())
+	assert.NoError(t, err)
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
 	assert.NoError(t, err)
 }
 

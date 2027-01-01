@@ -1234,7 +1234,7 @@ func CheckCompositeCredentials(username, password, ip, loginMethod, protocol str
 		user, err := CheckUserAndPass(username, password, ip, protocol)
 		return user, loginMethod, err
 	}
-	user, err := CheckUserBeforeTLSAuth(username, ip, protocol, tlsCert)
+	user, err := CheckUserBeforeTLSAuth(username, ip, protocol, tlsCert, loginMethod == LoginMethodTLSCertificate)
 	if err != nil {
 		return user, loginMethod, err
 	}
@@ -1253,11 +1253,11 @@ func CheckCompositeCredentials(username, password, ip, loginMethod, protocol str
 	}
 	if loginMethod == LoginMethodTLSCertificateAndPwd {
 		if plugin.Handler.HasAuthScope(plugin.AuthScopePassword) {
-			user, err = doPluginAuth(username, password, nil, ip, protocol, nil, plugin.AuthScopePassword)
+			user, err = doPluginAuth(username, password, nil, ip, protocol, nil, plugin.AuthScopePassword, true)
 		} else if config.ExternalAuthHook != "" && (config.ExternalAuthScope == 0 || config.ExternalAuthScope&1 != 0) {
-			user, err = doExternalAuth(username, password, nil, "", ip, protocol, nil)
+			user, err = doExternalAuth(username, password, nil, "", ip, protocol, nil, true)
 		} else if config.PreLoginHook != "" {
-			user, err = executePreLoginHook(username, LoginMethodPassword, ip, protocol, nil)
+			user, err = executePreLoginHook(username, LoginMethodPassword, ip, protocol, nil, true)
 		}
 		if err != nil {
 			return user, loginMethod, err
@@ -1267,11 +1267,12 @@ func CheckCompositeCredentials(username, password, ip, loginMethod, protocol str
 	return user, loginMethod, err
 }
 
-// CheckUserBeforeTLSAuth checks if a user exits before trying mutual TLS
-func CheckUserBeforeTLSAuth(username, ip, protocol string, tlsCert *x509.Certificate) (User, error) {
+// CheckUserBeforeTLSAuth checks if a user exits before trying mutual TLS. If
+// save is false the user returned by the pre-login hook is not stored
+func CheckUserBeforeTLSAuth(username, ip, protocol string, tlsCert *x509.Certificate, save bool) (User, error) {
 	username = config.convertName(username)
 	if plugin.Handler.HasAuthScope(plugin.AuthScopeTLSCertificate) {
-		user, err := doPluginAuth(username, "", nil, ip, protocol, tlsCert, plugin.AuthScopeTLSCertificate)
+		user, err := doPluginAuth(username, "", nil, ip, protocol, tlsCert, plugin.AuthScopeTLSCertificate, true)
 		if err != nil {
 			return user, err
 		}
@@ -1279,7 +1280,7 @@ func CheckUserBeforeTLSAuth(username, ip, protocol string, tlsCert *x509.Certifi
 		return user, err
 	}
 	if config.ExternalAuthHook != "" && (config.ExternalAuthScope == 0 || config.ExternalAuthScope&8 != 0) {
-		user, err := doExternalAuth(username, "", nil, "", ip, protocol, tlsCert)
+		user, err := doExternalAuth(username, "", nil, "", ip, protocol, tlsCert, true)
 		if err != nil {
 			return user, err
 		}
@@ -1287,7 +1288,7 @@ func CheckUserBeforeTLSAuth(username, ip, protocol string, tlsCert *x509.Certifi
 		return user, err
 	}
 	if config.PreLoginHook != "" {
-		user, err := executePreLoginHook(username, LoginMethodTLSCertificate, ip, protocol, nil)
+		user, err := executePreLoginHook(username, LoginMethodTLSCertificate, ip, protocol, nil, save)
 		if err != nil {
 			return user, err
 		}
@@ -1307,21 +1308,21 @@ func CheckUserBeforeTLSAuth(username, ip, protocol string, tlsCert *x509.Certifi
 func CheckUserAndTLSCert(username, ip, protocol string, tlsCert *x509.Certificate) (User, error) {
 	username = config.convertName(username)
 	if plugin.Handler.HasAuthScope(plugin.AuthScopeTLSCertificate) {
-		user, err := doPluginAuth(username, "", nil, ip, protocol, tlsCert, plugin.AuthScopeTLSCertificate)
+		user, err := doPluginAuth(username, "", nil, ip, protocol, tlsCert, plugin.AuthScopeTLSCertificate, true)
 		if err != nil {
 			return user, err
 		}
 		return checkUserAndTLSCertificate(&user, protocol, tlsCert)
 	}
 	if config.ExternalAuthHook != "" && (config.ExternalAuthScope == 0 || config.ExternalAuthScope&8 != 0) {
-		user, err := doExternalAuth(username, "", nil, "", ip, protocol, tlsCert)
+		user, err := doExternalAuth(username, "", nil, "", ip, protocol, tlsCert, true)
 		if err != nil {
 			return user, err
 		}
 		return checkUserAndTLSCertificate(&user, protocol, tlsCert)
 	}
 	if config.PreLoginHook != "" {
-		user, err := executePreLoginHook(username, LoginMethodTLSCertificate, ip, protocol, nil)
+		user, err := executePreLoginHook(username, LoginMethodTLSCertificate, ip, protocol, nil, true)
 		if err != nil {
 			return user, err
 		}
@@ -1334,21 +1335,21 @@ func CheckUserAndTLSCert(username, ip, protocol string, tlsCert *x509.Certificat
 func CheckUserAndPass(username, password, ip, protocol string) (User, error) {
 	username = config.convertName(username)
 	if plugin.Handler.HasAuthScope(plugin.AuthScopePassword) {
-		user, err := doPluginAuth(username, password, nil, ip, protocol, nil, plugin.AuthScopePassword)
+		user, err := doPluginAuth(username, password, nil, ip, protocol, nil, plugin.AuthScopePassword, true)
 		if err != nil {
 			return user, err
 		}
 		return checkUserAndPass(&user, password, ip, protocol)
 	}
 	if config.ExternalAuthHook != "" && (config.ExternalAuthScope == 0 || config.ExternalAuthScope&1 != 0) {
-		user, err := doExternalAuth(username, password, nil, "", ip, protocol, nil)
+		user, err := doExternalAuth(username, password, nil, "", ip, protocol, nil, true)
 		if err != nil {
 			return user, err
 		}
 		return checkUserAndPass(&user, password, ip, protocol)
 	}
 	if config.PreLoginHook != "" {
-		user, err := executePreLoginHook(username, LoginMethodPassword, ip, protocol, nil)
+		user, err := executePreLoginHook(username, LoginMethodPassword, ip, protocol, nil, true)
 		if err != nil {
 			return user, err
 		}
@@ -1359,23 +1360,42 @@ func CheckUserAndPass(username, password, ip, protocol string) (User, error) {
 
 // CheckUserAndPubKey retrieves the SFTP user with the given username and public key if a match is found or an error
 func CheckUserAndPubKey(username string, pubKey []byte, ip, protocol string, isSSHCert bool) (User, string, error) {
+	return doPubKeyAuth(username, pubKey, ip, protocol, isSSHCert, false)
+}
+
+// CheckVerifiedPubKey must be called once the signature is verified for a user
+// returned by CheckUserAndPubKey.
+func CheckVerifiedPubKey(username string, user User, pubKey []byte, ip, protocol string, isSSHCert bool) (User, error) {
+	if user.ID > 0 {
+		return user, nil
+	}
+	storedUser, _, err := doPubKeyAuth(username, pubKey, ip, protocol, isSSHCert, true)
+	if err != nil {
+		return user, err
+	}
+	return storedUser, nil
+}
+
+// doPubKeyAuth executes the hook or the plugin configured for public keys, if
+// any, and checks the key for the returned user, which is stored if save is true
+func doPubKeyAuth(username string, pubKey []byte, ip, protocol string, isSSHCert, save bool) (User, string, error) {
 	username = config.convertName(username)
 	if plugin.Handler.HasAuthScope(plugin.AuthScopePublicKey) {
-		user, err := doPluginAuth(username, "", pubKey, ip, protocol, nil, plugin.AuthScopePublicKey)
+		user, err := doPluginAuth(username, "", pubKey, ip, protocol, nil, plugin.AuthScopePublicKey, save)
 		if err != nil {
 			return user, "", err
 		}
 		return checkUserAndPubKey(&user, pubKey, isSSHCert)
 	}
 	if config.ExternalAuthHook != "" && (config.ExternalAuthScope == 0 || config.ExternalAuthScope&2 != 0) {
-		user, err := doExternalAuth(username, "", pubKey, "", ip, protocol, nil)
+		user, err := doExternalAuth(username, "", pubKey, "", ip, protocol, nil, save)
 		if err != nil {
 			return user, "", err
 		}
 		return checkUserAndPubKey(&user, pubKey, isSSHCert)
 	}
 	if config.PreLoginHook != "" {
-		user, err := executePreLoginHook(username, SSHLoginMethodPublicKey, ip, protocol, nil)
+		user, err := executePreLoginHook(username, SSHLoginMethodPublicKey, ip, protocol, nil, save)
 		if err != nil {
 			return user, "", err
 		}
@@ -1410,11 +1430,11 @@ func CheckKeyboardInteractiveAuth(username, authHook string, client ssh.Keyboard
 		client = (&prefetchedChallenge{client: client, answers: answers}).challenge
 	}
 	if usePlugin {
-		user, err = doPluginAuth(username, "", nil, ip, protocol, nil, plugin.AuthScopeKeyboardInteractive)
+		user, err = doPluginAuth(username, "", nil, ip, protocol, nil, plugin.AuthScopeKeyboardInteractive, true)
 	} else if useExternalAuth {
-		user, err = doExternalAuth(username, "", nil, "1", ip, protocol, nil)
+		user, err = doExternalAuth(username, "", nil, "1", ip, protocol, nil, true)
 	} else if config.PreLoginHook != "" {
-		user, err = executePreLoginHook(username, SSHLoginMethodKeyboardInteractive, ip, protocol, nil)
+		user, err = executePreLoginHook(username, SSHLoginMethodKeyboardInteractive, ip, protocol, nil, true)
 	} else {
 		user, err = provider.userExists(username, "")
 	}
@@ -1436,7 +1456,7 @@ func GetFTPPreAuthUser(username, ip string) (User, error) {
 	var err error
 	username = config.convertName(username)
 	if config.PreLoginHook != "" {
-		user, err = executePreLoginHook(username, "", ip, protocolFTP, nil)
+		user, err = executePreLoginHook(username, "", ip, protocolFTP, nil, false)
 	} else {
 		user, err = UserExists(username, "")
 	}
@@ -1456,7 +1476,7 @@ func GetUserAfterIDPAuth(username, ip, protocol string, oidcTokenFields *map[str
 	var err error
 	username = config.convertName(username)
 	if config.PreLoginHook != "" {
-		user, err = executePreLoginHook(username, LoginMethodIDP, ip, protocol, oidcTokenFields)
+		user, err = executePreLoginHook(username, LoginMethodIDP, ip, protocol, oidcTokenFields, true)
 		user.Filters.RequirePasswordChange = false
 	} else {
 		user, err = UserExists(username, "")
@@ -1476,7 +1496,7 @@ func GetUserAfterAPIKeyAuth(username, ip, protocol string) (User, error) {
 	if err != nil || config.PreLoginHook == "" || isLastActivityRecent(user.LastLogin, lastLoginMinDelay) {
 		return user, err
 	}
-	user, err = executePreLoginHook(user.Username, LoginMethodPassword, ip, protocol, nil)
+	user, err = executePreLoginHook(user.Username, LoginMethodPassword, ip, protocol, nil, true)
 	if err != nil {
 		return user, err
 	}
@@ -4639,7 +4659,8 @@ func getPreLoginHookResponse(loginMethod, ip, protocol string, userAsJSON []byte
 	return getCmdOutput(cmd, "pre_login_hook")
 }
 
-func executePreLoginHook(username, loginMethod, ip, protocol string, oidcTokenFields *map[string]any) (User, error) {
+func executePreLoginHook(username, loginMethod, ip, protocol string, oidcTokenFields *map[string]any, save bool,
+) (User, error) {
 	var user User
 
 	u, mergedUser, userAsJSON, err := getUserAndJSONForHook(username, oidcTokenFields)
@@ -4670,9 +4691,13 @@ func executePreLoginHook(username, loginMethod, ip, protocol string, oidcTokenFi
 	}
 	// the returned user is saved and the login continues with it, so it must match
 	// the login username. Accounts are stored with the naming rules applied
-	user.Username = config.convertName(user.Username)
+	user.applyNamingRules()
 	if user.Username != config.convertName(username) {
 		return u, fmt.Errorf("pre-login hook returned username %q for the login username %q", user.Username, username)
+	}
+	if !save {
+		user.ID = 0
+		return user, nil
 	}
 	if u.ID > 0 {
 		user.ID = u.ID
@@ -4958,7 +4983,7 @@ func checkPasswordAfterEmptyExtAuthResponse(user *User, plainPwd, protocol strin
 }
 
 func doExternalAuth(username, password string, pubKey []byte, keyboardInteractive, ip, protocol string,
-	tlsCert *x509.Certificate,
+	tlsCert *x509.Certificate, save bool,
 ) (User, error) {
 	var user User
 
@@ -5000,7 +5025,11 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 		return user, ErrInvalidCredentials
 	}
 	updateUserFromExtAuthResponse(&user, password, pkey)
-	user.Username = config.convertName(user.Username)
+	user.applyNamingRules()
+	if !save {
+		user.ID = 0
+		return user, nil
+	}
 	// some users want to map multiple login usernames with a single SFTPGo account
 	// for example an SFTP user logins using "user1" or "user2" and the external auth
 	// returns "user" in both cases, so we use the username returned from
@@ -5044,7 +5073,7 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 }
 
 func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
-	tlsCert *x509.Certificate, authScope int,
+	tlsCert *x509.Certificate, authScope int, save bool,
 ) (User, error) {
 	var user User
 
@@ -5086,11 +5115,15 @@ func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
 	}
 	// the returned user is saved and the login continues with it, so it must match
 	// the login username. Accounts are stored with the naming rules applied
-	user.Username = config.convertName(user.Username)
+	user.applyNamingRules()
 	if user.Username != config.convertName(username) {
 		return u, fmt.Errorf("plugin auth returned username %q for the login username %q", user.Username, username)
 	}
 	updateUserFromExtAuthResponse(&user, password, pkey)
+	if !save {
+		user.ID = 0
+		return user, nil
+	}
 	if u.ID > 0 {
 		user.ID = u.ID
 		user.UsedQuotaSize = u.UsedQuotaSize

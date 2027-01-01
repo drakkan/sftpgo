@@ -5582,6 +5582,200 @@ func (s callbackSigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm
 	return s.MultiAlgorithmSigner.SignWithAlgorithm(rand, data, algorithm)
 }
 
+func TestHooksPublicKeySignature(t *testing.T) {
+	t.Run("pre-login", func(t *testing.T) { testHookPublicKeySignature(t, false) })
+	t.Run("external auth", func(t *testing.T) { testHookPublicKeySignature(t, true) })
+}
+
+func testHookPublicKeySignature(t *testing.T, isExternalAuth bool) {
+	var executions atomic.Int32
+	var deny, emptyResponse, removeKeys atomic.Bool
+	u := getTestUser(true)
+	u.Password = defaultPassword
+	// the hook returns the received user with a new description
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count := executions.Add(1)
+		if deny.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if emptyResponse.Load() {
+			return
+		}
+		var user dataprovider.User
+		var request any = &user
+		if isExternalAuth {
+			request = &struct {
+				User *dataprovider.User `json:"user"`
+			}{&user}
+		}
+		if err := json.NewDecoder(r.Body).Decode(request); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if user.ID == 0 {
+			user = u
+		}
+		if removeKeys.Load() {
+			user.PublicKeys = nil
+		}
+		user.Description = fmt.Sprintf("execution %d", count)
+		json.NewEncoder(w).Encode(user) //nolint:errcheck
+	}))
+	defer hook.Close()
+
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	if isExternalAuth {
+		providerConf.ExternalAuthHook = hook.URL
+	} else {
+		providerConf.PreLoginHook = hook.URL
+	}
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+
+	key, err := ssh.ParsePrivateKey([]byte(testPrivateKey))
+	require.NoError(t, err)
+	signer := key.(ssh.MultiAlgorithmSigner)
+	login := func(expectedExecutions int32, authMethods ...ssh.AuthMethod) error {
+		executions.Store(0)
+		conn, client, err := getCustomAuthSftpClient(u, authMethods, "")
+		if err == nil {
+			assert.NoError(t, checkBasicSFTP(client))
+			client.Close()
+			conn.Close()
+		}
+		assert.Equal(t, expectedExecutions, executions.Load())
+		return err
+	}
+	notSigned := ssh.PublicKeys(callbackSigner{signer, func() error { return errors.New("not signed") }})
+
+	// the user is added after verifying the signature
+	assert.Error(t, login(1, notSigned))
+	_, _, err = httpdtest.GetUserByUsername(u.Username, http.StatusNotFound)
+	assert.NoError(t, err)
+	assert.NoError(t, login(2, ssh.PublicKeys(signer)))
+	user, _, err := httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, "execution 2", user.Description)
+	// the same for the updates
+	assert.Error(t, login(1, notSigned))
+	user, _, err = httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, "execution 2", user.Description)
+	// a change saved before the signature is sent to the hook
+	assert.NoError(t, login(2, ssh.PublicKeys(callbackSigner{signer, func() error {
+		user.QuotaFiles = 100
+		_, _, err := httpdtest.UpdateUser(user, http.StatusOK, "")
+		return err
+	}})))
+	user, _, err = httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, 100, user.QuotaFiles)
+	// the login is refused if the hook denies it after the signature
+	assert.Error(t, login(2, ssh.PublicKeys(callbackSigner{signer, func() error {
+		deny.Store(true)
+		return nil
+	}})))
+	deny.Store(false)
+	// the hook is not executed again if there is no user to store
+	emptyResponse.Store(true)
+	assert.NoError(t, login(1, ssh.PublicKeys(signer)))
+	emptyResponse.Store(false)
+	// the same if the public key is the first step of a multi-step login
+	user.Description = ""
+	user.Filters.DeniedLoginMethods = []string{
+		dataprovider.SSHLoginMethodPublicKey,
+		dataprovider.LoginMethodPassword,
+		dataprovider.SSHLoginMethodKeyboardInteractive,
+	}
+	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+	assert.NoError(t, err)
+	assert.Error(t, login(1, notSigned))
+	user, _, err = httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Empty(t, user.Description)
+	assert.Error(t, login(2, ssh.PublicKeys(signer)))
+	user, _, err = httpdtest.GetUserByUsername(u.Username, http.StatusOK)
+	assert.NoError(t, err)
+	assert.Equal(t, "execution 2", user.Description)
+	assert.NoError(t, login(3, ssh.PublicKeys(signer), ssh.Password(defaultPassword)))
+	if !isExternalAuth {
+		// the key is checked against the stored user
+		user.Filters.DeniedLoginMethods = nil
+		user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
+		assert.NoError(t, err)
+		assert.Error(t, login(2, ssh.PublicKeys(callbackSigner{signer, func() error {
+			removeKeys.Store(true)
+			return nil
+		}})))
+	}
+
+	_, err = httpdtest.RemoveUser(user, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(user.GetHomeDir())
+	assert.NoError(t, err)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+}
+
+func TestExternalAuthPubKeyScopeMultiStep(t *testing.T) {
+	u := getTestUser(true)
+	u.Password = defaultPassword
+	u.Filters.DeniedLoginMethods = []string{
+		dataprovider.SSHLoginMethodPublicKey,
+		dataprovider.LoginMethodPassword,
+		dataprovider.SSHLoginMethodKeyboardInteractive,
+	}
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(u) //nolint:errcheck
+	}))
+	defer hook.Close()
+
+	err := dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf := config.GetProviderConf()
+	providerConf.ExternalAuthHook = hook.URL
+	providerConf.ExternalAuthScope = 2
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+
+	// the password is checked against the user stored after the first step
+	signer, err := ssh.ParsePrivateKey([]byte(testPrivateKey))
+	require.NoError(t, err)
+	authMethods := []ssh.AuthMethod{ssh.PublicKeys(signer), ssh.Password(defaultPassword)}
+	conn, client, err := getCustomAuthSftpClient(u, authMethods, "")
+	if assert.NoError(t, err) {
+		assert.NoError(t, checkBasicSFTP(client))
+		client.Close()
+		conn.Close()
+	}
+
+	_, err = httpdtest.RemoveUser(u, http.StatusOK)
+	assert.NoError(t, err)
+	err = os.RemoveAll(u.GetHomeDir())
+	assert.NoError(t, err)
+
+	err = dataprovider.Close()
+	assert.NoError(t, err)
+	err = config.LoadConfig(configDir, "")
+	assert.NoError(t, err)
+	providerConf = config.GetProviderConf()
+	err = dataprovider.Initialize(providerConf, configDir, true)
+	assert.NoError(t, err)
+}
+
 func TestLoginExternalAuthCache(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("this test is not available on Windows")

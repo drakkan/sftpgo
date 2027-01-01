@@ -269,15 +269,21 @@ func (c *Configuration) getServerConfig() *ssh.ServerConfig {
 			return sp, nil
 		},
 		VerifiedPublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey, permissions *ssh.Permissions, signatureAlgorithm string) (*ssh.Permissions, error) {
-			if partialErr, ok := permissions.ExtraData[extraDataPartialSuccessErrKey]; ok {
+			method := dataprovider.SSHLoginMethodPublicKey
+			user := permissions.ExtraData[extraDataUserKey].(dataprovider.User)
+			ipAddr := util.GetIPFromRemoteAddress(conn.RemoteAddr().String())
+			_, isCert := key.(*ssh.Certificate)
+			user, err := dataprovider.CheckVerifiedPubKey(conn.User(), user, key.Marshal(), ipAddr, common.ProtocolSSH, isCert)
+			if partialErr, ok := permissions.ExtraData[extraDataPartialSuccessErrKey]; ok && err == nil {
 				logger.Info(logSender, getConnectionID(conn.SessionID()), "user %q authenticated with partial success, signature algorithm %q",
 					conn.User(), signatureAlgorithm)
 				return nil, partialErr.(error)
 			}
-			method := dataprovider.SSHLoginMethodPublicKey
-			user := permissions.ExtraData[extraDataUserKey].(dataprovider.User)
-			keyID := permissions.ExtraData[extraDataKeyIDKey].(string)
-			sshPerm, err := loginUser(&user, method, fmt.Sprintf("%s (%s)", keyID, signatureAlgorithm), conn)
+			var sshPerm *ssh.Permissions
+			if err == nil {
+				keyID := permissions.ExtraData[extraDataKeyIDKey].(string)
+				sshPerm, err = loginUser(&user, method, fmt.Sprintf("%s (%s)", keyID, signatureAlgorithm), conn)
+			}
 			if err == nil {
 				// if we have a SSH user cert we need to merge certificate permissions with our ones
 				// we only set Extensions, so CriticalOptions are always the ones from the certificate
@@ -293,7 +299,6 @@ func (c *Configuration) getServerConfig() *ssh.ServerConfig {
 				}
 			}
 			user.Username = conn.User()
-			ipAddr := util.GetIPFromRemoteAddress(conn.RemoteAddr().String())
 			updateLoginMetrics(&user, ipAddr, method, err)
 			return sshPerm, err
 		},
