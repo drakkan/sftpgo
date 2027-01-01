@@ -1454,6 +1454,7 @@ func GetFTPPreAuthUser(username, ip string) (User, error) {
 func GetUserAfterIDPAuth(username, ip, protocol string, oidcTokenFields *map[string]any) (User, error) {
 	var user User
 	var err error
+	username = config.convertName(username)
 	if config.PreLoginHook != "" {
 		user, err = executePreLoginHook(username, LoginMethodIDP, ip, protocol, oidcTokenFields)
 		user.Filters.RequirePasswordChange = false
@@ -4691,7 +4692,7 @@ func executePreLoginHook(username, loginMethod, ip, protocol string, oidcTokenFi
 			return u, err
 		}
 	} else {
-		if err := provider.addUser(&user); err != nil {
+		if err := provider.addUser(&user); err != nil && !errors.Is(err, ErrDuplicatedKey) {
 			return u, err
 		}
 	}
@@ -5006,6 +5007,9 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 	// external auth and not the one used to login
 	if user.Username != username {
 		u, err = provider.userExists(user.Username, "")
+		if err != nil && !errors.Is(err, util.ErrNotFound) {
+			return user, err
+		}
 	}
 	if u.ID > 0 && err == nil {
 		user.ID = u.ID
@@ -5032,8 +5036,6 @@ func doExternalAuth(username, password string, pubKey []byte, keyboardInteractiv
 		}
 		return externalAuthApproved(user, err)
 	}
-	// a concurrent first login for the same user may have added it while the
-	// hook was running: use that user instead of failing an approved login
 	err = provider.addUser(&user)
 	if err != nil && !errors.Is(err, ErrDuplicatedKey) {
 		return user, err
@@ -5112,8 +5114,6 @@ func doPluginAuth(username, password string, pubKey []byte, ip, protocol string,
 		}
 		return externalAuthApproved(user, err)
 	}
-	// a concurrent first login for the same user may have added it while the
-	// hook was running: use that user instead of failing an approved login
 	err = provider.addUser(&user)
 	if err != nil && !errors.Is(err, ErrDuplicatedKey) {
 		return user, err
