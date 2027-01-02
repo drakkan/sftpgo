@@ -1116,6 +1116,13 @@ func (c *BaseConnection) Copy(virtualSourcePath, virtualTargetPath string) error
 	if err := c.CheckParentDirs(path.Dir(destPath)); err != nil {
 		return err
 	}
+	// On cloud storage a missing parent directory comes into existence with the
+	// copied file.
+	if !srcInfo.IsDir() && c.GetCreateChecks(destPath, dstInfo == nil, false)&vfs.CheckParentDir != 0 {
+		if _, err := c.DoStat(path.Dir(destPath), 0, false); err != nil {
+			return err
+		}
+	}
 	stopKeepAlive := keepConnectionAlive(c, 2*time.Minute)
 	defer stopKeepAlive()
 

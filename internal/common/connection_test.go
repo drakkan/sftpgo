@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1641,6 +1642,90 @@ func TestServerSideCopyError(t *testing.T) {
 	assert.ErrorIs(t, err, ErrGenericFailure)
 	assert.Equal(t, ErrGenericFailure.Error(), err.Error())
 	assert.Equal(t, int32(1), copyRequests.Load())
+	assert.NoError(t, conn.CloseFS())
+}
+
+func TestServerSideCopyMissingParent(t *testing.T) {
+	var mu sync.Mutex
+	keys := map[string]bool{"a.txt": true, "dir/b.txt": true}
+	hasKey := func(key string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+
+		return keys[key]
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		key := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/buck"), "/")
+		switch {
+		case r.Method == http.MethodHead && keys[key]:
+			w.Header().Set("Content-Length", "4")
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+		case r.Method == http.MethodGet && key == "":
+			prefix := r.URL.Query().Get("prefix")
+			fmt.Fprint(w, "<ListBucketResult>")
+			for k := range keys {
+				if strings.HasPrefix(k, prefix) {
+					fmt.Fprintf(w, "<Contents><Key>%s</Key><Size>4</Size></Contents>", k)
+				}
+			}
+			fmt.Fprint(w, "</ListBucketResult>")
+		case r.Method == http.MethodPut && r.Header.Get("X-Amz-Copy-Source") != "":
+			keys[key] = true
+			fmt.Fprint(w, "<CopyObjectResult><ETag>etag</ETag></CopyObjectResult>")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	newConn := func(perms ...string) *BaseConnection {
+		user := dataprovider.User{
+			BaseUser: sdk.BaseUser{
+				Username:    userTestUsername,
+				HomeDir:     filepath.Clean(os.TempDir()),
+				Permissions: map[string][]string{"/": perms},
+			},
+			FsConfig: vfs.Filesystem{
+				Provider: sdk.S3FilesystemProvider,
+				S3Config: vfs.S3FsConfig{
+					BaseS3FsConfig: sdk.BaseS3FsConfig{
+						Bucket:         "buck",
+						Region:         "us-east-1",
+						Endpoint:       server.URL,
+						ForcePathStyle: true,
+						AccessKey:      "key",
+					},
+					AccessSecret: kms.NewPlainSecret("s3secret"),
+				},
+			},
+		}
+		return NewBaseConnection(xid.New().String(), ProtocolHTTP, "", "", user)
+	}
+
+	conn := newConn(dataprovider.PermListItems, dataprovider.PermDownload, dataprovider.PermUpload,
+		dataprovider.PermOverwrite, dataprovider.PermCopy)
+	// the missing parent directory is not created without the create_dirs permission
+	assert.ErrorIs(t, conn.Copy("/a.txt", "/missing/a.txt"), os.ErrNotExist)
+	assert.ErrorIs(t, conn.Copy("/a.txt", "/dir/missing/a.txt"), os.ErrNotExist)
+	assert.ErrorIs(t, conn.Copy("/dir", "/missing"), os.ErrPermission)
+	assert.False(t, hasKey("missing/a.txt"))
+	assert.False(t, hasKey("dir/missing/a.txt"))
+	assert.False(t, hasKey("missing/b.txt"))
+	// the parent directory exists
+	assert.NoError(t, conn.Copy("/a.txt", "/c.txt"))
+	assert.True(t, hasKey("c.txt"))
+	assert.NoError(t, conn.Copy("/a.txt", "/dir/a.txt"))
+	assert.True(t, hasKey("dir/a.txt"))
+	// the target exists
+	assert.NoError(t, conn.Copy("/a.txt", "/dir/b.txt"))
+	assert.NoError(t, conn.CloseFS())
+
+	conn = newConn(dataprovider.PermAny)
+	assert.NoError(t, conn.Copy("/a.txt", "/missing/a.txt"))
+	assert.True(t, hasKey("missing/a.txt"))
 	assert.NoError(t, conn.CloseFS())
 }
 
