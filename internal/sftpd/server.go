@@ -1329,7 +1329,6 @@ func (c *Configuration) validatePublicKeyCredentials(conn ssh.ConnMetadata, pubK
 	var user dataprovider.User
 	var certPerm *ssh.Permissions
 
-	method := dataprovider.SSHLoginMethodPublicKey
 	ipAddr := util.GetIPFromRemoteAddress(conn.RemoteAddr().String())
 	cert, ok := pubKey.(*ssh.Certificate)
 	var certFingerprint string
@@ -1338,38 +1337,38 @@ func (c *Configuration) validatePublicKeyCredentials(conn ssh.ConnMetadata, pubK
 		if revokedCertManager.isRevoked(certFingerprint) {
 			err := fmt.Errorf("ssh: certificate %s is revoked", certFingerprint)
 			user.Username = conn.User()
-			updateRejectedKeyMetrics(&user, ipAddr, method, err)
+			updateRejectedKeyMetrics(&user, ipAddr, err)
 			return nil, err
 		}
 		if c.OPKSSHPath != "" {
 			if err := c.verifyWithOPKSSH(conn.User(), cert); err != nil {
 				err := fmt.Errorf("ssh: verification with OPK failed: %v", err)
 				user.Username = conn.User()
-				updateRejectedKeyMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, err)
 				return nil, err
 			}
 		} else {
 			if cert.CertType != ssh.UserCert {
 				err := fmt.Errorf("ssh: cert has type %d", cert.CertType)
 				user.Username = conn.User()
-				updateRejectedKeyMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, err)
 				return nil, err
 			}
 			if !c.certChecker.IsUserAuthority(cert.SignatureKey) {
 				err := errors.New("ssh: certificate signed by unrecognized authority")
 				user.Username = conn.User()
-				updateRejectedKeyMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, err)
 				return nil, err
 			}
 			if len(cert.ValidPrincipals) == 0 {
 				err := fmt.Errorf("ssh: certificate %s has no valid principals, user: \"%s\"", certFingerprint, conn.User())
 				user.Username = conn.User()
-				updateRejectedKeyMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, err)
 				return nil, err
 			}
 			if err := c.certChecker.CheckCert(conn.User(), cert); err != nil {
 				user.Username = conn.User()
-				updateRejectedKeyMetrics(&user, ipAddr, method, err)
+				updateRejectedKeyMetrics(&user, ipAddr, err)
 				return nil, err
 			}
 		}
@@ -1378,7 +1377,7 @@ func (c *Configuration) validatePublicKeyCredentials(conn ssh.ConnMetadata, pubK
 	user, keyID, err := dataprovider.CheckUserAndPubKey(conn.User(), pubKey.Marshal(), ipAddr, common.ProtocolSSH, ok)
 	if err != nil {
 		user.Username = conn.User()
-		updateRejectedKeyMetrics(&user, ipAddr, method, err)
+		updateRejectedKeyMetrics(&user, ipAddr, err)
 		return nil, err
 	}
 	if ok {
@@ -1434,7 +1433,8 @@ func (c *Configuration) validateKeyboardInteractiveCredentials(conn ssh.ConnMeta
 	return sshPerm, nil
 }
 
-func updateRejectedKeyMetrics(user *dataprovider.User, ip, method string, err error) {
+func updateRejectedKeyMetrics(user *dataprovider.User, ip string, err error) {
+	method := dataprovider.SSHLoginMethodPublicKey
 	metric.AddLoginAttempt(method)
 	logger.ConnectionFailedLog(user.Username, ip, method, common.ProtocolSSH, err.Error())
 	metric.AddLoginResult(method, err)
