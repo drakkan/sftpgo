@@ -5471,9 +5471,23 @@ func TestDisconnectAfterHandlerReturned(t *testing.T) {
 	})
 }
 
+func TestSharedObjectVersion(t *testing.T) {
+	modTime := time.UnixMilli(1780300000123)
+	file := vfs.NewFileInfo("file.txt", false, 8, modTime, false)
+	dir := vfs.NewFileInfo("dir", true, 0, modTime, false)
+
+	share := &dataprovider.Share{}
+	assert.Equal(t, "1780300000123_8", getSharedObjectVersion(share, file))
+	assert.Empty(t, getSharedObjectVersion(share, dir))
+
+	share = &dataprovider.Share{Password: "password"}
+	assert.Regexp(t, `^\d+$`, getSharedObjectVersion(share, file))
+	assert.Regexp(t, `^\d+$`, getSharedObjectVersion(share, dir))
+}
+
 func TestGetDirMappingLongPath(t *testing.T) {
-	assert.Len(t, getDirMapping("/a/b/c", webClientFilesPath), 3)
-	assert.Empty(t, getDirMapping(strings.Repeat("/a", util.MaxPathLength/2+1), webClientFilesPath))
+	assert.Len(t, getDirMapping("/a/b/c", webClientFilesPath, ""), 3)
+	assert.Empty(t, getDirMapping(strings.Repeat("/a", util.MaxPathLength/2+1), webClientFilesPath, ""))
 }
 
 func TestCheckZipFiles(t *testing.T) {

@@ -404,8 +404,26 @@ func newUserQuotaUsage(u *dataprovider.User) *userQuotaUsage {
 	}
 }
 
-func getFileObjectURL(baseDir, name, baseWebPath string) string {
-	return fmt.Sprintf("%v?path=%v&_=%v", baseWebPath, url.QueryEscape(path.Join(baseDir, name)), time.Now().UTC().Unix())
+func getFileObjectURL(baseDir, name, baseWebPath, version string) string {
+	link := fmt.Sprintf("%s?path=%s", baseWebPath, url.QueryEscape(path.Join(baseDir, name)))
+	if version == "" {
+		return link
+	}
+	return fmt.Sprintf("%s&_=%s", link, version)
+}
+
+func getTimeVersion() string {
+	return strconv.FormatInt(time.Now().Unix(), 10)
+}
+
+func getSharedObjectVersion(share *dataprovider.Share, info os.FileInfo) string {
+	if share.Password != "" {
+		return getTimeVersion()
+	}
+	if info.IsDir() {
+		return ""
+	}
+	return fmt.Sprintf("%d_%d", getFileObjectModTime(info.ModTime()), info.Size())
 }
 
 func getFileObjectModTime(t time.Time) int64 {
@@ -754,12 +772,12 @@ func (s *httpdServer) renderAddUpdateSharePage(w http.ResponseWriter, r *http.Re
 	renderClientTemplate(w, templateClientShare, data)
 }
 
-func getDirMapping(dirName, baseWebPath string) []dirMapping {
+func getDirMapping(dirName, baseWebPath, version string) []dirMapping {
 	paths := []dirMapping{}
 	if dirName != "/" && len(dirName) <= util.MaxPathLength {
 		paths = append(paths, dirMapping{
 			DirName: path.Base(dirName),
-			Href:    getFileObjectURL("/", dirName, baseWebPath),
+			Href:    getFileObjectURL("/", dirName, baseWebPath, version),
 		})
 		for {
 			dirName = path.Dir(dirName)
@@ -768,7 +786,7 @@ func getDirMapping(dirName, baseWebPath string) []dirMapping {
 			}
 			paths = append([]dirMapping{{
 				DirName: path.Base(dirName),
-				Href:    getFileObjectURL("/", dirName, baseWebPath)},
+				Href:    getFileObjectURL("/", dirName, baseWebPath, version)},
 			}, paths...)
 		}
 	}
@@ -805,7 +823,7 @@ func (s *httpdServer) renderSharedFilesPage(w http.ResponseWriter, r *http.Reque
 		CanDownload:        share.Scope != dataprovider.ShareScopeWrite,
 		CanShare:           false,
 		CanCopy:            false,
-		Paths:              getDirMapping(dirName, currentURL),
+		Paths:              getDirMapping(dirName, currentURL, ""),
 		QuotaUsage:         newUserQuotaUsage(&dataprovider.User{}),
 		KeepAliveInterval:  int(cookieRefreshThreshold / time.Millisecond),
 	}
@@ -862,7 +880,7 @@ func (s *httpdServer) renderFilesPage(w http.ResponseWriter, r *http.Request, di
 		CanShare:           user.CanManageShares(),
 		CanCopy:            user.CanCopyFromWeb(dirName, dirName),
 		ShareUploadBaseURL: "",
-		Paths:              getDirMapping(dirName, webClientFilesPath),
+		Paths:              getDirMapping(dirName, webClientFilesPath, getTimeVersion()),
 		QuotaUsage:         newUserQuotaUsage(user),
 		KeepAliveInterval:  int(cookieRefreshThreshold / time.Millisecond),
 	}
@@ -1070,7 +1088,7 @@ func (s *httpdServer) handleShareGetDirContents(w http.ResponseWriter, r *http.R
 			res["meta"] = fmt.Sprintf("%v_%v", res["type"], info.Name())
 			res["name"] = info.Name()
 			res["url"] = getFileObjectURL(share.GetRelativePath(name), info.Name(),
-				path.Join(webClientPubSharesPath, share.ShareID, "browse"))
+				path.Join(webClientPubSharesPath, share.ShareID, "browse"), getSharedObjectVersion(&share, info))
 			res["last_modified"] = getFileObjectModTime(info.ModTime())
 			results = append(results, res)
 		}
@@ -1276,7 +1294,7 @@ func (s *httpdServer) handleClientGetDirContents(w http.ResponseWriter, r *http.
 		for idx, info := range contents {
 			res := make(map[string]any)
 			res["id"] = offset + idx + 1
-			res["url"] = getFileObjectURL(name, info.Name(), webClientFilesPath)
+			res["url"] = getFileObjectURL(name, info.Name(), webClientFilesPath, getTimeVersion())
 			if info.IsDir() {
 				res["type"] = "1"
 				res["size"] = ""

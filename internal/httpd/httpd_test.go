@@ -17738,6 +17738,22 @@ func TestWebClientShareCredentials(t *testing.T) {
 	setJWTCookieForReq(req, cookie)
 	rr = executeRequest(req)
 	checkResponseCode(t, http.StatusOK, rr)
+	// the links in shares that require authentication are not fixed
+	err = createTestFile(filepath.Join(user.GetHomeDir(), "file.txt"), 100)
+	assert.NoError(t, err)
+	dirsURI := path.Join(webClientPubSharesPath, shareReadID, "dirs")
+	req, err = http.NewRequest(http.MethodGet, dirsURI+"?path=%2F", nil)
+	assert.NoError(t, err)
+	req.RequestURI = dirsURI
+	setJWTCookieForReq(req, cookie)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	var contents []map[string]any
+	err = json.Unmarshal(rr.Body.Bytes(), &contents)
+	assert.NoError(t, err)
+	if assert.Len(t, contents, 1) {
+		assert.Regexp(t, `\?path=%2Ffile\.txt&_=\d+$`, contents[0]["url"])
+	}
 	// get the download page
 	req, err = http.NewRequest(http.MethodGet, path.Join(webClientPubSharesPath, shareReadID, "download?a=b"), nil)
 	assert.NoError(t, err)
@@ -18540,6 +18556,44 @@ func TestBrowseShares(t *testing.T) {
 	err = json.Unmarshal(rr.Body.Bytes(), &contents)
 	assert.NoError(t, err)
 	assert.Len(t, contents, 2)
+	// the links to files depend on modification time and size, the links to directories are fixed
+	browsePath := path.Join(webClientPubSharesPath, objectID, "browse")
+	getFileLink := func() string {
+		info, err := os.Stat(testFilePath)
+		assert.NoError(t, err)
+		return fmt.Sprintf("%s?path=%%2F%s&_=%d_%d", browsePath, testFileName, info.ModTime().UnixMilli(), info.Size())
+	}
+	fileLink := getFileLink()
+	links := make(map[string]any)
+	for _, c := range contents {
+		links[c["name"].(string)] = c["url"]
+	}
+	assert.Equal(t, map[string]any{testFileName: fileLink, subDir: browsePath + "?path=%2F" + subDir}, links)
+	req, err = http.NewRequest(http.MethodGet, fileLink, nil)
+	assert.NoError(t, err)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	assert.Equal(t, int(testFileSize), rr.Body.Len())
+	err = os.Chtimes(testFilePath, time.Now(), time.Now().Add(-1*time.Hour))
+	assert.NoError(t, err)
+	assert.NotEqual(t, fileLink, getFileLink())
+	req, err = http.NewRequest(http.MethodGet, path.Join(webClientPubSharesPath, objectID, "dirs?path=%2F"), nil)
+	assert.NoError(t, err)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	contents = make([]map[string]any, 0)
+	err = json.Unmarshal(rr.Body.Bytes(), &contents)
+	assert.NoError(t, err)
+	links = make(map[string]any)
+	for _, c := range contents {
+		links[c["name"].(string)] = c["url"]
+	}
+	assert.Equal(t, getFileLink(), links[testFileName])
+	req, err = http.NewRequest(http.MethodGet, browsePath+"?path=%2F"+subDir, nil)
+	assert.NoError(t, err)
+	rr = executeRequest(req)
+	checkResponseCode(t, http.StatusOK, rr)
+	assert.Contains(t, rr.Body.String(), fmt.Sprintf(`href="%s?path=%%2F%s"`, browsePath, subDir))
 
 	req, err = http.NewRequest(http.MethodGet, path.Join(sharesPath, objectID, "dirs?path=%2F"), nil)
 	assert.NoError(t, err)
@@ -20306,7 +20360,9 @@ func TestWebGetFiles(t *testing.T) {
 	var dirContents []map[string]any
 	err = json.Unmarshal(rr.Body.Bytes(), &dirContents)
 	assert.NoError(t, err)
-	assert.Len(t, dirContents, 1)
+	if assert.Len(t, dirContents, 1) {
+		assert.Regexp(t, `&_=\d+$`, dirContents[0]["url"])
+	}
 
 	req, _ = http.NewRequest(http.MethodGet, webClientDirsPath+"?dirtree=1&path="+testDir, nil)
 	setJWTCookieForReq(req, webToken)
