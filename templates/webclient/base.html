@@ -19,12 +19,12 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- template "theme-switcher"}}
 {{- end}}
 <div class="d-flex align-items-center ms-2 ms-lg-3">
-    <div class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-kt-menu-trigger="{default:'click', lg: 'hover'}" data-kt-menu-attach="parent" data-kt-menu-placement="bottom-end">
-        <i class="ki-duotone ki-user fs-2">
+    <button type="button" class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-kt-menu-trigger="{default:'click', lg: 'hover'}" data-kt-menu-attach="parent" data-kt-menu-placement="bottom-end" aria-expanded="false" data-i18n="[aria-label]a11y.account_menu" aria-label="Account menu">
+        <i aria-hidden="true" class="ki-duotone ki-user fs-2">
             <i class="path1"></i>
             <i class="path2"></i>
         </i>
-    </div>
+    </button>
     <div class="menu menu-sub menu-sub-dropdown menu-column menu-rounded menu-title-gray-700 menu-icon-gray-500 menu-active-bg menu-state-color fw-semibold py-4 w-250px" data-kt-menu="true">
         {{- if not .IsLoggedToShare }}
         <div class="menu-item px-3 my-0">
@@ -57,9 +57,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         {{- end}}
         {{- end}}
         <div class="menu-item px-3 my-0">
-            <a id="id_logout_link" href="#" class="menu-link px-3 py-2">
+            <button type="button" id="id_logout_link" class="menu-link px-3 py-2">
                 <span data-i18n="login.signout" class="menu-title">Sign out</span>
-            </a>
+            </button>
         </div>
     </div>
 </div>
@@ -67,9 +67,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
 {{- define "sidebaritems"}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .FilesURL}} active{{- end}}" href="{{.FilesURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-folder fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .FilesURL}} active{{- end}}" {{- if eq .CurrentURL .FilesURL}} aria-current="page"{{- end}} href="{{.FilesURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-folder fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
             </i>
@@ -79,9 +79,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 </div>
 {{- if .LoggedUser.CanManageShares}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .SharesURL}} active{{- end}}" href="{{.SharesURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-share fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .SharesURL}} active{{- end}}" {{- if eq .CurrentURL .SharesURL}} aria-current="page"{{- end}} href="{{.SharesURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-share fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
                 <span class="path3"></span>
@@ -96,9 +96,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{- if .LoggedUser.CanManageMFA}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .MFAURL}} active{{- end}}" href="{{.MFAURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-shield fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .MFAURL}} active{{- end}}" {{- if eq .CurrentURL .MFAURL}} aria-current="page"{{- end}} href="{{.MFAURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-shield fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
             </i>

@@ -23,7 +23,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- template "errmsg" ""}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="share.view_manage" class="card-title section-title">View and manage shares</h3>
+        <h1 data-i18n="share.view_manage" class="card-title section-title">View and manage shares</h1>
     </div>
     <div id="card_body" class="card-body">
         <div id="loader" class="align-items-center text-center my-10">
@@ -33,8 +33,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         <div id="card_content" class="d-none">
             <div class="d-flex flex-stack flex-wrap mb-5">
                 <div class="d-flex align-items-center position-relative my-2">
-                    <i class="ki-solid ki-magnifier fs-1 position-absolute ms-6"></i>
-                    <input name="search" data-i18n="[placeholder]general.search" type="text" data-table-filter="search"
+                    <i aria-hidden="true" class="ki-solid ki-magnifier fs-1 position-absolute ms-6"></i>
+                    <label for="shares_search_input" data-i18n="general.search" class="visually-hidden">Search</label>
+                    <input id="shares_search_input" name="search" data-i18n="[placeholder]general.search" type="search" data-table-filter="search"
                         class="form-control rounded-1 w-250px ps-15 me-5" placeholder="Search" />
                 </div>
                 <div class="d-flex justify-content-end my-2" data-table-toolbar="base">
@@ -51,7 +52,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                         <th data-i18n="general.name">Name</th>
                         <th data-i18n="share.scope">Scope</th>
                         <th data-i18n="general.info">Info</th>
-                        <th class="min-w-100px"></th>
+                        <th class="min-w-100px"><span class="visually-hidden" data-i18n="general.actions">Actions</span></th>
                     </tr>
                 </thead>
                 <tbody id="table_body" class="text-gray-800 fw-semibold"></tbody>
@@ -62,32 +63,32 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 
 {{- define "modals"}}
-<div class="modal fade" id="link_modal" tabindex="-1">
+<div class="modal fade" id="link_modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="link_modal_title">
     <div class="modal-dialog" role="document">
         <div class="modal-content">
             <div class="modal-header border-0">
-                <h3 data-i18n="share.access_links_title" class="modal-title">
+                <h2 id="link_modal_title" data-i18n="share.access_links_title" class="modal-title">
                     Share access links
-                </h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
-                    <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                </h2>
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                    <i aria-hidden="true" class="ki-solid ki-cross fs-2x text-gray-700"></i>
+                </button>
             </div>
             <div class="modal-body fs-5">
                 <div id="readShare" class="mb-5">
                     <div class="mb-3">
-                        <h4 data-i18n="share.link_single_title">Single zip file</h4>
+                        <h3 data-i18n="share.link_single_title">Single zip file</h3>
                         <p data-i18n="share.link_single_desc">You can download shared content as a single zip file</p>
                         <div class="d-flex">
                             <button id="readLinkCopy" type="button" class="btn btn-flex btn-light-primary btn-clipboard-copy me-3">
-                                <i class="ki-duotone ki-fasten fs-2">
+                                <i aria-hidden="true" class="ki-duotone ki-fasten fs-2">
                                     <span class="path1"></span>
                                     <span class="path2"></span>
                                 </i>
                                 <span data-i18n="general.copy_link">Copy link</span>
                             </button>
-                            <a id="readLink" href="#" target="_blank" rel="noopener noreferrer" type="button" class="btn btn-flex btn-primary">
-                                <i class="ki-duotone ki-folder-down fs-2">
+                            <a id="readLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-flex btn-primary">
+                                <i aria-hidden="true" class="ki-duotone ki-folder-down fs-2">
                                     <span class="path1"></span>
                                     <span class="path2"></span>
                                 </i>
@@ -97,17 +98,17 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     </div>
                     <hr>
                     <div class="mb-3 mt-10">
-                        <h4 data-i18n="share.link_dir_title">Single directory</h4>
+                        <h3 data-i18n="share.link_dir_title">Single directory</h3>
                         <p data-i18n="share.link_dir_desc">If the share consists of a single directory you can browse and download files</p>
                         <button id="readBrowseLinkCopy" data-clipboard-target="#readBrowseLink" type="button" class="btn btn-flex btn-light-primary btn-clipboard-copy me-3">
-                            <i class="ki-duotone ki-fasten fs-2">
+                            <i aria-hidden="true" class="ki-duotone ki-fasten fs-2">
                                 <span class="path1"></span>
                                 <span class="path2"></span>
                             </i>
                             <span data-i18n="general.copy_link">Copy link</span>
                         </button>
-                        <a id="readBrowseLink" href="#" target="_blank" rel="noopener noreferrer" type="button" class="btn btn-flex btn-primary">
-                            <i class="ki-duotone ki-arrow-up-right fs-2">
+                        <a id="readBrowseLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-flex btn-primary">
+                            <i aria-hidden="true" class="ki-duotone ki-arrow-up-right fs-2">
                                 <span class="path1"></span>
                                 <span class="path2"></span>
                             </i>
@@ -116,17 +117,17 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                     </div>
                     <hr>
                     <div class="mt-10">
-                        <h4 data-i18n="share.link_uncompressed_title">Uncompressed file</h4>
+                        <h3 data-i18n="share.link_uncompressed_title">Uncompressed file</h3>
                         <p data-i18n="share.link_uncompressed_desc">If the share consists of a single file you can download it uncompressed</p>
                         <button id="readUncompressedLinkCopy"  data-clipboard-target="#readUncompressedLink" type="button" class="btn btn-flex btn-light-primary btn-clipboard-copy me-3">
-                            <i class="ki-duotone ki-fasten fs-2">
+                            <i aria-hidden="true" class="ki-duotone ki-fasten fs-2">
                                 <span class="path1"></span>
                                 <span class="path2"></span>
                             </i>
                             <span data-i18n="general.copy_link">Copy link</span>
                         </button>
-                        <a id="readUncompressedLink" href="#" target="_blank" rel="noopener noreferrer" type="button" class="btn btn-flex btn-primary">
-                            <i class="ki-duotone ki-folder-down fs-2">
+                        <a id="readUncompressedLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-flex btn-primary">
+                            <i aria-hidden="true" class="ki-duotone ki-folder-down fs-2">
                                 <span class="path1"></span>
                                 <span class="path2"></span>
                             </i>
@@ -137,14 +138,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 <div id="writeShare" class="mb-5">
                     <p data-i18n="share.upload_desc">You can upload one or more files to the shared directory</p>
                     <button id="writePageLinkCopy"  data-clipboard-target="#writePageLink" type="button" class="btn btn-flex btn-light-primary btn-clipboard-copy me-3">
-                        <i class="ki-duotone ki-fasten fs-2">
+                        <i aria-hidden="true" class="ki-duotone ki-fasten fs-2">
                             <span class="path1"></span>
                             <span class="path2"></span>
                         </i>
                         <span data-i18n="general.copy_link">Copy link</span>
                     </button>
-                    <a id="writePageLink" href="#" target="_blank" rel="noopener noreferrer" type="button" class="btn btn-flex btn-primary">
-                        <i class="ki-duotone ki-folder-up fs-2">
+                    <a id="writePageLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-flex btn-primary">
+                        <i aria-hidden="true" class="ki-duotone ki-folder-up fs-2">
                             <span class="path1"></span>
                             <span class="path2"></span>
                         </i>
@@ -362,19 +363,22 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                         className: 'text-end',
                         render: function (data, type, row) {
                             if (type === 'display') {
+                                let safeName = escapeHTML(row.name || '').replace(/"/g, '&quot;');
+                                let linkLabel = escapeHTML($.t('share.access_links_title')) + (safeName ? ': ' + safeName : '');
+                                let moreLabel = escapeHTML($.t('a11y.more_actions')) + (safeName ? ': ' + safeName : '');
                                 return `<div class="d-flex justify-content-end">
                                     <div class="ms-2">
-                                        <a href="#" class="btn btn-sm btn-icon btn-light btn-active-light-primary" data-table-action="show_link">
-                                            <i class="ki-duotone ki-fasten fs-5 m-0">
+                                        <button type="button" class="btn btn-sm btn-icon btn-light btn-active-light-primary" data-table-action="show_link" aria-label="${linkLabel}">
+                                            <i aria-hidden="true" class="ki-duotone ki-fasten fs-5 m-0">
                                                 <span class="path1"></span>
                                                 <span class="path2"></span>
                                             </i>
-                                        </a>
+                                        </button>
                                     </div>
                                     <div class="ms-2">
                                         <button type="button" class="btn btn-sm btn-icon btn-light btn-active-light-primary"
-                                            data-kt-menu-trigger="click" data-kt-menu-placement="bottom-end">
-                                            <i class="ki-duotone ki-dots-square fs-5 m-0">
+                                            data-kt-menu-trigger="click" data-kt-menu-placement="bottom-end" aria-expanded="false" aria-label="${moreLabel}">
+                                            <i aria-hidden="true" class="ki-duotone ki-dots-square fs-5 m-0">
                                                 <span class="path1"></span>
                                                 <span class="path2"></span>
                                                 <span class="path3"></span>
@@ -383,10 +387,10 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                         </button>
                                         <div class="menu menu-sub menu-sub-dropdown menu-column menu-rounded menu-gray-700 menu-state-bg-light-primary fw-semibold fs-6 w-150px py-4" data-kt-menu="true">
                                             <div class="menu-item px-3">
-                                                <a data-i18n="general.edit" href="#" class="menu-link px-3" data-table-action="edit_row">Edit</a>
+                                                <button type="button" data-i18n="general.edit" class="menu-link px-3" data-table-action="edit_row">Edit</button>
                                             </div>
                                             <div class="menu-item px-3">
-                                                <a data-i18n="general.delete" href="#" class="menu-link text-danger px-3" data-table-action="delete_row">Delete</a>
+                                                <button type="button" data-i18n="general.delete" class="menu-link text-danger px-3" data-table-action="delete_row">Delete</button>
                                             </div>
                                         </div>
                                     </div>
@@ -495,6 +499,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         });
 
         clipboard.on('success', function (e) {
+            if (window.sftpgoAnnounce) {
+                window.sftpgoAnnounce($.t('general.copied'));
+            }
             e.trigger.querySelectorAll('span').forEach(spanEl => {
                 if (spanEl.getAttribute('data-i18n')){
                     e.trigger.classList.remove("btn-light-primary");

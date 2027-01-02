@@ -18,7 +18,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="{{.Title}}" class="card-title section-title"></h3>
+        <h1 data-i18n="{{.Title}}" class="card-title section-title"></h1>
     </div>
     <div class="card-body">
         {{- template "infomsg" "group.help"}}
@@ -44,7 +44,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .VirtualFolders}}
             <div class="card mt-10 {{if .LoggedUser.Filters.Preferences.HideVirtualFolders}}d-none{{end}}">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="title.folders" class="card-title section-title-inner">Virtual folders</h3>
+                    <h2 data-i18n="title.folders" class="card-title section-title-inner">Virtual folders</h2>
                 </div>
                 <div class="card-body">
                     <div id="virtual_folders">
@@ -165,7 +165,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
                             <div class="card mt-10">
                                 <div class="card-header bg-light">
-                                    <h3 data-i18n="filters.directory_permissions" class="card-title section-title-inner">Per-directory permissions</h3>
+                                    <h2 data-i18n="filters.directory_permissions" class="card-title section-title-inner">Per-directory permissions</h2>
                                 </div>
                                 <div class="card-body">
                                     <div id="directory_permissions">

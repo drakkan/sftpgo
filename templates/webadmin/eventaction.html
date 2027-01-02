@@ -18,7 +18,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="{{.Title}}" class="card-title section-title"></h3>
+        <h1 data-i18n="{{.Title}}" class="card-title section-title"></h1>
     </div>
     <div class="card-body">
         {{- template "errmsg" .Error}}
@@ -133,7 +133,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card action-type action-http mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="actions.http_headers" class="card-title section-title-inner">HTTP headers</h3>
+                    <h2 data-i18n="actions.http_headers" class="card-title section-title-inner">HTTP headers</h2>
                 </div>
                 <div class="card-body">
                     <div id="http_headers">
@@ -203,7 +203,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card action-type action-http mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="actions.query_parameters" class="card-title section-title-inner">Query parameters</h3>
+                    <h2 data-i18n="actions.query_parameters" class="card-title section-title-inner">Query parameters</h2>
                 </div>
                 <div class="card-body">
                     <div id="query_parameters">
@@ -312,7 +312,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card action-type action-http mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="actions.multipart_body" class="card-title section-title-inner">Multipart body</h3>
+                    <h2 data-i18n="actions.multipart_body" class="card-title section-title-inner">Multipart body</h2>
                 </div>
                 <div class="card-body">
                     <div id="multipart_body">
@@ -433,7 +433,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card action-type action-cmd mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="general.env_vars" class="card-title section-title-inner">Environment variables</h3>
+                    <h2 data-i18n="general.env_vars" class="card-title section-title-inner">Environment variables</h2>
                 </div>
                 <div class="card-body">
                     <div id="env_vars">
@@ -558,7 +558,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card action-type action-dataretention mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="actions.data_retention" class="card-title section-title-inner">Data retention</h3>
+                    <h2 data-i18n="actions.data_retention" class="card-title section-title-inner">Data retention</h2>
                 </div>
                 <div class="card-body">
                     <div id="data_retention">
@@ -652,7 +652,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card action-type action-fs-type action-fs-rename mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="actions.fs_types.rename" class="card-title section-title-inner">Rename</h3>
+                    <h2 data-i18n="actions.fs_types.rename" class="card-title section-title-inner">Rename</h2>
                 </div>
                 <div class="card-body">
                     <div id="fs_rename">
@@ -762,7 +762,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card action-type action-fs-type action-fs-copy mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="actions.fs_types.copy" class="card-title section-title-inner">Copy</h3>
+                    <h2 data-i18n="actions.fs_types.copy" class="card-title section-title-inner">Copy</h2>
                 </div>
                 <div class="card-body">
                     <div id="fs_copy">
@@ -867,25 +867,25 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
 {{- define "additionalnavitems"}}
 <div class="d-flex align-items-center ms-2 ms-lg-3" id="kt_header_user_menu_toggle">
-    <div class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-bs-toggle="modal" data-bs-target="#info_modal">
+    <button type="button" class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-bs-toggle="modal" data-bs-target="#info_modal" data-i18n="[aria-label]actions.placeholders_modal_title" aria-label="Supported placeholders">
         <i class="ki-duotone ki-information-2 fs-2">
             <i class="path1"></i>
             <i class="path2"></i>
             <i class="path3"></i>
         </i>
-    </div>
+    </button>
 </div>
 {{- end}}
 
 {{- define "modals"}}
-<div class="modal fade" id="info_modal" tabindex="-1">
+<div class="modal fade" id="info_modal" tabindex="-1" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 data-i18n="actions.placeholders_modal_title" class="modal-title">Supported placeholders</h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
                     <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                </button>
             </div>
             <div class="modal-body fs-5 fw-semibold">
                 <p>

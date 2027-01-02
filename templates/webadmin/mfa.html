@@ -48,7 +48,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="2fa.title" class="card-title section-title">Two-factor authentication using Authenticator apps</h3>
+        <h1 data-i18n="2fa.title" class="card-title section-title">Two-factor authentication using Authenticator apps</h1>
     </div>
     <div class="card-body">
         {{- if not .TOTPConfig.Enabled}}
@@ -153,14 +153,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 
 {{- define "modals"}}
-<div class="modal fade" id="recovery_codes_modal" tabindex="-1">
+<div class="modal fade" id="recovery_codes_modal" tabindex="-1" role="dialog" aria-modal="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 id="idRecoveryCodesTitle" class="modal-title"></h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
                     <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                </button>
             </div>
             <div class="modal-body">
                 <div id="idRecoveryCodesList" class="d-flex flex-column">
@@ -173,14 +173,14 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
     </div>
 </div>
 
-<div class="modal fade" id="qrcode_modal" tabindex="-1">
+<div class="modal fade" id="qrcode_modal" tabindex="-1" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
                 <h3 data-i18n="2fa.setup_title" class="modal-title">Set up two-factor authentication</h3>
-                <div data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
+                <button type="button" data-i18n="[aria-label]general.close" class="btn btn-icon btn-sm btn-active-light-primary" data-bs-dismiss="modal" aria-label="Close">
                     <i class="ki-solid ki-cross fs-2x text-gray-700"></i>
-                </div>
+                </button>
             </div>
             <div class="modal-body scroll-y pt-10 pb-15 px-lg-17">
                 <div class="text-gray-700 fw-semibold fs-6 mb-10">

@@ -18,7 +18,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="{{.Title}}" class="card-title section-title"></h3>
+        <h1 data-i18n="{{.Title}}" class="card-title section-title"></h1>
     </div>
     <div class="card-body">
         {{- if eq .Mode 3}}
@@ -50,7 +50,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if eq .Mode 3}}
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="title.users" class="card-title section-title-inner">Users</h3>
+                    <h2 data-i18n="title.users" class="card-title section-title-inner">Users</h2>
                 </div>
                 <div class="card-body">
                     <div id="template_users">
@@ -155,7 +155,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="general.pub_keys" class="card-title section-title-inner">Public keys</h3>
+                    <h2 data-i18n="general.pub_keys" class="card-title section-title-inner">Public keys</h2>
                 </div>
                 <div class="card-body">
                     <div id="public_keys">
@@ -222,7 +222,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card mt-10 {{if not .CanUseTLSCerts}}d-none{{end}}">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="user.tls_certs" class="card-title section-title-inner">TLS certificates</h3>
+                    <h2 data-i18n="user.tls_certs" class="card-title section-title-inner">TLS certificates</h2>
                 </div>
                 <div class="card-body">
                     <div id="tls_certs">
@@ -289,7 +289,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .Groups}}
             <div class="card mt-10 {{if .LoggedUser.Filters.Preferences.HideGroups}}d-none{{end}}">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="title.groups" class="card-title section-title-inner">Groups</h3>
+                    <h2 data-i18n="title.groups" class="card-title section-title-inner">Groups</h2>
                 </div>
                 <div class="card-body">
                     {{- template "infomsg" "user.groups_help"}}
@@ -336,7 +336,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .VirtualFolders}}
             <div class="card mt-10 {{if .LoggedUser.Filters.Preferences.HideVirtualFolders}}d-none{{end}}">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="title.folders" class="card-title section-title-inner">Virtual folders</h3>
+                    <h2 data-i18n="title.folders" class="card-title section-title-inner">Virtual folders</h2>
                 </div>
                 <div class="card-body">
                     <div id="virtual_folders">
@@ -469,7 +469,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                                 <label for="id_expiration" data-i18n="general.expiration" class="col-md-3 col-form-label">Expiration</label>
                                 <div class="col-md-9 d-flex">
                                     <input data-i18n="[placeholder]general.expiration_help" id="id_expiration" class="form-control" placeholder="Pick an expiration date" />
-                                    <button class="btn btn-icon btn-light-danger ms-2 d-none" id="id_expiration_clear">
+                                    <button type="button" data-i18n="[aria-label]a11y.clear_expiration" aria-label="Clear expiration date" class="btn btn-icon btn-light-danger ms-2 d-none" id="id_expiration_clear">
                                         <i class="ki-solid ki-cross fs-1"></i>
                                     </button>
                                 </div>
@@ -485,7 +485,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
                             <div class="card mt-10">
                                 <div class="card-header bg-light">
-                                    <h3 data-i18n="user.additional_emails" class="card-title section-title-inner">Additional emails</h3>
+                                    <h2 data-i18n="user.additional_emails" class="card-title section-title-inner">Additional emails</h2>
                                 </div>
                                 <div class="card-body">
                                     <div id="additional_emails">
@@ -591,7 +591,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
                             <div class="card mt-10">
                                 <div class="card-header bg-light">
-                                    <h3 data-i18n="filters.directory_permissions" class="card-title section-title-inner">Per-directory permissions</h3>
+                                    <h2 data-i18n="filters.directory_permissions" class="card-title section-title-inner">Per-directory permissions</h2>
                                 </div>
                                 <div class="card-body">
                                     <div id="directory_permissions">

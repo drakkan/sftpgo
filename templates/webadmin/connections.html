@@ -22,7 +22,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="connections.view_manage" class="card-title section-title">View and manage connections</h3>
+        <h1 data-i18n="connections.view_manage" class="card-title section-title">View and manage connections</h1>
     </div>
     <div id="card_body" class="card-body">
         <div id="loader" class="align-items-center text-center my-10">
@@ -55,7 +55,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                         <th data-i18n="general.protocol">Protocol</th>
                         <th data-i18n="connections.last_activity">Last activity</th>
                         <th data-i18n="general.info">Info</th>
-                        <th></th>
+                        <th><span class="visually-hidden" data-i18n="general.actions">Actions</span></th>
                     </tr>
                 </thead>
                 <tbody id="table_body" class="text-gray-800 fw-semibold"></tbody>

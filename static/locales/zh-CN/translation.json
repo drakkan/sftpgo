@@ -1143,5 +1143,26 @@
             "user": "用户登录",
             "admin": "管理员登录"
         }
+    },
+    "a11y": {
+        "skip_to_main": "跳到主要内容",
+        "primary_nav": "主导航",
+        "toggle_menu": "展开或收起导航菜单",
+        "theme_menu": "切换浅色或深色主题",
+        "account_menu": "账号菜单",
+        "back_to_top": "返回顶部",
+        "language": "界面语言",
+        "show_password": "显示密码",
+        "hide_password": "隐藏密码",
+        "breadcrumb": "当前目录路径",
+        "choose_files": "选择要上传的文件",
+        "select_all": "全选当前页",
+        "select_item": "选择",
+        "select_row": "选择此项",
+        "col_select": "选择",
+        "col_type": "类型",
+        "more_actions": "更多操作",
+        "preview_item": "预览",
+        "clear_expiration": "清除过期日期"
     }
 }

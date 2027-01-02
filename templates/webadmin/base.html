@@ -17,12 +17,12 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- block "additionalnavitems" .}}{{- end}}
 {{- template "theme-switcher"}}
 <div class="d-flex align-items-center ms-2 ms-lg-3">
-    <div class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-kt-menu-trigger="{default:'click', lg: 'hover'}" data-kt-menu-attach="parent" data-kt-menu-placement="bottom-end">
-        <i class="ki-duotone ki-user fs-2">
+    <button type="button" class="btn btn-icon btn-active-light-primary w-35px h-35px w-md-40px h-md-40px" data-kt-menu-trigger="{default:'click', lg: 'hover'}" data-kt-menu-attach="parent" data-kt-menu-placement="bottom-end" aria-expanded="false" data-i18n="[aria-label]a11y.account_menu" aria-label="Account menu">
+        <i aria-hidden="true" class="ki-duotone ki-user fs-2">
             <i class="path1"></i>
             <i class="path2"></i>
         </i>
-    </div>
+    </button>
     <div class="menu menu-sub menu-sub-dropdown menu-column menu-rounded menu-title-gray-700 menu-icon-gray-500 menu-active-bg menu-state-color fw-semibold py-4 w-250px" data-kt-menu="true">
         <div class="menu-item px-3 my-0">
             <div class="menu-content d-flex align-items-center px-3 py-2">
@@ -60,9 +60,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         {{- end}}
         {{- end}}
         <div class="menu-item px-3 my-0">
-            <a id="id_logout_link" href="#" class="menu-link px-3 py-2">
+            <button type="button" id="id_logout_link" class="menu-link px-3 py-2">
                 <span data-i18n="login.signout" class="menu-title">Sign out</span>
-            </a>
+            </button>
         </div>
     </div>
 </div>
@@ -71,9 +71,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "sidebaritems"}}
 {{- if .LoggedUser.HasPermission "view_users"}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .UsersURL}} active{{- end}}" href="{{.UsersURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-people fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .UsersURL}} active{{- end}}" {{- if eq .CurrentURL .UsersURL}} aria-current="page"{{- end}} href="{{.UsersURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-people fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
                 <span class="path3"></span>
@@ -87,9 +87,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{- if .LoggedUser.HasPermission "manage_groups"}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .GroupsURL}} active{{- end}}" href="{{.GroupsURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-profile-user fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .GroupsURL}} active{{- end}}" {{- if eq .CurrentURL .GroupsURL}} aria-current="page"{{- end}} href="{{.GroupsURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-profile-user fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
                 <span class="path3"></span>
@@ -102,9 +102,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{- if .LoggedUser.HasPermission "manage_folders"}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .FoldersURL}} active{{- end}}" href="{{.FoldersURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-folder fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .FoldersURL}} active{{- end}}" {{- if eq .CurrentURL .FoldersURL}} aria-current="page"{{- end}} href="{{.FoldersURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-folder fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
             </i>
@@ -115,9 +115,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{- if .LoggedUser.HasPermission "view_conns"}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .ConnectionsURL}} active{{- end}}" href="{{.ConnectionsURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-arrow-up-down fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .ConnectionsURL}} active{{- end}}" {{- if eq .CurrentURL .ConnectionsURL}} aria-current="page"{{- end}} href="{{.ConnectionsURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-arrow-up-down fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
             </i>
@@ -128,28 +128,28 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{ if .LoggedUser.HasPermission "*"}}
 <div data-kt-menu-trigger="click" class="menu-item menu-accordion {{- if .IsEventManagerPage}} here show{{- end}}">
-    <span class="menu-link">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-calendar fs-1">
+    <button type="button" class="menu-link" aria-expanded="{{- if .IsEventManagerPage}}true{{- else}}false{{- end}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-calendar fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
             </i>
         </span>
         <span data-i18n="title.event_manager" class="menu-title">Event Manager</span>
-        <span class="menu-arrow"></span>
-    </span>
+        <span class="menu-arrow" aria-hidden="true"></span>
+    </button>
     <div class="menu-sub menu-sub-accordion">
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .EventRulesURL}} active{{- end}}" href="{{.EventRulesURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .EventRulesURL}} active{{- end}}" {{- if eq .CurrentURL .EventRulesURL}} aria-current="page"{{- end}} href="{{.EventRulesURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.event_rules" class="menu-title fs-5 fw-semibold">Rules</span>
             </a>
         </div>
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .EventActionsURL}} active{{- end}}" href="{{.EventActionsURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .EventActionsURL}} active{{- end}}" {{- if eq .CurrentURL .EventActionsURL}} aria-current="page"{{- end}} href="{{.EventActionsURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.event_actions" class="menu-title fs-5 fw-semibold">Actions</span>
@@ -160,18 +160,18 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{- if or (.LoggedUser.HasPermission "*") (and .HasDefender (.LoggedUser.HasPermission "view_defender"))}}
 <div data-kt-menu-trigger="click" class="menu-item menu-accordion {{- if .IsIPManagerPage}} here show{{- end}}">
-    <span class="menu-link">
-        <span class="menu-icon">
-            <i class="ki-solid ki-shield fs-1"></i>
+    <button type="button" class="menu-link" aria-expanded="{{- if .IsIPManagerPage}}true{{- else}}false{{- end}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-solid ki-shield fs-1"></i>
         </span>
         <span data-i18n="title.ip_manager" class="menu-title">IP Manager</span>
-        <span class="menu-arrow"></span>
-    </span>
+        <span class="menu-arrow" aria-hidden="true"></span>
+    </button>
     <div class="menu-sub menu-sub-accordion">
         {{- if .LoggedUser.HasPermission "*"}}
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .IPListsURL}} active{{- end}}" href="{{.IPListsURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .IPListsURL}} active{{- end}}" {{- if eq .CurrentURL .IPListsURL}} aria-current="page"{{- end}} href="{{.IPListsURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.ip_lists" class="menu-title fs-5 fw-semibold">IP lists</span>
@@ -180,8 +180,8 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         {{- end}}
         {{- if and .HasDefender (.LoggedUser.HasPermission "view_defender")}}
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .DefenderURL}} active{{- end}}" href="{{.DefenderURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .DefenderURL}} active{{- end}}" {{- if eq .CurrentURL .DefenderURL}} aria-current="page"{{- end}} href="{{.DefenderURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.defender" class="menu-title fs-5 fw-semibold">Auto Blocklist</span>
@@ -193,9 +193,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{- if or (.LoggedUser.HasPermission "*") (.LoggedUser.HasPermission "view_status") (and .HasSearcher (.LoggedUser.HasPermission "view_events"))}}
 <div data-kt-menu-trigger="click" class="menu-item menu-accordion {{- if .IsServerManagerPage}} here show{{- end}}">
-    <span class="menu-link">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-setting-3 fs-1">
+    <button type="button" class="menu-link" aria-expanded="{{- if .IsServerManagerPage}}true{{- else}}false{{- end}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-setting-3 fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
                 <span class="path3"></span>
@@ -204,13 +204,13 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             </i>
         </span>
         <span data-i18n="title.server_manager" class="menu-title">Server Manager</span>
-        <span class="menu-arrow"></span>
-    </span>
+        <span class="menu-arrow" aria-hidden="true"></span>
+    </button>
     <div class="menu-sub menu-sub-accordion">
         {{- if .LoggedUser.HasPermission "*"}}
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .ConfigsURL}} active{{- end}}" href="{{.ConfigsURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .ConfigsURL}} active{{- end}}" {{- if eq .CurrentURL .ConfigsURL}} aria-current="page"{{- end}} href="{{.ConfigsURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.configs" class="menu-title fs-5 fw-semibold">Configurations</span>
@@ -219,8 +219,8 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         {{- end}}
         {{ if and .HasSearcher (.LoggedUser.HasPermission "view_events")}}
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .EventsURL}} active{{- end}}" href="{{.EventsURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .EventsURL}} active{{- end}}" {{- if eq .CurrentURL .EventsURL}} aria-current="page"{{- end}} href="{{.EventsURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.logs" class="menu-title fs-5 fw-semibold">Logs</span>
@@ -229,8 +229,8 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         {{- end}}
         {{- if .LoggedUser.HasPermission "*"}}
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .MaintenanceURL}} active{{- end}}" href="{{.MaintenanceURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .MaintenanceURL}} active{{- end}}" {{- if eq .CurrentURL .MaintenanceURL}} aria-current="page"{{- end}} href="{{.MaintenanceURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.maintenance" class="menu-title fs-5 fw-semibold">Maintenance</span>
@@ -239,8 +239,8 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         {{- end}}
         {{- if .LoggedUser.HasPermission "view_status"}}
         <div class="menu-item">
-            <a class="menu-link {{- if eq .CurrentURL .StatusURL}} active{{- end}}" href="{{.StatusURL}}">
-                <span class="menu-bullet">
+            <a class="menu-link {{- if eq .CurrentURL .StatusURL}} active{{- end}}" {{- if eq .CurrentURL .StatusURL}} aria-current="page"{{- end}} href="{{.StatusURL}}">
+                <span class="menu-bullet" aria-hidden="true">
                     <span class="bullet bullet-dot"></span>
                 </span>
                 <span data-i18n="title.status" class="menu-title fs-5 fw-semibold">Status</span>
@@ -252,17 +252,17 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- end}}
 {{- if .LoggedUser.HasPermission "*"}}
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .AdminsURL}} active{{- end}}" href="{{.AdminsURL}}">
-        <span class="menu-icon">
-            <i class="ki-solid ki-security-user fs-1"></i>
+    <a class="menu-link {{- if eq .CurrentURL .AdminsURL}} active{{- end}}" {{- if eq .CurrentURL .AdminsURL}} aria-current="page"{{- end}} href="{{.AdminsURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-solid ki-security-user fs-1"></i>
         </span>
         <span data-i18n="title.admins" class="menu-title">Admins</span>
     </a>
 </div>
 <div class="menu-item">
-    <a class="menu-link {{- if eq .CurrentURL .RolesURL}} active{{- end}}" href="{{.RolesURL}}">
-        <span class="menu-icon">
-            <i class="ki-duotone ki-user-tick fs-1">
+    <a class="menu-link {{- if eq .CurrentURL .RolesURL}} active{{- end}}" {{- if eq .CurrentURL .RolesURL}} aria-current="page"{{- end}} href="{{.RolesURL}}">
+        <span class="menu-icon" aria-hidden="true">
+            <i aria-hidden="true" class="ki-duotone ki-user-tick fs-1">
                 <span class="path1"></span>
                 <span class="path2"></span>
                 <span class="path3"></span>

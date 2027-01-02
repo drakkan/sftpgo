@@ -18,7 +18,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="{{.Title}}" class="card-title section-title"></h3>
+        <h1 data-i18n="{{.Title}}" class="card-title section-title"></h1>
     </div>
     <div class="card-body">
         {{- template "errmsg" .Error}}
@@ -78,7 +78,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .Roles}}
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="general.role" class="card-title section-title-inner">Role</h3>
+                    <h2 data-i18n="general.role" class="card-title section-title-inner">Role</h2>
                 </div>
                 <div class="card-body">
                     {{- template "infomsg" "admin.role_help"}}
@@ -100,7 +100,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             {{- if .Groups}}
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="admin.users_groups" class="card-title section-title-inner">Groups for users</h3>
+                    <h2 data-i18n="admin.users_groups" class="card-title section-title-inner">Groups for users</h2>
                 </div>
                 <div class="card-body">
                     <div id="groups">
@@ -190,7 +190,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="admin.user_page_pref" class="card-title section-title-inner">User page preferences</h3>
+                    <h2 data-i18n="admin.user_page_pref" class="card-title section-title-inner">User page preferences</h2>
                 </div>
                 <div class="card-body">
                     {{- template "infomsg" "admin.user_page_pref_help"}}

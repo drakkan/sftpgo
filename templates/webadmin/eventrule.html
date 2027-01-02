@@ -18,7 +18,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "page_body"}}
 <div class="card shadow-sm">
     <div class="card-header bg-light">
-        <h3 data-i18n="{{.Title}}" class="card-title section-title"></h3>
+        <h1 data-i18n="{{.Title}}" class="card-title section-title"></h1>
     </div>
     <div class="card-body">
         {{- template "errmsg" .Error}}
@@ -95,7 +95,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card trigger trigger-schedule mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="rules.triggers.schedule" class="card-title section-title-inner">Schedules</h3>
+                    <h2 data-i18n="rules.triggers.schedule" class="card-title section-title-inner">Schedules</h2>
                 </div>
                 <div class="card-body">
                     <div id="schedules">
@@ -227,7 +227,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card trigger trigger-fs trigger-provider trigger-schedule trigger-on-demand trigger-idp mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="rules.name_filters" class="card-title section-title-inner">Name filters</h3>
+                    <h2 data-i18n="rules.name_filters" class="card-title section-title-inner">Name filters</h2>
                 </div>
                 <div class="card-body">
                     <div id="name_filters">
@@ -304,7 +304,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card trigger trigger-fs trigger-provider trigger-schedule trigger-on-demand mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="rules.group_name_filters" class="card-title section-title-inner">Group name filters</h3>
+                    <h2 data-i18n="rules.group_name_filters" class="card-title section-title-inner">Group name filters</h2>
                 </div>
                 <div class="card-body">
                     <div id="group_name_filters">
@@ -381,7 +381,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card trigger trigger-fs trigger-schedule trigger-provider trigger-on-demand mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="rules.role_name_filters" class="card-title section-title-inner">Role name filters</h3>
+                    <h2 data-i18n="rules.role_name_filters" class="card-title section-title-inner">Role name filters</h2>
                 </div>
                 <div class="card-body">
                     <div id="role_name_filters">
@@ -458,7 +458,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card trigger trigger-fs mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="rules.path_filters" class="card-title section-title-inner">Path filters</h3>
+                    <h2 data-i18n="rules.path_filters" class="card-title section-title-inner">Path filters</h2>
                 </div>
                 <div class="card-body">
                     <div id="path_filters">
@@ -535,9 +535,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card trigger trigger-fs mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="rules.file_size_limits" class="card-title section-title-inner">
+                    <h2 data-i18n="rules.file_size_limits" class="card-title section-title-inner">
                         File size limits
-                    </h3>
+                    </h2>
                 </div>
                 <div class="card-body">
                     {{- template "infomsg" "rules.file_size_limits_help"}}
@@ -557,7 +557,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 
             <div class="card mt-10">
                 <div class="card-header bg-light">
-                    <h3 data-i18n="title.event_actions" class="card-title section-title-inner">Actions</h3>
+                    <h2 data-i18n="title.event_actions" class="card-title section-title-inner">Actions</h2>
                 </div>
                 <div class="card-body">
                     <div id="actions">
